@@ -103,16 +103,17 @@ class LLM:
  "topic_ru": короткое русское название направления,
  "topic_en": английский тег направления из 1–2 слов, как в новостях
    ("fintech", "edge AI", "industrial robotics", "AI security"),
- "terms_en": 6–10 английских поисковых фраз (2–4 слова) — конкретные
+ "terms_en": 10–14 английских поисковых фраз (2–4 слова) — конкретные
    подобласти и классы решений внутри направления, где в 2025–2026 годах
-   появляются новые стартапы, препринты, репозитории и патенты; избегай
-   зрелых массовых тем и общих слов вроде "technology", "innovation",
-   "digital payments"}""" % ", ".join(f'"{a}"' for a in AREAS)
+   появляются новые стартапы, препринты, репозитории и патенты; чем уже
+   и свежее формулировка, тем лучше ("agentic payments", "stablecoin
+   settlement rails", "on-device fraud models"); избегай зрелых массовых тем
+   и общих слов вроде "technology", "innovation", "digital payments"}""" % ", ".join(f'"{a}"' for a in AREAS)
 
     def parse_query(self, text: str) -> dict:
         data = self.complete_json("разбор запроса", self.PARSE_SYSTEM, text, max_tokens=800)
         data.setdefault("terms_en", [])
-        data["terms_en"] = [str(t).strip() for t in data["terms_en"] if str(t).strip()][:10]
+        data["terms_en"] = [str(t).strip() for t in data["terms_en"] if str(t).strip()][:14]
         if data.get("area") not in AREAS:
             data["area"] = "другое"
         return data

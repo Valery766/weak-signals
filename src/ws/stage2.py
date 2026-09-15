@@ -42,6 +42,9 @@ JUNK_VENUES = ("zenodo", "ssrn", "researchgate", "preprints.org", "authorea")
 EVIDENCE = ("gnews", "news", "techcrunch", "arxiv", "openalex", "epo")
 NEWSY = ("gnews", "news", "techcrunch", "yc")
 MAX_CANDIDATES = 30
+LOW_CONFIDENCE = 0.25          # ниже — модель уверенно относит к зрелым
+# Модификаторы для новостного поиска: венчурные новости — родина сигналов.
+VENTURE_SUFFIXES = (" startup", " launches")
 STAGE_RU = {1: "концепция/исследование", 2: "прототип/PoC", 3: "пилот", 4: "раннее внедрение"}
 TREND_RU = {1: "стабильный", 2: "растёт", 3: "растёт быстро"}
 STANDARD_RX = re.compile(r"\b(iso|iec|ieee|rfc|etsi|3gpp|itu|gost|гост|pci dss|swift|iso/iec)\b", re.I)
@@ -65,6 +68,8 @@ def _junk(doc: SourceDoc) -> bool:
 def harvest(sources: dict, terms: list[str], min_year: int, progress=None) -> list[SourceDoc]:
     """Параллельный сбор документов по всем терминам и источникам, без дублей."""
     jobs = [(k, t) for k in HARVEST if k in sources for t in terms]
+    if "gnews" in sources:
+        jobs += [("gnews", t + suf) for t in terms for suf in VENTURE_SUFFIXES]
 
     def one(job):
         key, term = job
@@ -136,7 +141,9 @@ def evidence_for(sources: dict, name: str, base: list[SourceDoc], limit: int = 4
         for triples in ex.map(one, jobs):
             for q, is_firm, d in triples:
                 tk = _title_key(d)
-                ok = _names_firm(d, q) if is_firm else _mentions(d, q)
+                # Новость о компании засчитываем, только если в ней есть и слова
+                # самой технологии: «Scoop» бывает и стартапом, и ложкой чили.
+                ok = (_names_firm(d, q) and _mentions(d, name, loose=True)) if is_firm else _mentions(d, q)
                 if d.url and d.url not in seen and tk not in seen and not _junk(d) and ok:
                     seen.add(d.url)
                     seen.add(tk)
@@ -152,14 +159,22 @@ def _names_firm(doc: SourceDoc, firm: str) -> bool:
     return firm in doc.title or firm in doc.snippet
 
 
-def _mentions(doc: SourceDoc, query: str) -> bool:
-    """Документ действительно про запрос: в названии или аннотации есть его слова."""
+def _mentions(doc: SourceDoc, query: str, loose: bool = False) -> bool:
+    """Документ действительно про запрос: в названии или аннотации есть его слова.
+
+    Строгий режим: два значимых слова — оба, больше — не меньше двух третей.
+    Мягкий (для новостей о компании): хотя бы одно значимое слово технологии.
+    """
     text = (doc.title + " " + doc.snippet).lower()
-    words = [w for w in re.findall(r"[a-zа-я0-9][a-zа-я0-9\-]+", query.lower()) if len(w) >= 4]
+    words = [w for w in re.findall(r"[a-zа-я0-9][a-zа-я0-9\-]+", query.lower())
+             if len(w) >= 4 and w not in ("with", "based", "driven", "native", "using", "systems", "system")]
     if not words:
         return query.lower() in text
-    hits = sum(1 for w in words if w in text)
-    return hits >= max(1, (len(words) + 1) // 2)
+    hits = sum(1 for w in words if w[:6] in text)
+    if loose:
+        return hits >= 1
+    need = len(words) if len(words) <= 2 else -(-2 * len(words) // 3)
+    return hits >= need
 
 
 def estimate_stage(docs: list[SourceDoc], feats: dict) -> int:
@@ -197,7 +212,9 @@ def exclusion_reason(name: str, pred, feats: dict, docs: list[SourceDoc]) -> str
         return "название конкретной системы или продукта, а не класс технологии"
     if STANDARD_RX.search(name):
         return "стандарт или протокол, а не зарождающаяся технология"
-    if pred.label == 1:
+    # Явно зрелые (низкая вероятность) исключаем с причиной; пограничные
+    # оставляем в выдаче с честной уверенностью — жюри видит вероятность.
+    if pred.label == 1 or pred.probability >= LOW_CONFIDENCE:
         return None
     wiki_age = feats.get("wiki_age", 0)
     total_papers = feats.get("openalex_total", 0)
