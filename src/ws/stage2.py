@@ -40,6 +40,7 @@ JUNK_VENUES = ("zenodo", "ssrn", "researchgate", "preprints.org", "authorea")
 # GitHub здесь намеренно нет: его лимит (10 запросов/мин без токена) —
 # главный тормоз живого демо, а ряд по годам GitHub и так входит в признаки.
 EVIDENCE = ("gnews", "news", "techcrunch", "arxiv", "openalex", "epo")
+NEWSY = ("gnews", "news", "techcrunch", "yc")
 MAX_CANDIDATES = 30
 STAGE_RU = {1: "концепция/исследование", 2: "прототип/PoC", 3: "пилот", 4: "раннее внедрение"}
 TREND_RU = {1: "стабильный", 2: "растёт", 3: "растёт быстро"}
@@ -114,29 +115,51 @@ def evidence_for(sources: dict, name: str, base: list[SourceDoc], limit: int = 4
     даже если в заголовке её название не звучит.
     """
     seen = {d.url for d in base} | {_title_key(d) for d in base}
-    out = list(base)
-    queries = list(dict.fromkeys([name] + (aliases or [])[:2] + (companies or [])[:2]))
+    # Пустой или односложный запрос вернул бы просто «самое свежее» из источника.
+    terms = [q.strip() for q in [name] + (aliases or [])[:2] if len(q.strip()) >= 4]
+    firms = [q.strip() for q in (companies or [])[:2] if len(q.strip()) >= 4]
 
     def one(job):
-        key, q = job
+        key, q, is_firm = job
         try:
-            return sources[key].search(q, limit)
+            return [(q, is_firm, d) for d in sources[key].search(q, limit)]
         except Exception as e:
             log.warning("подтверждения %s «%s»: %s", key, q, e)
             return []
 
-    jobs = [(k, q) for k in EVIDENCE if k in sources for q in queries]
+    # Названия компаний ищем только в новостях и среди стартапов: в патентах
+    # и статьях «Ramp» или «Scoop» — это пандус и совок, а не финтех.
+    jobs = [(k, q, False) for k in EVIDENCE if k in sources for q in dict.fromkeys(terms)]
+    jobs += [(k, q, True) for k in NEWSY if k in sources for q in dict.fromkeys(firms)]
+    found: list[SourceDoc] = []
     with ThreadPoolExecutor(max_workers=min(len(jobs), 8) or 1) as ex:
-        for docs in ex.map(one, jobs):
-            for d in docs:
+        for triples in ex.map(one, jobs):
+            for q, is_firm, d in triples:
                 tk = _title_key(d)
-                if d.url and d.url not in seen and tk not in seen and not _junk(d):
+                ok = _names_firm(d, q) if is_firm else _mentions(d, q)
+                if d.url and d.url not in seen and tk not in seen and not _junk(d) and ok:
                     seen.add(d.url)
                     seen.add(tk)
-                    out.append(d)
-    # Надёжные и свежие — вперёд; для карточки хватит восьми.
-    out.sort(key=lambda d: (d.trust_level, -(int((d.published or "0000")[:4]) if d.published else 0)))
-    return out[:8]
+                    found.append(d)
+    # Документы, из которых кандидат извлечён, идут первыми — это его
+    # первоисточники; найденные подтверждения — надёжные и свежие вперёд.
+    found.sort(key=lambda d: (d.trust_level, -(int((d.published or "0000")[:4]) if d.published else 0)))
+    return (list(base) + found)[:8]
+
+
+def _names_firm(doc: SourceDoc, firm: str) -> bool:
+    """Компания названа именно так (с учётом регистра) в названии или тексте."""
+    return firm in doc.title or firm in doc.snippet
+
+
+def _mentions(doc: SourceDoc, query: str) -> bool:
+    """Документ действительно про запрос: в названии или аннотации есть его слова."""
+    text = (doc.title + " " + doc.snippet).lower()
+    words = [w for w in re.findall(r"[a-zа-я0-9][a-zа-я0-9\-]+", query.lower()) if len(w) >= 4]
+    if not words:
+        return query.lower() in text
+    hits = sum(1 for w in words if w in text)
+    return hits >= max(1, (len(words) + 1) // 2)
 
 
 def estimate_stage(docs: list[SourceDoc], feats: dict) -> int:

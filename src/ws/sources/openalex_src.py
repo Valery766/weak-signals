@@ -40,6 +40,8 @@ class OpenAlexSource:
 
     def search(self, term: str, limit: int = 20) -> list[SourceDoc]:
         term = clean_term(term)
+        if len(term) < 3:      # пустой фильтр вернул бы просто самые свежие работы
+            return []
         key = f"s|{term}|{limit}"
         got = self.cache.get(key)
         if got is None:

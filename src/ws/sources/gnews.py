@@ -103,6 +103,8 @@ class GoogleNews:
 
     def search(self, term: str, limit: int = 20) -> list[SourceDoc]:
         term = clean_term(term)
+        if len(term) < 3:
+            return []
         docs: list[SourceDoc] = []
         seen: set[str] = set()
         per_lang = max(limit // len(self.languages), 5)
