@@ -1,0 +1,78 @@
+# CI/CD SourceCraft для сервиса «Слабые сигналы» (команда unecon.tech, ЛЦТ 2026).
+# Справочник конфигурации: https://sourcecraft.dev/portal/docs/ru/sourcecraft/ci-cd-ref/
+#
+# checks        — на каждое предложение изменений в main и на push в main:
+#                 бэкенд (зависимости, компиляция, дымовой тест — импорты, модель
+#                 этапа 1 на признаках обучающей выборки, ответы API без сети)
+#                 и сборка React-интерфейса (артефакт web/dist).
+# docker-images — сборка образов api и web и проверка docker-compose: на push
+#                 в main, если менялись Dockerfile / зависимости / compose, и на теги v*.
+on:
+  pull_request:
+    - workflows: [checks]
+      filter:
+        target_branches: ["main"]
+  push:
+    - workflows: [checks]
+      filter:
+        branches: ["main"]
+    - workflows: [docker-images]
+      filter:
+        branches: ["main"]
+        paths:
+          - Dockerfile
+          - requirements.txt
+          - docker-compose.yml
+          - web/Dockerfile
+          - web/package.json
+          - web/nginx.conf
+          - .sourcecraft/ci.yaml
+    - workflows: [docker-images]
+      filter:
+        tags: ["v*"]
+
+workflows:
+  checks:
+    settings:
+      max_cube_duration: 10m
+    tasks:
+      - name: backend
+        cubes:
+          - name: python-checks
+            image: docker.io/library/python:3.12-slim
+            env:
+              WS_DATA_DIR: /tmp/ws-ci
+              PIP_DISABLE_PIP_VERSION_CHECK: "1"
+            script:
+              - python --version
+              - pip install --no-cache-dir -q -r requirements.txt
+              - python -m compileall -q src scripts app.py
+              - python tools/ci/smoke_test.py
+      - name: web
+        cubes:
+          - name: web-build
+            image: docker.io/library/node:22-alpine
+            script:
+              - node --version
+              - npm --prefix web ci --no-audit --no-fund
+              - npm --prefix web run build
+            artifacts:
+              paths:
+                - web/dist
+
+  docker-images:
+    settings:
+      max_cube_duration: 20m
+    tasks:
+      - name: images
+        cubes:
+          - name: api-image
+            script:
+              - docker build --tag weak-signals-api:ci .
+          - name: web-image
+            script:
+              - docker build --tag weak-signals-web:ci web
+          - name: compose-config
+            script:
+              - cp -n .env.example .env
+              - if docker compose version >/dev/null 2>&1; then docker compose config --quiet && echo "compose OK"; else echo "compose plugin is absent on the worker, skipped"; fi
