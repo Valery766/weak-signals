@@ -346,16 +346,18 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
 
     say("Собираю подтверждения и считаю признаки")
     names = [c["name_en"] for c in cands]
-    feats_all = extractor.extract_many(names, workers=4, progress=say)
-
     def ev(c):
         base = [docs[i] for i in c["docs"] if 0 <= i < len(docs)]
         return c["name_en"], evidence_for(sources, c["name_en"], base,
                                           aliases=c.get("aliases"), companies=c.get("companies"))
+
+    # Признаки и подтверждения — независимые сетевые задачи; считаем их
+    # одновременно, а не друг за другом.
     evidence: dict[str, list[SourceDoc]] = {}
-    with ThreadPoolExecutor(max_workers=4) as ex:
-        for name, ed in ex.map(ev, cands):
-            evidence[name] = ed
+    with ThreadPoolExecutor(max_workers=1) as bg:
+        ev_future = bg.submit(lambda: dict(ThreadPoolExecutor(max_workers=4).map(ev, cands)))
+        feats_all = extractor.extract_many(names, workers=4, progress=say)
+        evidence = ev_future.result()
 
     timings["признаки и подтверждения"] = round(time.time() - t0 - sum(timings.values()), 1)
 

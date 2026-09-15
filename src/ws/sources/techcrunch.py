@@ -63,18 +63,44 @@ class TechCrunch:
         return out
 
     def year_counts(self, term: str, years: list[int]) -> dict[int, int]:
-        """Число статей за каждый год по `X-WP-Total`."""
+        """Число статей за каждый год.
+
+        Один запрос вместо восьми: берём 100 самых свежих статей окна с датами
+        и общий счётчик `X-WP-Total`. Если статей ≤ 100 — распределение по
+        годам точное; иначе свежие годы (после года сотой статьи) точные, а
+        остаток равномерно ложится на более ранние годы окна. WordPress-API
+        TechCrunch однопоточный и медленный, поэтому это главный выигрыш
+        по времени живого демо.
+        """
         t = clean_term(term)
-        out: dict[int, int] = {}
-        for year in years:
-            data = self._get({
-                "search": t,
-                "after": f"{year}-01-01T00:00:00",
-                "before": f"{year}-12-31T23:59:59",
-                "per_page": 1,
-                "_fields": "id",
-            })
-            out[year] = data["total"] if data else 0
+        out = {y: 0 for y in years}
+        data = self._get({
+            "search": t,
+            "after": f"{years[0]}-01-01T00:00:00",
+            "before": f"{years[-1]}-12-31T23:59:59",
+            "per_page": 100,
+            "orderby": "date",
+            "order": "desc",
+            "_fields": "date",
+        })
+        if not data:
+            return out
+        items = data.get("items") or []
+        if not isinstance(items, list):
+            return out
+        for it in items:
+            y = int((it.get("date") or "0000")[:4] or 0)
+            if y in out:
+                out[y] += 1
+        total = int(data.get("total") or 0)
+        if total <= len(items) or not items:
+            return out
+        cutoff = min(int((it.get("date") or "9999")[:4]) for it in items)
+        rest = max(total - len(items), 0)
+        span = [y for y in years if y < cutoff] or [years[0]]
+        for y in span:
+            out[y] += rest // len(span)
+        out[span[0]] += rest - (rest // len(span)) * len(span)
         return out
 
     def search(self, term: str, limit: int = 20) -> list[SourceDoc]:
