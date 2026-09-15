@@ -47,6 +47,31 @@ LOW_CONFIDENCE = 0.25          # ниже — модель уверенно от
 VENTURE_SUFFIXES = (" startup", " launches")
 STAGE_RU = {1: "концепция/исследование", 2: "прототип/PoC", 3: "пилот", 4: "раннее внедрение"}
 TREND_RU = {1: "стабильный", 2: "растёт", 3: "растёт быстро"}
+# Слова-обёртки: имя, составленное только из них (плюс слова самого
+# направления), — не технология, а общее понятие: «ai-powered robots»,
+# «edge ai infrastructure», «ai security framework».
+GENERIC_WORDS = {
+    "ai", "ml", "powered", "driven", "native", "enabled", "based", "augmented", "assisted",
+    "platform", "platforms", "solution", "solutions", "infrastructure", "framework", "frameworks",
+    "architecture", "architectures", "system", "systems", "application", "applications", "app",
+    "apps", "tool", "tools", "innovation", "innovations", "technology", "technologies", "tech",
+    "software", "stack", "service", "services", "scalable", "secure", "security", "smart",
+    "intelligent", "advanced", "generative", "digital", "cloud", "data", "model", "models",
+    "engine", "engines", "approach", "approaches", "method", "methods", "new", "next",
+    "generation", "modern", "automation", "automated", "integration", "integrated",
+    "management", "optimization", "optimisation", "analytics", "insight", "insights",
+    "artificial", "intelligence", "machine", "learning", "deep", "neural", "network", "networks",
+    "computing", "operations", "process", "processes", "industry", "industrial", "enterprise",
+}
+
+
+def is_generic_name(name: str, area_words: set[str]) -> bool:
+    """Ни одного конкретного слова — только обёртки и слова направления."""
+    words = re.findall(r"[a-z0-9][a-z0-9]+", name.lower().replace("-", " "))
+    specific = [w for w in words if w not in GENERIC_WORDS and w not in area_words and len(w) > 2]
+    return len(specific) == 0
+
+
 STANDARD_RX = re.compile(r"\b(iso|iec|ieee|rfc|etsi|3gpp|itu|gost|гост|pci dss|swift|iso/iec)\b", re.I)
 DEPLOY_RX = re.compile(r"\b(raises|raised|funding|series [abc]|launch|launches|deploy|deployed|pilot|"
                        r"customers|production|rollout|partnership|contract|acquire)\b", re.I)
@@ -180,9 +205,12 @@ def _mentions(doc: SourceDoc, query: str, loose: bool = False) -> bool:
 def estimate_stage(docs: list[SourceDoc], feats: dict) -> int:
     """Стадия по составу подтверждений: методика организаторов, формализованная."""
     types = Counter(d.source_type for d in docs)
-    text = " ".join((d.title + " " + d.snippet) for d in docs if d.source_type in (NEWS, BLOG, COMPANY))
-    if types[COMPANY] or (types[NEWS] and DEPLOY_RX.search(text)):
-        return 4 if feats.get("venture", 0) > 0.7 or types[NEWS] >= 3 else 3
+    n_deploy = sum(1 for d in docs if d.source_type in (NEWS, BLOG)
+                   and DEPLOY_RX.search(d.title + " " + d.snippet))
+    if n_deploy >= 2 or (types[COMPANY] and n_deploy >= 1):
+        return 4
+    if n_deploy == 1 or types[COMPANY]:
+        return 3
     if types[CODE] or types[MODEL] or types[PATENT]:
         return 2
     return 1
@@ -260,14 +288,17 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
     end_year = end_year or date.today().year
     say = progress or (lambda m: None)
 
+    timings: dict[str, float] = {}
     say("Разбираю запрос")
     q = llm.parse_query(text)
+    timings["разбор запроса"] = round(time.time() - t0, 1)
     terms = [q.get("topic_en", "")] + list(q.get("terms_en", []))
     terms = [t for t in dict.fromkeys(t for t in terms if t)]
     say(f"Область: {q['area']}; термины: {', '.join(terms)}")
 
     say("Собираю свежие документы из источников")
     docs = harvest(sources, terms, end_year - 1, say)
+    timings["сбор документов"] = round(time.time() - t0 - sum(timings.values()), 1)
     if not docs:
         return {"query": text, "parsed": q, "trends": [], "excluded": [], "stats": {"documents": 0},
                 "error": "источники не вернули документов"}
@@ -283,18 +314,26 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
     if clf.available and cands:
         cats = clf.classify(q.get("topic_en") or text, [c["name_en"] for c in cands],
                             DATA / "classify_cache.json")
+        area_words = set(re.findall(r"[a-z0-9]+", " ".join(terms).lower()))
         kept = []
         for c in cands:
             cat = cats.get(c["name_en"], "")
-            if cat and cat != TECH:
-                noise.append({"name_en": c["name_en"], "name_ru": c.get("name_ru") or c["name_en"],
-                              "probability": 0.0, "score": 0,
-                              "exclusion_reason": f"шум: не технология, а {cat.replace('_', ' ')}"})
+            if cat == "не_по_направлению":
+                reason = "не относится к запрошенному направлению"
+            elif cat and cat != TECH:
+                reason = f"шум: не технология, а {cat.replace('_', ' ')}"
+            elif is_generic_name(c["name_en"], area_words):
+                reason = "шум: общее понятие без конкретной технологии (только слова-обёртки)"
             else:
                 kept.append(c)
+                continue
+            noise.append({"name_en": c["name_en"], "name_ru": c.get("name_ru") or c["name_en"],
+                          "probability": 0.0, "score": 0, "exclusion_reason": reason})
         cands = kept
         llm.calls.append(CallLog(step="фильтр «технология или нет»", model=llm.model_name,
                                  tokens_in=clf.tokens, tokens_out=0, latency_ms=0))
+
+    timings["извлечение и фильтр"] = round(time.time() - t0 - sum(timings.values()), 1)
 
     # Сначала кандидаты с наибольшей поддержкой в документах: их подтверждения
     # уже на руках, а признаки по каждому стоят десятки секунд лимитов API.
@@ -317,6 +356,8 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
     with ThreadPoolExecutor(max_workers=4) as ex:
         for name, ed in ex.map(ev, cands):
             evidence[name] = ed
+
+    timings["признаки и подтверждения"] = round(time.time() - t0 - sum(timings.values()), 1)
 
     rows = []
     for c in cands:
@@ -367,7 +408,9 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
             d["summary_ru"] = s
             d["auto_translated"] = d.get("language") != "ru"
 
+    timings["карточки"] = round(time.time() - t0 - sum(timings.values()), 1)
     stats = {
+        "timings": timings,
         "documents": len(docs),
         "sources_used": sorted({d.source_name.split(" · ")[0] for d in docs}),
         "candidates": len(cands) + len(noise),
