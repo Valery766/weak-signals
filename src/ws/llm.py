@@ -182,7 +182,8 @@ class LLM:
             for item in arr if isinstance(arr, list) else []:
                 if not isinstance(item, dict) or not item.get("name_en"):
                     continue
-                key = re.sub(r"\s+", " ", str(item["name_en"]).strip().lower())
+                # «co-packaged optics» и «co packaged optics» — одна технология.
+                key = re.sub(r"[\s\-–_/]+", " ", str(item["name_en"]).strip().lower()).strip()
                 idx = [int(n) - 1 for n in item.get("docs", []) if str(n).isdigit()]
                 idx = [i for i in idx if 0 <= i < len(docs)]
                 cur = found.setdefault(key, {"name_en": key, "name_ru": str(item.get("name_ru", "")).strip(),
