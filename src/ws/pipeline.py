@@ -29,7 +29,10 @@ ROOT = Path(__file__).resolve().parents[2]
 # тормозит вся система, включая наш сервер.
 DATA = Path(os.environ.get("WS_DATA_DIR") or (Path.home() / "weak-signals-data"))
 DATA.mkdir(parents=True, exist_ok=True)
-SUBFIELD_DOMAIN = json.loads((DATA / "subfield_domain.json").read_text())
+# Карта «подобласть → домен» нужна только режиму v1; в свежем контейнере её
+# может не быть — тогда technicality считается без неё.
+_sd = DATA / "subfield_domain.json"
+SUBFIELD_DOMAIN = json.loads(_sd.read_text()) if _sd.exists() else {}
 
 
 @dataclass
