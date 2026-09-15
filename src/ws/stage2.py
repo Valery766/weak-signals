@@ -314,7 +314,10 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
     if clf.available and cands:
         cats = clf.classify(q.get("topic_en") or text, [c["name_en"] for c in cands],
                             DATA / "classify_cache.json")
-        area_words = set(re.findall(r"[a-z0-9]+", " ".join(terms).lower()))
+        # Слова направления — только из тега и самого запроса, не из всех поисковых
+        # терминов: иначе «open banking» или «biometric authentication» становятся
+        # «пустыми» именами, а зрелые они или нет — решает модель, не фильтр.
+        area_words = set(re.findall(r"[a-z0-9]+", (q.get("topic_en", "") + " " + q.get("area", "") + " " + text).lower()))
         kept = []
         for c in cands:
             cat = cats.get(c["name_en"], "")
