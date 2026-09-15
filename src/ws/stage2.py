@@ -19,17 +19,28 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 
+from .classifier import Classifier, TECH
 from .features import FEATURE_RU, FeatureExtractor
-from .llm import LLM
+from .llm import LLM, CallLog
 from .model import Stage1Model
-from .sources.base import BLOG, CODE, COMPANY, MODEL, NEWS, PATENT, PREPRINT, PUBLICATION, SOCIAL, SourceDoc
+from .sources.base import (BLOG, CODE, COMPANY, DATA, MODEL, NEWS, PATENT, PREPRINT,
+                           PUBLICATION, SourceDoc)
 
 log = logging.getLogger(__name__)
 
-# Из каких источников собираем документы для извлечения кандидатов и сколько брать.
-HARVEST = {"news": 25, "techcrunch": 15, "arxiv": 15, "openalex": 15, "github": 10,
-           "huggingface": 8, "yc": 8, "epo": 8}
-EVIDENCE = ("news", "techcrunch", "arxiv", "openalex", "github", "epo")
+# Из каких источников собираем документы для извлечения кандидатов и сколько
+# брать. Порядок важен: сигналы методологов рождаются в новостях о стартапах,
+# раундах и релизах, поэтому венчурно-новостные источники идут первыми и
+# получают больше мест, а научные — меньше (иначе выдачу заполняют
+# названия из заголовков отдельных статей).
+HARVEST = {"gnews": 30, "news": 20, "techcrunch": 20, "yc": 12, "github": 8, "huggingface": 4,
+           "epo": 5, "arxiv": 5, "openalex": 5}
+# Репозитории «сырых» препринтов и дубликатов — не источник, а шум.
+JUNK_VENUES = ("zenodo", "ssrn", "researchgate", "preprints.org", "authorea")
+# GitHub здесь намеренно нет: его лимит (10 запросов/мин без токена) —
+# главный тормоз живого демо, а ряд по годам GitHub и так входит в признаки.
+EVIDENCE = ("gnews", "news", "techcrunch", "arxiv", "openalex", "epo")
+MAX_CANDIDATES = 30
 STAGE_RU = {1: "концепция/исследование", 2: "прототип/PoC", 3: "пилот", 4: "раннее внедрение"}
 TREND_RU = {1: "стабильный", 2: "растёт", 3: "растёт быстро"}
 STANDARD_RX = re.compile(r"\b(iso|iec|ieee|rfc|etsi|3gpp|itu|gost|гост|pci dss|swift|iso/iec)\b", re.I)
@@ -39,6 +50,15 @@ DEPLOY_RX = re.compile(r"\b(raises|raised|funding|series [abc]|launch|launches|d
 
 def _recent(doc: SourceDoc, min_year: int) -> bool:
     return not doc.published or doc.published[:4] >= str(min_year)
+
+
+def _title_key(doc: SourceDoc) -> str:
+    """Ключ дубликата: нормализованное название (Zenodo и arXiv любят версии)."""
+    return re.sub(r"[^a-zа-я0-9]+", " ", doc.title.lower()).strip()[:120]
+
+
+def _junk(doc: SourceDoc) -> bool:
+    return any(j in doc.source_name.lower() for j in JUNK_VENUES)
 
 
 def harvest(sources: dict, terms: list[str], min_year: int, progress=None) -> list[SourceDoc]:
@@ -58,32 +78,61 @@ def harvest(sources: dict, terms: list[str], min_year: int, progress=None) -> li
     with ThreadPoolExecutor(max_workers=8) as ex:
         for docs in ex.map(one, jobs):
             for d in docs:
-                if d.url and d.url not in seen and _recent(d, min_year):
+                tk = _title_key(d)
+                if d.url and d.url not in seen and tk not in seen and _recent(d, min_year) and not _junk(d):
                     seen.add(d.url)
+                    seen.add(tk)
                     out.append(d)
+    # Порядок HARVEST сохраняем: новости и стартапы — в начале списка для LLM.
+    order = {k: i for i, k in enumerate(HARVEST)}
+    out.sort(key=lambda d: order.get(_source_key(d), 99))
     if progress:
         progress(f"собрано документов: {len(out)} из {len(jobs)} запросов к источникам")
     return out
 
 
-def evidence_for(sources: dict, name: str, base: list[SourceDoc], limit: int = 4) -> list[SourceDoc]:
-    """Документы-подтверждения кандидата: из общей выборки плюс прямой поиск по названию."""
-    seen = {d.url for d in base}
-    out = list(base)
+def _source_key(doc: SourceDoc) -> str:
+    name = doc.source_name.lower()
+    if name.startswith("google news"):
+        return "gnews"
+    if name.startswith("techcrunch"):
+        return "techcrunch"
+    if name.startswith("openalex"):
+        return "openalex"
+    for k in ("arxiv", "github", "hugging", "y combinator", "epo"):
+        if name.startswith(k):
+            return {"hugging": "huggingface", "y combinator": "yc"}.get(k, k)
+    return "news"
 
-    def one(key):
+
+def evidence_for(sources: dict, name: str, base: list[SourceDoc], limit: int = 4,
+                 aliases: list[str] | None = None, companies: list[str] | None = None) -> list[SourceDoc]:
+    """Документы-подтверждения кандидата: из общей выборки плюс прямой поиск.
+
+    Ищем не только по названию, но и по синонимам и по компаниям из документов —
+    так делает аналитик: новость о раунде стартапа подтверждает технологию,
+    даже если в заголовке её название не звучит.
+    """
+    seen = {d.url for d in base} | {_title_key(d) for d in base}
+    out = list(base)
+    queries = list(dict.fromkeys([name] + (aliases or [])[:2] + (companies or [])[:2]))
+
+    def one(job):
+        key, q = job
         try:
-            return sources[key].search(name, limit)
+            return sources[key].search(q, limit)
         except Exception as e:
-            log.warning("подтверждения %s «%s»: %s", key, name, e)
+            log.warning("подтверждения %s «%s»: %s", key, q, e)
             return []
 
-    keys = [k for k in EVIDENCE if k in sources]
-    with ThreadPoolExecutor(max_workers=len(keys) or 1) as ex:
-        for docs in ex.map(one, keys):
+    jobs = [(k, q) for k in EVIDENCE if k in sources for q in queries]
+    with ThreadPoolExecutor(max_workers=min(len(jobs), 8) or 1) as ex:
+        for docs in ex.map(one, jobs):
             for d in docs:
-                if d.url and d.url not in seen:
+                tk = _title_key(d)
+                if d.url and d.url not in seen and tk not in seen and not _junk(d):
                     seen.add(d.url)
+                    seen.add(tk)
                     out.append(d)
     # Надёжные и свежие — вперёд; для карточки хватит восьми.
     out.sort(key=lambda d: (d.trust_level, -(int((d.published or "0000")[:4]) if d.published else 0)))
@@ -116,6 +165,13 @@ def exclusion_reason(name: str, pred, feats: dict, docs: list[SourceDoc]) -> str
     solid = [d for d in docs if d.trust_level <= 2]
     if len(docs) < 2 or (not solid and len(docs) < 3):
         return "недостаточно подтверждений: нет двух независимых источников (соцсети и блоги не считаются)"
+    kinds = {d.source_type for d in docs}
+    venues = {d.source_name for d in docs}
+    if kinds <= {PUBLICATION, PREPRINT} and (len(docs) < 3 or len(venues) < 2):
+        return "единичная научная работа: нет подтверждений вне публикаций (новости, код, патенты, компании)"
+    words = name.split()
+    if len(words) == 1 and (re.search(r"[a-z][A-Z]", name) or name.isupper()):
+        return "название конкретной системы или продукта, а не класс технологии"
     if STANDARD_RX.search(name):
         return "стандарт или протокол, а не зарождающаяся технология"
     if pred.label == 1:
@@ -131,8 +187,10 @@ def exclusion_reason(name: str, pred, feats: dict, docs: list[SourceDoc]) -> str
         return "хайп: много новостей, но нет ни публикаций, ни кода, ни патентов"
     if feats.get("breadth", 0) >= 8 and feats.get("openalex_total", 0) >= 7:
         return "массовая технология: присутствует во всех типах источников с большим объёмом"
-    top = pred.predictors[0] if pred.predictors else None
-    if top:
+    # Называем фактор, который сильнее всего тянет к «зрелым» (отрицательный вклад).
+    neg = [p for p in pred.predictors if p["contribution"] < 0]
+    if neg:
+        top = min(neg, key=lambda p: p["contribution"])
         return f"модель отнесла к зрелым: главный фактор — {top['ru']} ({top['value']})"
     return "модель отнесла к зрелым технологиям"
 
@@ -175,9 +233,37 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
                 "error": "источники не вернули документов"}
 
     say(f"Извлекаю названия технологий из {len(docs)} документов")
-    llm_docs = [{"title": d.title, "snippet": d.snippet} for d in docs]
+    llm_docs = [{"title": d.title, "snippet": d.snippet, "source_type": d.source_type} for d in docs]
     cands = llm.extract_technologies(q.get("topic_ru") or text, llm_docs)
-    say(f"Кандидатов: {len(cands)}")
+    # Второй фильтр — «технология или нет»: извлечение иногда пропускает
+    # области («generative AI», «embedded finance») и общие понятия; они
+    # уходят в исключённые с причиной «шум», не тратя лимиты на признаки.
+    noise: list[dict] = []
+    clf = Classifier(model=llm.model)
+    if clf.available and cands:
+        cats = clf.classify(q.get("topic_en") or text, [c["name_en"] for c in cands],
+                            DATA / "classify_cache.json")
+        kept = []
+        for c in cands:
+            cat = cats.get(c["name_en"], "")
+            if cat and cat != TECH:
+                noise.append({"name_en": c["name_en"], "name_ru": c.get("name_ru") or c["name_en"],
+                              "probability": 0.0, "score": 0,
+                              "exclusion_reason": f"шум: не технология, а {cat.replace('_', ' ')}"})
+            else:
+                kept.append(c)
+        cands = kept
+        llm.calls.append(CallLog(step="фильтр «технология или нет»", model=llm.model_name,
+                                 tokens_in=clf.tokens, tokens_out=0, latency_ms=0))
+
+    # Сначала кандидаты с наибольшей поддержкой в документах: их подтверждения
+    # уже на руках, а признаки по каждому стоят десятки секунд лимитов API.
+    cands.sort(key=lambda c: -len(c["docs"]))
+    if len(cands) > MAX_CANDIDATES:
+        say(f"Кандидатов: {len(cands)}, в расчёт берём {MAX_CANDIDATES} с наибольшей поддержкой")
+        cands = cands[:MAX_CANDIDATES]
+    else:
+        say(f"Кандидатов: {len(cands)}")
 
     say("Собираю подтверждения и считаю признаки")
     names = [c["name_en"] for c in cands]
@@ -185,7 +271,8 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
 
     def ev(c):
         base = [docs[i] for i in c["docs"] if 0 <= i < len(docs)]
-        return c["name_en"], evidence_for(sources, c["name_en"], base)
+        return c["name_en"], evidence_for(sources, c["name_en"], base,
+                                          aliases=c.get("aliases"), companies=c.get("companies"))
     evidence: dict[str, list[SourceDoc]] = {}
     with ThreadPoolExecutor(max_workers=4) as ex:
         for name, ed in ex.map(ev, cands):
@@ -213,8 +300,14 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
         })
 
     included = [r for r in rows if not r["exclusion_reason"]]
-    excluded = [r for r in rows if r["exclusion_reason"]]
-    included.sort(key=lambda r: (r["probability"] * 0.6 + r["score"] / 7 * 0.4), reverse=True)
+    excluded = [r for r in rows if r["exclusion_reason"]] + noise
+    # Ранг: вероятность модели, балл по методике и разнообразие подтверждений
+    # (сколько типов источников подтверждают сигнал — новости, код, патенты…).
+    for r in included:
+        kinds = {d["source_type"] for d in r["documents"]}
+        r["evidence_kinds"] = len(kinds)
+        r["rank_score"] = round(r["probability"] * 0.5 + r["score"] / 7 * 0.3 + min(len(kinds), 4) / 4 * 0.2, 4)
+    included.sort(key=lambda r: r["rank_score"], reverse=True)
     top_rows = included[:top]
 
     say(f"Пишу карточки для {len(top_rows)} сигналов")
@@ -237,7 +330,7 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
     stats = {
         "documents": len(docs),
         "sources_used": sorted({d.source_name.split(" · ")[0] for d in docs}),
-        "candidates": len(cands),
+        "candidates": len(cands) + len(noise),
         "included": len(included),
         "excluded": len(excluded),
         "confident_75": sum(1 for r in included if r["probability"] >= 0.75),

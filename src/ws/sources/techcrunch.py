@@ -14,6 +14,8 @@
 from __future__ import annotations
 
 import logging
+import threading
+import time
 
 from .base import NEWS, DiskCache, SourceDoc, clean_term
 from .http import cache_set, request
@@ -32,13 +34,22 @@ class TechCrunch:
 
     def __init__(self, ttl_hours: float = 24 * 7):
         self.cache = DiskCache("techcrunch", ttl_hours)
+        # WordPress REST у TechCrunch отвечает 403 на очередь параллельных
+        # запросов; держим один поток и паузу между вызовами.
+        self._lock = threading.Lock()
+        self._last = 0.0
 
     def _get(self, params: dict):
         key = "|".join(f"{k}={v}" for k, v in sorted(params.items()))
         cached = self.cache.get(key)
         if cached is not None:
             return cached
-        resp = request(API, params=params)
+        with self._lock:
+            gap = 0.8 - (time.monotonic() - self._last)
+            if gap > 0:
+                time.sleep(gap)
+            resp = request(API, params=params)
+            self._last = time.monotonic()
         if resp is None:
             log.warning("TechCrunch: нет ответа на %s", key)
             return None

@@ -24,6 +24,7 @@ def build_sources(include: set[str] | None = None) -> dict:
         "yc": lambda: __import__("ws.sources.ycombinator", fromlist=["YCombinator"]).YCombinator(),
         "news": lambda: __import__("ws.sources.news", fromlist=["News"]).News(),
         "techcrunch": lambda: __import__("ws.sources.techcrunch", fromlist=["TechCrunch"]).TechCrunch(),
+        "gnews": lambda: __import__("ws.sources.gnews", fromlist=["GoogleNews"]).GoogleNews(),
     }
     out = {}
     for key, make in makers.items():

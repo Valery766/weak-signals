@@ -101,7 +101,8 @@ class LLM:
 Верни ТОЛЬКО JSON:
 {"area": одна из [%s] или "другое",
  "topic_ru": короткое русское название направления,
- "topic_en": короткое английское название направления,
+ "topic_en": английский тег направления из 1–2 слов, как в новостях
+   ("fintech", "edge AI", "industrial robotics", "AI security"),
  "terms_en": 6–10 английских поисковых фраз (2–4 слова) — конкретные
    подобласти и классы решений внутри направления, где в 2025–2026 годах
    появляются новые стартапы, препринты, репозитории и патенты; избегай
@@ -117,24 +118,38 @@ class LLM:
         return data
 
     # --- 2. извлечение технологий из документов -----------------------------
-    EXTRACT_SYSTEM = """Ты эксперт по технологическому скаутингу. Тебе дают
-пронумерованный список документов (заголовок и аннотация) по направлению
-«{topic}». Выпиши из них названия КОНКРЕТНЫХ технологий, технических
-подходов или классов решений, которые в документах описываются как новые,
-экспериментальные или только выходящие на рынок.
+    EXTRACT_SYSTEM = """Ты аналитик технологического скаутинга: ищешь слабые
+сигналы — технологии и классы решений, которые только зарождаются. Тебе дают
+пронумерованный список документов (новости о стартапах и раундах, описания
+компаний, репозитории, препринты, патенты) по направлению «{topic}».
+Выпиши из них названия КОНКРЕТНЫХ технологий или классов решений, которые
+в документах предстают новыми, экспериментальными или только выходящими
+на рынок.
 
 Правила:
-- технология, а не компания, продукт-бренд, отрасль, метод исследования
-  или общее понятие; название — как его называют в отрасли, 2–5 слов
-  по-английски (например "optical circuit switching", "on-device fine-tuning");
+- если документ — новость о стартапе, раунде, запуске или описание компании,
+  назови класс технологии или решения, которое эта компания создаёт (по
+  описанию в документе), а не саму компанию: "Ramp raises $750M for AI
+  spend management" → "AI-native spend management";
+- технология или класс решений, а не компания, бренд, отрасль, общее понятие
+  и не само направление поиска («fintech», «neobanks», «blockchain» — не
+  ответ); название — так, как его называют в отрасли, 2–5 слов по-английски
+  ("optical circuit switching", "agentic payment protocols");
+- узкие названия из заголовков научных статей и имена конкретных систем
+  («ForensicNet», «hybrid CNN with angular margin supervision») не выписывай —
+  обобщай до класса решений, если он виден в документах, иначе пропускай;
 - только то, что реально упомянуто в документах; ничего не добавляй из памяти;
 - одинаковые технологии под разными названиями объединяй;
-- для каждой укажи номера документов, где она упомянута (не менее одного).
+- для каждой укажи номера документов, где она упомянута (не менее одного),
+  1–3 альтернативных английских формулировки для поиска (синонимы, как
+  это называют в прессе) и названия компаний или проектов из документов,
+  которые её делают (если есть).
 
 Верни ТОЛЬКО JSON-массив:
-[{{"name_en": "...", "name_ru": "русское название", "docs": [номера]}}, ...]"""
+[{{"name_en": "...", "name_ru": "русское название", "docs": [номера],
+  "aliases": ["...", "..."], "companies": ["..."]}}, ...]"""
 
-    def extract_technologies(self, topic: str, docs: list[dict], batch: int = 30,
+    def extract_technologies(self, topic: str, docs: list[dict], batch: int = 20,
                              workers: int = 4) -> list[dict]:
         """docs: [{title, snippet}] — возвращает [{name_en, name_ru, docs:[индексы]}].
 
@@ -148,8 +163,9 @@ class LLM:
             chunk = docs[start:start + batch]
             lines = []
             for i, d in enumerate(chunk, start + 1):
-                snippet = (d.get("snippet") or "")[:350].replace("\n", " ")
-                lines.append(f"{i}. {d.get('title', '')[:200]}\n   {snippet}")
+                snippet = (d.get("snippet") or "")[:700].replace("\n", " ")
+                kind = d.get("source_type") or ""
+                lines.append(f"{i}. [{kind}] {d.get('title', '')[:200]}\n   {snippet}")
             try:
                 return self.complete_json("извлечение технологий",
                                           self.EXTRACT_SYSTEM.format(topic=topic),
@@ -168,10 +184,14 @@ class LLM:
                 key = re.sub(r"\s+", " ", str(item["name_en"]).strip().lower())
                 idx = [int(n) - 1 for n in item.get("docs", []) if str(n).isdigit()]
                 idx = [i for i in idx if 0 <= i < len(docs)]
-                cur = found.setdefault(key, {"name_en": key, "name_ru": str(item.get("name_ru", "")).strip(), "docs": []})
+                cur = found.setdefault(key, {"name_en": key, "name_ru": str(item.get("name_ru", "")).strip(),
+                                             "docs": [], "aliases": [], "companies": []})
                 cur["docs"] = sorted(set(cur["docs"]) | set(idx))
                 if not cur["name_ru"] and item.get("name_ru"):
                     cur["name_ru"] = str(item["name_ru"]).strip()
+                for fld in ("aliases", "companies"):
+                    vals = [str(v).strip() for v in (item.get(fld) or []) if str(v).strip()]
+                    cur[fld] = list(dict.fromkeys(cur[fld] + vals))[:4]
         return list(found.values())
 
     # --- 3. русская карточка ------------------------------------------------

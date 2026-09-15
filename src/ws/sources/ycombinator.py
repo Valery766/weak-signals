@@ -118,7 +118,9 @@ class YCombinator:
                 source_type=self.source_type,
                 language="en",
                 trust_level=self.trust_level,
-                snippet=one or (c.get("long_description") or "")[:300],
+                # Однострочник плюс развёрнутое описание: по нему LLM понимает,
+                # какой класс технологии строит стартап.
+                snippet=(one + ". " + (c.get("long_description") or "")).strip(". ")[:600],
                 extra={
                     "batch": c.get("batch"),
                     "year": year,
