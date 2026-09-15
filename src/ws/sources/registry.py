@@ -1,0 +1,49 @@
+"""Сборка всех коннекторов в одном месте.
+
+Ключи словаря совпадают с `features.COUNT_SOURCES`, чтобы экстрактор
+признаков и генератор кандидатов видели один и тот же набор источников.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+
+log = logging.getLogger(__name__)
+
+
+def build_sources(include: set[str] | None = None) -> dict:
+    """Создать коннекторы; недоступный коннектор пропускается с предупреждением."""
+    makers = {
+        "openalex": lambda: __import__("ws.sources.openalex_src", fromlist=["OpenAlexSource"]).OpenAlexSource(),
+        "arxiv": lambda: __import__("ws.sources.arxiv", fromlist=["ArxivSource"]).ArxivSource(),
+        "crossref": lambda: __import__("ws.sources.crossref", fromlist=["CrossrefSource"]).CrossrefSource(),
+        "epo": lambda: __import__("ws.sources.epo", fromlist=["EPOSource"]).EPOSource(),
+        "github": lambda: __import__("ws.sources.github", fromlist=["GitHub"]).GitHub(token=os.getenv("GITHUB_TOKEN")),
+        "huggingface": lambda: __import__("ws.sources.huggingface", fromlist=["HuggingFace"]).HuggingFace(),
+        "yc": lambda: __import__("ws.sources.ycombinator", fromlist=["YCombinator"]).YCombinator(),
+        "news": lambda: __import__("ws.sources.news", fromlist=["News"]).News(),
+        "techcrunch": lambda: __import__("ws.sources.techcrunch", fromlist=["TechCrunch"]).TechCrunch(),
+    }
+    out = {}
+    for key, make in makers.items():
+        if include and key not in include:
+            continue
+        try:
+            out[key] = make()
+        except Exception as e:
+            log.warning("коннектор %s не создан: %s", key, e)
+    return out
+
+
+def build_wikipedia():
+    from .wikipedia import WikipediaSource
+    return WikipediaSource()
+
+
+def build_extractor(end_year: int = 2026, include: set[str] | None = None):
+    """Готовый экстрактор признаков со всеми источниками."""
+    from ..features import FeatureExtractor
+    sources = build_sources(include)
+    return FeatureExtractor(sources=sources, wikipedia=build_wikipedia(),
+                            news_store=sources.get("news"), end_year=end_year)

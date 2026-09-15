@@ -1,0 +1,14 @@
+{
+  "sources": [
+    { "key": "openalex", "name": "OpenAlex", "type": "публикация", "trust_level": 1 },
+    { "key": "arxiv", "name": "arXiv", "type": "препринт", "trust_level": 1 },
+    { "key": "crossref", "name": "Crossref", "type": "публикация", "trust_level": 1 },
+    { "key": "epo", "name": "EPO", "type": "патент", "trust_level": 1 },
+    { "key": "wikipedia", "name": "Wikipedia", "type": "энциклопедия", "trust_level": 2 },
+    { "key": "news", "name": "RSS-новости (34 ленты)", "type": "новость", "trust_level": 2 },
+    { "key": "techcrunch", "name": "TechCrunch (архив)", "type": "новость", "trust_level": 2 },
+    { "key": "github", "name": "GitHub", "type": "код", "trust_level": 3 },
+    { "key": "huggingface", "name": "Hugging Face", "type": "модель", "trust_level": 3 },
+    { "key": "yc", "name": "Y Combinator", "type": "компания", "trust_level": 3 }
+  ]
+}

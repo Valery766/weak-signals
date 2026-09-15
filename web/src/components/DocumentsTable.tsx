@@ -1,0 +1,65 @@
+import { langRu, ruDate } from '../format';
+import type { SourceDocument } from '../types';
+import { TrustBadge } from './TrustBadge';
+
+/** Таблица источников сигнала: метаданные документа + русское резюме. */
+export function DocumentsTable({ documents }: { documents?: SourceDocument[] }) {
+  if (!documents || documents.length === 0) return <p className="muted">источники не переданы</p>;
+  return (
+    <div className="table-wrap">
+      <table className="grid">
+        <thead>
+          <tr>
+            <th>Название</th>
+            <th>Дата</th>
+            <th>Тип</th>
+            <th>Источник</th>
+            <th>Язык</th>
+            <th>Доверие</th>
+          </tr>
+        </thead>
+        <tbody>
+          {documents.map((d, i) => (
+            <DocumentRows doc={d} key={(d.url ?? '') + i} />
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function DocumentRows({ doc }: { doc: SourceDocument }) {
+  const text = doc.summary_ru || doc.snippet;
+  return (
+    <>
+      <tr className={text ? 'doc-main' : undefined}>
+        <td>
+          {doc.url ? (
+            <a href={doc.url} target="_blank" rel="noopener noreferrer">
+              {doc.title}
+            </a>
+          ) : (
+            doc.title
+          )}
+        </td>
+        <td>{ruDate(doc.published)}</td>
+        <td>{doc.source_type ?? '—'}</td>
+        <td>{doc.source_name ?? '—'}</td>
+        <td>{langRu(doc.language)}</td>
+        <td>
+          <TrustBadge level={doc.trust_level} />
+        </td>
+      </tr>
+      {text && (
+        <tr className="doc-summary">
+          <td colSpan={6}>
+            <div className="summary-ru">
+              {doc.auto_translated && <span className="tag-auto">автоперевод</span>}
+              {text}
+            </div>
+          </td>
+        </tr>
+      )}
+    </>
+  );
+}

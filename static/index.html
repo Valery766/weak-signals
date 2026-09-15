@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Слабые сигналы — поиск зарождающихся технологий</title>
+<style>
+  :root{
+    --bg:#0d1017; --panel:#151a23; --panel2:#1c2230; --line:#28303f;
+    --tx:#e8edf5; --dim:#93a0b4; --acc:#4a9eff; --ok:#3ddc97; --warn:#ffb454;
+    --r:12px; font-synthesis:none;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--tx);
+    font:15px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif}
+  header{padding:26px 22px 18px;border-bottom:1px solid var(--line);
+    background:linear-gradient(180deg,#141a26,#0d1017)}
+  .wrap{max-width:1180px;margin:0 auto;padding:0 22px}
+  h1{margin:0 0 6px;font-size:23px;letter-spacing:-.02em}
+  .sub{color:var(--dim);font-size:14px;margin:0}
+  .bar{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:20px 0 0}
+  input,select,button{font:inherit;border-radius:9px;border:1px solid var(--line);
+    background:var(--panel2);color:var(--tx);padding:11px 13px}
+  input[type=text]{flex:1;min-width:260px}
+  button{background:var(--acc);border-color:var(--acc);color:#04121f;font-weight:640;
+    cursor:pointer;padding:11px 20px}
+  button:hover{filter:brightness(1.08)}
+  button:disabled{opacity:.5;cursor:default}
+  button.ghost{background:transparent;color:var(--tx);border-color:var(--line);font-weight:500}
+  .chips{display:flex;gap:7px;flex-wrap:wrap;margin-top:11px}
+  .chip{padding:6px 12px;border:1px solid var(--line);border-radius:20px;
+    background:var(--panel);color:var(--dim);cursor:pointer;font-size:13px}
+  .chip:hover{color:var(--tx);border-color:var(--acc)}
+  main{padding:24px 0 70px}
+  .status{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);
+    padding:14px 16px;margin-bottom:18px;font-size:14px;color:var(--dim)}
+  .status b{color:var(--tx);font-weight:600}
+  .meta{display:flex;gap:22px;flex-wrap:wrap;margin-bottom:18px;font-size:13px;color:var(--dim)}
+  .meta span b{color:var(--tx)}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);
+    padding:16px 18px;margin-bottom:12px}
+  .card.head{display:flex;gap:16px;align-items:flex-start}
+  .rank{font-size:26px;font-weight:700;color:var(--acc);min-width:42px;line-height:1.1}
+  .term{font-size:18px;font-weight:640;letter-spacing:-.01em;margin:0 0 4px}
+  .facts{display:flex;gap:16px;flex-wrap:wrap;font-size:13px;color:var(--dim);margin:6px 0 0}
+  .facts b{color:var(--tx)}
+  .mot{margin:10px 0 0;color:#c7d2e2;font-size:14px}
+  .spark{height:44px;width:100%;margin-top:10px}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin-top:12px}
+  .comp{background:var(--panel2);border-radius:8px;padding:8px 10px}
+  .comp .n{font-size:11px;color:var(--dim);text-transform:uppercase;letter-spacing:.04em}
+  .comp .v{font-size:15px;font-weight:640;margin-top:2px}
+  .barline{height:4px;background:#26303f;border-radius:3px;margin-top:5px;overflow:hidden}
+  .barline i{display:block;height:100%;background:var(--acc)}
+  details{margin-top:11px}
+  summary{cursor:pointer;color:var(--dim);font-size:13px}
+  .ex{font-size:13px;color:var(--dim);margin:7px 0 0;padding-left:14px;border-left:2px solid var(--line)}
+  .ex a{color:var(--acc);text-decoration:none}
+  .tag{display:inline-block;background:var(--panel2);border:1px solid var(--line);
+    border-radius:6px;padding:2px 8px;font-size:12px;color:var(--dim);margin:3px 4px 0 0}
+  .err{border-color:#5a2230;background:#1e1216;color:#ff9d9d}
+  table{width:100%;border-collapse:collapse;font-size:13px;margin-top:8px}
+  th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line)}
+  th{color:var(--dim);font-weight:500}
+  code{background:var(--panel2);padding:2px 6px;border-radius:5px;font-size:12.5px}
+</style>
+</head>
+<body>
+<header><div class="wrap">
+  <h1>Слабые сигналы</h1>
+  <p class="sub">Поиск зарождающихся научно-технологических трендов по открытым данным.
+     Ядро счёта — Emergence Score, Porter et al. (2019).</p>
+  <div class="bar">
+    <input type="text" id="q" placeholder="технологическое направление, например: artificial intelligence" value="artificial intelligence">
+    <select id="year"><option>2025</option><option>2024</option><option>2023</option>
+      <option>2022</option><option>2021</option><option>2020</option><option>2019</option></select>
+    <select id="top"><option>15</option><option>25</option><option>10</option></select>
+    <button id="go">Найти тренды</button>
+    <button id="meth" class="ghost">Методология</button>
+  </div>
+  <div class="chips" id="chips"></div>
+</div></header>
+
+<main class="wrap">
+  <div id="status" class="status" hidden></div>
+  <div id="meta" class="meta" hidden></div>
+  <div id="out"></div>
+</main>
+
+<script>
+const $ = s => document.querySelector(s);
+const out = $('#out'), status = $('#status'), meta = $('#meta');
+
+const SUGGEST = ['artificial intelligence','quantum computing','battery technology',
+  'gene editing','robotics','cybersecurity','photonics','hydrogen energy','biotechnology'];
+$('#chips').innerHTML = SUGGEST.map(s=>`<span class="chip" data-q="${s}">${s}</span>`).join('');
+$('#chips').onclick = e => { if(e.target.dataset.q){ $('#q').value = e.target.dataset.q; go(); } };
+
+function setStatus(html, err){ status.hidden=false; status.className='status'+(err?' err':''); status.innerHTML=html; }
+
+function spark(series, years){
+  const vals = years.map(y=>series[String(y)]||0);
+  const max = Math.max(...vals,1), W=100, H=30;
+  const pts = vals.map((v,i)=>[(i/(vals.length-1))*W, H-(v/max)*H]);
+  const d = pts.map((p,i)=>(i?'L':'M')+p[0].toFixed(1)+' '+p[1].toFixed(1)).join(' ');
+  const area = d + ` L ${W} ${H} L 0 ${H} Z`;
+  return `<svg class="spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">
+    <path d="${area}" fill="rgba(74,158,255,.16)"/>
+    <path d="${d}" fill="none" stroke="#4a9eff" stroke-width="1.4" vector-effect="non-scaling-stroke"/>
+  </svg>`;
+}
+
+const LABEL = {e:'Emergence',novelty:'Новизна',acceleration:'Ускорение',persistence:'Устойчивость',
+  diffusion:'Диффузия',technicality:'Техничность',notability:'Известность',lead:'Патенты/гранты',quality:'Качество'};
+
+function card(t, years){
+  const c = t.components||{};
+  const comps = ['e','novelty','acceleration','persistence','diffusion','technicality','notability']
+    .map(k=>{const v=c[k]??0; return `<div class="comp"><div class="n">${LABEL[k]}</div>
+      <div class="v">${v.toFixed(2)}</div><div class="barline"><i style="width:${Math.round(v*100)}%"></i></div></div>`;}).join('');
+  const inst = Object.keys(t.top_institutions||{}).slice(0,4).map(i=>`<span class="tag">${i}</span>`).join('');
+  const ctry = Object.keys(t.top_countries||{}).slice(0,5).map(i=>`<span class="tag">${i}</span>`).join('');
+  const ex = (t.examples||[]).map(e=>`<div class="ex"><a href="${e.id}" target="_blank" rel="noopener">${e.title||'без названия'}</a>
+      <br>${e.year||''} · ${e.source||'источник не указан'} · цитирований: ${e.cited??0}</div>`).join('');
+  return `<div class="card">
+    <div class="head">
+      <div class="rank">${t.rank}</div>
+      <div style="flex:1">
+        <p class="term">${t.term}</p>
+        <div class="facts">
+          <span>индекс <b>${t.score.toFixed(3)}</b></span>
+          <span>EScore <b>${t.escore}</b></span>
+          <span>первый год <b>${t.first_year??'—'}</b></span>
+          <span>рост <b>×${t.growth_x}</b></span>
+          <span>работ <b>${t.total_works.toLocaleString('ru')}</b></span>
+        </div>
+        ${t.motivation?`<p class="mot">${t.motivation}</p>`:''}
+        ${spark(t.series, years)}
+        <div class="grid">${comps}</div>
+        <details><summary>Доказательная база, организации, страны</summary>
+          <div style="margin-top:8px">${inst||'<span class="tag">нет данных</span>'}</div>
+          <div style="margin-top:4px">${ctry||''}</div>
+          ${ex||'<div class="ex">примеры работ не сохранены</div>'}
+        </details>
+      </div>
+    </div>
+  </div>`;
+}
+
+function render(r){
+  meta.hidden=false;
+  meta.innerHTML = `<span>область: <b>${r.area}</b></span>
+    <span>базовый период: <b>${r.base_period[0]}–${r.base_period[1]}</b></span>
+    <span>активный период: <b>${r.active_period[0]}–${r.active_period[1]}</b></span>
+    <span>кандидатов оценено: <b>${r.candidates_scored}</b></span>
+    <span>запросов к API: <b>${r.api_calls}</b></span>`;
+  out.innerHTML = r.trends.map(t=>card(t, r.years)).join('');
+}
+
+async function poll(id){
+  for(;;){
+    const j = await (await fetch('/api/job/'+id)).json();
+    if(j.status==='running'){ setStatus('<b>Считаю…</b> '+(j.stage||'')); await new Promise(r=>setTimeout(r,1200)); continue; }
+    if(j.status==='error'){ setStatus('<b>Ошибка:</b> '+j.error, true); return; }
+    setStatus('<b>Готово.</b> '+(j.log||[]).slice(-1)[0]);
+    render(j.result); return;
+  }
+}
+
+async function go(){
+  const area = $('#q').value.trim(); if(!area) return;
+  $('#go').disabled=true; out.innerHTML=''; meta.hidden=true;
+  setStatus('<b>Запускаю…</b>');
+  try{
+    const r = await fetch('/api/analyze',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({area, end_year:+$('#year').value, top:+$('#top').value})});
+    const j = await r.json();
+    if(!r.ok){ setStatus('<b>Ошибка:</b> '+(j.detail||r.status), true); return; }
+    await poll(j.job_id);
+  }catch(e){ setStatus('<b>Ошибка сети:</b> '+e.message, true); }
+  finally{ $('#go').disabled=false; }
+}
+$('#go').onclick = go;
+$('#q').addEventListener('keydown', e=>{ if(e.key==='Enter') go(); });
+
+$('#meth').onclick = async () => {
+  const m = await (await fetch('/api/methodology')).json();
+  meta.hidden=true;
+  const rows = Object.entries(m.веса_составного_индекса)
+    .map(([k,v])=>`<tr><td>${LABEL[k]||k}</td><td><code>${k}</code></td><td>${v}</td>
+      <td>${m.описание_компонент[k]||''}</td></tr>`).join('');
+  out.innerHTML = `<div class="card">
+    <p class="term">Методология</p>
+    <p class="mot">${m.формула_EScore}</p>
+    <p class="mot">Источник формулы: ${m.источник_формулы}</p>
+    <p class="mot">Окно: базовый период ${m.окно.базовый_период_лет} года,
+       активный ${m.окно.активный_период_лет} лет.</p>
+    <table><tr><th>Компонента</th><th>Ключ</th><th>Вес</th><th>Что означает</th></tr>${rows}</table>
+    <details open><summary>Пороги отбора кандидатов (Porter)</summary>
+      <table>${Object.entries(m.пороги_Porter).map(([k,v])=>`<tr><td>${k.replace(/_/g,' ')}</td><td><b>${v}</b></td></tr>`).join('')}</table>
+    </details>
+  </div>`;
+  setStatus('Методология сервиса. Те же значения используются в расчёте.');
+};
+
+fetch('/api/cached').then(r=>r.json()).then(d=>{
+  if(!d.items.length) return;
+  const links = d.items.map(i=>`<span class="chip" data-file="${i.file}">${i.area} · ${i.end_year} · ${i.trends}</span>`).join('');
+  setStatus('Уже посчитано: '+links);
+  status.onclick = async e => {
+    if(!e.target.dataset.file) return;
+    const r = await (await fetch('/api/result/'+e.target.dataset.file)).json();
+    render(r); setStatus('<b>Из кэша:</b> '+r.area);
+  };
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,290 @@
+"""Новостной слой: сбор RSS в базу и поиск по накопленному корпусу.
+
+Логика простая: новости — быстрый сигнал, но лента отдаёт только последние
+20–250 записей, ряда по годам в ней нет. Поэтому мы копим ленты в свою базу
+(один опрос ≈2 400 записей, см. feeds.py), а `year_counts` и `recent_counts`
+считаем уже по накопленному. Чем дольше сервис живёт, тем длиннее история.
+
+База: `DATABASE_URL` из окружения, иначе SQLite в кэш-каталоге. Модель
+написана на нейтральных типах (String/Text/DateTime/Integer), поэтому та же
+схема работает и на PostgreSQL.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
+
+import feedparser
+from sqlalchemy import (Integer, String, Text, DateTime, create_engine, func,
+                        select, or_, and_)
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
+
+from .base import DATA, NEWS, SourceDoc, clean_term
+from .feeds import FEEDS
+from .http import request
+
+log = logging.getLogger("ws.sources.news")
+
+FEED_HEADERS = {"Accept": "application/rss+xml, application/atom+xml, "
+                          "application/xml;q=0.9, text/xml;q=0.9, */*;q=0.8"}
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class NewsItem(Base):
+    """Одна новость. URL — естественный ключ дедупликации."""
+
+    __tablename__ = "news_items"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    title: Mapped[str] = mapped_column(String(1000), nullable=False)
+    url: Mapped[str] = mapped_column(String(1000), unique=True, nullable=False, index=True)
+    published: Mapped[datetime | None] = mapped_column(DateTime, index=True)
+    source_name: Mapped[str] = mapped_column(String(200), nullable=False, index=True)
+    source_url: Mapped[str] = mapped_column(String(1000), default="")
+    language: Mapped[str] = mapped_column(String(8), default="ru")
+    trust_level: Mapped[int] = mapped_column(Integer, default=2)
+    summary: Mapped[str] = mapped_column(Text, default="")
+    fetched_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now(timezone.utc))
+
+
+def _default_url() -> str:
+    DATA.mkdir(parents=True, exist_ok=True)
+    return f"sqlite:///{DATA / 'news.db'}"
+
+
+def _entry_dt(entry) -> datetime | None:
+    """Дата записи: published_parsed, иначе updated_parsed."""
+    for key in ("published_parsed", "updated_parsed"):
+        t = entry.get(key)
+        if t:
+            try:
+                return datetime(*t[:6])
+            except (TypeError, ValueError):
+                continue
+    return None
+
+
+class NewsStore:
+    """Хранилище новостей поверх SQLAlchemy 2.0."""
+
+    def __init__(self, url: str | None = None):
+        self.url = url or os.getenv("DATABASE_URL") or _default_url()
+        try:
+            self.engine = create_engine(self.url, future=True)
+            Base.metadata.create_all(self.engine)
+        except (SQLAlchemyError, ImportError, ModuleNotFoundError) as exc:
+            # Например, не установлен драйвер PostgreSQL — не роняем пайплайн.
+            log.warning("БД %s недоступна (%s), откатываемся на SQLite", self.url, exc)
+            self.url = _default_url()
+            self.engine = create_engine(self.url, future=True)
+            Base.metadata.create_all(self.engine)
+
+    def known_urls(self) -> set[str]:
+        with Session(self.engine) as s:
+            return set(s.scalars(select(NewsItem.url)))
+
+    def add_many(self, items: list[dict]) -> int:
+        """Вставка с пропуском уже известных url. Возвращает число новых."""
+        if not items:
+            return 0
+        seen = self.known_urls()
+        fresh, batch = 0, []
+        for it in items:
+            url = (it.get("url") or "").strip()
+            if not url or url in seen:
+                continue
+            seen.add(url)
+            batch.append(NewsItem(**it))
+            fresh += 1
+        if not batch:
+            return 0
+        with Session(self.engine) as s:
+            s.add_all(batch)
+            try:
+                s.commit()
+            except SQLAlchemyError as exc:
+                s.rollback()
+                log.warning("не записали пачку новостей: %s", exc)
+                return 0
+        return fresh
+
+    def count(self) -> int:
+        with Session(self.engine) as s:
+            return int(s.scalar(select(func.count()).select_from(NewsItem)) or 0)
+
+    def counts_by_source(self) -> dict[str, int]:
+        with Session(self.engine) as s:
+            rows = s.execute(
+                select(NewsItem.source_name, func.count()).group_by(NewsItem.source_name)
+            ).all()
+        return {name: int(n) for name, n in sorted(rows, key=lambda r: -r[1])}
+
+
+def _parse_feed(feed: dict) -> tuple[dict, list[dict], str]:
+    """Разбор одной ленты. Ошибка ленты не должна ронять опрос.
+
+    Качаем через httpx, а не встроенным в feedparser urllib: на macOS у urllib
+    нет связки корневых сертификатов (SSLCertVerificationError на всех 34
+    лентах), а httpx ходит через certifi.
+    """
+    try:
+        resp = request(feed["url"], headers=FEED_HEADERS)
+        if resp is None:
+            return feed, [], "нет ответа"
+        parsed = feedparser.parse(resp.content)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("лента %s упала: %s", feed["name"], exc)
+        return feed, [], f"{type(exc).__name__}"
+    entries = parsed.get("entries") or []
+    if not entries:
+        # Три ленты из проверенных отдают 200 с пустым телом — это тоже отказ.
+        return feed, [], (f"пусто (HTTP {resp.status_code}, "
+                          f"bozo={int(bool(parsed.get('bozo')))}, "
+                          f"{len(resp.content)} б)")
+    items = []
+    for e in entries:
+        url = (e.get("link") or "").strip()
+        title = (e.get("title") or "").strip()
+        if not url or not title:
+            continue
+        summary = (e.get("summary") or "")
+        if e.get("content"):
+            summary = e["content"][0].get("value", summary)
+        items.append({
+            "title": title[:1000],
+            "url": url[:1000],
+            "published": _entry_dt(e),
+            "source_name": feed["name"],
+            "source_url": feed["url"],
+            "language": feed.get("language", "ru"),
+            "trust_level": int(feed.get("trust_level", 2)),
+            "summary": summary[:20000],
+            "fetched_at": datetime.now(timezone.utc),
+        })
+    return feed, items, ""
+
+
+def fetch_all(feeds: list[dict] | None = None, store: NewsStore | None = None,
+              workers: int = 8) -> dict:
+    """Опросить все ленты в 8 потоков и сложить новое в хранилище."""
+    feeds = feeds or FEEDS
+    store = store or NewsStore()
+    per_feed: dict[str, dict] = {}
+    everything: list[dict] = []
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        for feed, items, err in pool.map(_parse_feed, feeds):
+            per_feed[feed["name"]] = {"записей": len(items), "ошибка": err,
+                                      "url": feed["url"]}
+            if err:
+                log.warning("лента %s: %s", feed["name"], err)
+            everything.extend(items)
+    added = store.add_many(everything)
+    return {"лент": len(feeds), "получено": len(everything), "новых": added,
+            "всего_в_базе": store.count(), "по_лентам": per_feed}
+
+
+class News:
+    """Коннектор поиска по накопленным новостям (контракт base.Source)."""
+
+    name = "Новости (RSS)"
+    source_type = NEWS
+    trust_level = 2
+
+    def __init__(self, store: NewsStore | None = None):
+        self.store = store or NewsStore()
+
+    def _where(self, term: str):
+        """Все слова термина должны встретиться в заголовке или в тексте."""
+        words = [w for w in clean_term(term).lower().split() if len(w) > 1]
+        if not words:
+            return None
+        return and_(*[
+            or_(func.lower(NewsItem.title).like(f"%{w}%"),
+                func.lower(NewsItem.summary).like(f"%{w}%"))
+            for w in words
+        ])
+
+    def year_counts(self, term: str, years: list[int]) -> dict[int, int]:
+        """Сколько новостей с термином вышло в каждый год (по сохранённым)."""
+        cond = self._where(term)
+        if cond is None:
+            return {y: 0 for y in years}
+        out = {y: 0 for y in years}
+        try:
+            with Session(self.store.engine) as s:
+                rows = s.execute(
+                    select(NewsItem.published).where(cond, NewsItem.published.is_not(None))
+                ).all()
+        except SQLAlchemyError as exc:
+            log.warning("поиск по новостям не удался: %s", exc)
+            return out
+        for (dt,) in rows:
+            if dt and dt.year in out:
+                out[dt.year] += 1
+        return out
+
+    def recent_counts(self, term: str, days: tuple[int, ...] = (30, 90, 365)) -> dict:
+        """Признак «новостная скорость»: сколько публикаций за последние N дней."""
+        cond = self._where(term)
+        out = {d: 0 for d in days}
+        if cond is None:
+            return out
+        now = datetime.now()
+        try:
+            with Session(self.store.engine) as s:
+                for d in days:
+                    since = now - timedelta(days=d)
+                    out[d] = int(s.scalar(
+                        select(func.count()).select_from(NewsItem)
+                        .where(cond, NewsItem.published.is_not(None),
+                               NewsItem.published >= since)) or 0)
+        except SQLAlchemyError as exc:
+            log.warning("recent_counts не удался: %s", exc)
+        return out
+
+    def search(self, term: str, limit: int = 20) -> list[SourceDoc]:
+        """Свежие новости по термину, самые новые первыми."""
+        cond = self._where(term)
+        if cond is None:
+            return []
+        try:
+            with Session(self.store.engine) as s:
+                rows = s.scalars(
+                    select(NewsItem).where(cond)
+                    .order_by(NewsItem.published.desc().nulls_last())
+                    .limit(limit)
+                ).all()
+                return [SourceDoc(
+                    title=r.title,
+                    url=r.url,
+                    published=r.published.strftime("%Y-%m-%d") if r.published else None,
+                    source_name=r.source_name,
+                    source_type=self.source_type,
+                    language=r.language,
+                    trust_level=r.trust_level,
+                    snippet=_strip_html(r.summary)[:400],
+                    extra={"feed": r.source_url},
+                ) for r in rows]
+        except SQLAlchemyError as exc:
+            log.warning("поиск по новостям не удался: %s", exc)
+            return []
+
+
+def _strip_html(text: str) -> str:
+    """Грубая чистка тегов: в лид карточки не должно попадать разметки."""
+    out, tag = [], False
+    for ch in text or "":
+        if ch == "<":
+            tag = True
+        elif ch == ">":
+            tag = False
+        elif not tag:
+            out.append(ch)
+    return " ".join("".join(out).split())

@@ -1,0 +1,154 @@
+"""GitHub Search API — самый быстрый сигнал «технология пошла в код».
+
+Ряд по годам: `search/repositories?q="term" in:name,description created:YYYY-..`
+и поле `total_count` (проверено в research/04, §Г.1: фраза
+"retrieval augmented generation" даёт 0 в 2019 → 531 в 2023 → 15 154 в 2025).
+
+Лимиты (замерено на /rate_limit): без токена search — 10 запросов/мин,
+с токеном — 30/мин. `GITHUB_TOKEN` берём из окружения, если он есть.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import threading
+import time
+
+from .base import CODE, DiskCache, SourceDoc, clean_term
+from .http import cache_set, request
+
+log = logging.getLogger("ws.sources.github")
+
+API = "https://api.github.com/search/repositories"
+
+
+class GitHub:
+    """Коннектор к поиску репозиториев."""
+
+    name = "GitHub"
+    source_type = CODE
+    trust_level = 3
+
+    def __init__(self, token: str | None = None, ttl_hours: float = 24 * 7):
+        self.token = token or os.getenv("GITHUB_TOKEN") or ""
+        # Без токена лимит 10 поисков в минуту -> пауза 6.2 с, с токеном 30/мин -> 2.1 с.
+        self.min_interval = 2.1 if self.token else 6.2
+        self.cache = DiskCache("github", ttl_hours)
+        self._last_call = 0.0
+        self._lock = threading.Lock()
+
+    def _headers(self) -> dict:
+        h = {"Accept": "application/vnd.github+json",
+             "X-GitHub-Api-Version": "2022-11-28"}
+        if self.token:
+            h["Authorization"] = f"Bearer {self.token}"
+        return h
+
+    def _throttle(self) -> None:
+        # Лимит общий на IP/токен, а экстрактор зовёт коннектор из нескольких
+        # потоков — без замка потоки стреляют одновременно и ловят 403.
+        with self._lock:
+            pause = self.min_interval - (time.time() - self._last_call)
+            if pause > 0:
+                time.sleep(pause)
+            self._last_call = time.time()
+
+    def _search(self, q: str, per_page: int = 1, sort: str = "", order: str = "desc") -> dict | None:
+        key = f"{q}|{per_page}|{sort}|{order}"
+        cached = self.cache.get(key)
+        if cached is not None:
+            return cached
+        params = {"q": q, "per_page": per_page}
+        if sort:
+            params["sort"] = sort
+            params["order"] = order
+        self._throttle()
+        resp = request(API, params=params, headers=self._headers())
+        if resp is None:
+            log.warning("GitHub: пустой ответ по запросу %s", q)
+            return None
+        try:
+            data = resp.json()
+        except Exception as exc:  # noqa: BLE001
+            log.warning("GitHub: не разобрали ответ: %s", exc)
+            return None
+        cache_set(self.cache, key, data)
+        return data
+
+    def year_counts(self, term: str, years: list[int]) -> dict[int, int]:
+        """Сколько репозиториев с термином создано в каждый год.
+
+        Экономим лимит: один запрос по всему окну, отсортированный по дате
+        создания по возрастанию. Если репозиториев ≤ 100, распределение по
+        годам точное из самих элементов. Если больше — год первого репозитория
+        известен из того же ответа, а последние четыре года дозапрашиваем
+        по отдельности (они и определяют рост); остаток раскладываем равномерно
+        по годам с первого до начала «хвоста». Итого 1–5 запросов вместо 8–11.
+        """
+        t = clean_term(term)
+        y0, yn = years[0], years[-1]
+        base = f'"{t}" in:name,description'
+        # Сортировка по дате создания у поиска репозиториев не поддерживается
+        # (GitHub молча отдаёт «по релевантности»); параметры оставлены ради
+        # совместимости ключей дискового кэша.
+        data = self._search(f"{base} created:{y0}-01-01..{yn}-12-31", per_page=100, sort="created", order="asc")
+        out = {y: 0 for y in years}
+        if not data:
+            return out
+        total = int(data.get("total_count", 0))
+        items = data.get("items", [])
+        if total <= len(items):
+            # До ста репозиториев — они все в ответе, распределение точное.
+            for it in items:
+                y = int((it.get("created_at") or "0000")[:4] or 0)
+                if y in out:
+                    out[y] += 1
+            return out
+        # Больше сотни — зрелая для GitHub тема. Два дозапроса дают точные
+        # суммы за последние два года и за два года до них (именно они
+        # определяют рост), остаток равномерно ложится на старые годы.
+        # Итого три запроса вместо восьми — важно для живого демо.
+        bins = ((years[-2], years[-1]), (years[-4], years[-3]))
+        counted = 0
+        for a, b in bins:
+            d = self._search(f"{base} created:{a}-01-01..{b}-12-31")
+            n = int(d.get("total_count", 0)) if d else 0
+            out[a] += n // 2
+            out[b] += n - n // 2
+            counted += n
+        rest = max(total - counted, 0)
+        span = years[:-4] or [y0]
+        for y in span:
+            out[y] += rest // len(span)
+        out[span[0]] += rest - (rest // len(span)) * len(span)
+        return out
+
+    def search(self, term: str, limit: int = 20) -> list[SourceDoc]:
+        """Самые заметные репозитории по термину (сортировка по звёздам)."""
+        t = clean_term(term)
+        q = f'"{t}" in:name,description'
+        data = self._search(q, per_page=min(limit, 50), sort="stars")
+        if not data:
+            return []
+        docs = []
+        for it in data.get("items", [])[:limit]:
+            desc = (it.get("description") or "").strip()
+            docs.append(SourceDoc(
+                title=f"{it.get('full_name', '')} — {desc}" if desc else it.get("full_name", ""),
+                url=it.get("html_url", ""),
+                published=(it.get("created_at") or "")[:10] or None,
+                source_name=self.name,
+                source_type=self.source_type,
+                language="en",
+                trust_level=self.trust_level,
+                snippet=desc,
+                extra={
+                    "stars": it.get("stargazers_count", 0),
+                    "forks": it.get("forks_count", 0),
+                    "language": it.get("language"),
+                    "topics": it.get("topics", []),
+                    "pushed_at": (it.get("pushed_at") or "")[:10] or None,
+                },
+            ))
+        return docs

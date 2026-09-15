@@ -1,0 +1,255 @@
+"""Этап 2: свободный запрос → ТОП-15 слабых сигналов с источниками.
+
+Шаги (см. docs/architecture.md, диаграмма последовательности):
+  1. LLM разбирает запрос в область и английские поисковые термины;
+  2. параллельный сбор свежих документов из всех источников;
+  3. LLM выписывает названия технологий только из найденных документов;
+  4. для каждого кандидата — документы-подтверждения, признаки, модель этапа 1;
+  5. балл по методике организаторов (стадия + тренд), исключение зрелых
+     и шумовых кандидатов с указанием причины;
+  6. русские карточки для ТОП-15 — строго по документам, с пометкой «автоперевод».
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+import time
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date
+
+from .features import FEATURE_RU, FeatureExtractor
+from .llm import LLM
+from .model import Stage1Model
+from .sources.base import BLOG, CODE, COMPANY, MODEL, NEWS, PATENT, PREPRINT, PUBLICATION, SOCIAL, SourceDoc
+
+log = logging.getLogger(__name__)
+
+# Из каких источников собираем документы для извлечения кандидатов и сколько брать.
+HARVEST = {"news": 25, "techcrunch": 15, "arxiv": 15, "openalex": 15, "github": 10,
+           "huggingface": 8, "yc": 8, "epo": 8}
+EVIDENCE = ("news", "techcrunch", "arxiv", "openalex", "github", "epo")
+STAGE_RU = {1: "концепция/исследование", 2: "прототип/PoC", 3: "пилот", 4: "раннее внедрение"}
+TREND_RU = {1: "стабильный", 2: "растёт", 3: "растёт быстро"}
+STANDARD_RX = re.compile(r"\b(iso|iec|ieee|rfc|etsi|3gpp|itu|gost|гост|pci dss|swift|iso/iec)\b", re.I)
+DEPLOY_RX = re.compile(r"\b(raises|raised|funding|series [abc]|launch|launches|deploy|deployed|pilot|"
+                       r"customers|production|rollout|partnership|contract|acquire)\b", re.I)
+
+
+def _recent(doc: SourceDoc, min_year: int) -> bool:
+    return not doc.published or doc.published[:4] >= str(min_year)
+
+
+def harvest(sources: dict, terms: list[str], min_year: int, progress=None) -> list[SourceDoc]:
+    """Параллельный сбор документов по всем терминам и источникам, без дублей."""
+    jobs = [(k, t) for k in HARVEST if k in sources for t in terms]
+
+    def one(job):
+        key, term = job
+        try:
+            return sources[key].search(term, HARVEST[key])
+        except Exception as e:
+            log.warning("сбор %s «%s»: %s", key, term, e)
+            return []
+
+    seen: set[str] = set()
+    out: list[SourceDoc] = []
+    with ThreadPoolExecutor(max_workers=8) as ex:
+        for docs in ex.map(one, jobs):
+            for d in docs:
+                if d.url and d.url not in seen and _recent(d, min_year):
+                    seen.add(d.url)
+                    out.append(d)
+    if progress:
+        progress(f"собрано документов: {len(out)} из {len(jobs)} запросов к источникам")
+    return out
+
+
+def evidence_for(sources: dict, name: str, base: list[SourceDoc], limit: int = 4) -> list[SourceDoc]:
+    """Документы-подтверждения кандидата: из общей выборки плюс прямой поиск по названию."""
+    seen = {d.url for d in base}
+    out = list(base)
+
+    def one(key):
+        try:
+            return sources[key].search(name, limit)
+        except Exception as e:
+            log.warning("подтверждения %s «%s»: %s", key, name, e)
+            return []
+
+    keys = [k for k in EVIDENCE if k in sources]
+    with ThreadPoolExecutor(max_workers=len(keys) or 1) as ex:
+        for docs in ex.map(one, keys):
+            for d in docs:
+                if d.url and d.url not in seen:
+                    seen.add(d.url)
+                    out.append(d)
+    # Надёжные и свежие — вперёд; для карточки хватит восьми.
+    out.sort(key=lambda d: (d.trust_level, -(int((d.published or "0000")[:4]) if d.published else 0)))
+    return out[:8]
+
+
+def estimate_stage(docs: list[SourceDoc], feats: dict) -> int:
+    """Стадия по составу подтверждений: методика организаторов, формализованная."""
+    types = Counter(d.source_type for d in docs)
+    text = " ".join((d.title + " " + d.snippet) for d in docs if d.source_type in (NEWS, BLOG, COMPANY))
+    if types[COMPANY] or (types[NEWS] and DEPLOY_RX.search(text)):
+        return 4 if feats.get("venture", 0) > 0.7 or types[NEWS] >= 3 else 3
+    if types[CODE] or types[MODEL] or types[PATENT]:
+        return 2
+    return 1
+
+
+def estimate_trend(feats: dict) -> int:
+    growth = max(feats.get(f"{k}_growth", 0.0) for k in ("github", "arxiv", "openalex", "news", "techcrunch"))
+    accel = feats.get("news_accel", 0.0)
+    if growth >= 1.0 or accel >= 1.0:
+        return 3
+    if growth >= 0.3 or accel >= 0.3:
+        return 2
+    return 1
+
+
+def exclusion_reason(name: str, pred, feats: dict, docs: list[SourceDoc]) -> str | None:
+    """Почему кандидат не слабый сигнал — формулировка для интерфейса."""
+    solid = [d for d in docs if d.trust_level <= 2]
+    if len(docs) < 2 or (not solid and len(docs) < 3):
+        return "недостаточно подтверждений: нет двух независимых источников (соцсети и блоги не считаются)"
+    if STANDARD_RX.search(name):
+        return "стандарт или протокол, а не зарождающаяся технология"
+    if pred.label == 1:
+        return None
+    wiki_age = feats.get("wiki_age", 0)
+    total_papers = feats.get("openalex_total", 0)
+    if wiki_age >= 6 and total_papers >= 6:
+        return (f"зрелая технология: статья в Википедии {int(wiki_age)} лет, "
+                f"публикаций около {int(round(2.718 ** total_papers))}")
+    if feats.get("openalex_older_share", 0) >= 0.5 and feats.get("openalex_growth", 0) <= 0:
+        return "тренд прошёл пик: больше половины упоминаний старше четырёх лет, роста нет"
+    if feats.get("news_365d", 0) >= 2.0 and total_papers < 1.5 and feats.get("github_total", 0) < 1.5:
+        return "хайп: много новостей, но нет ни публикаций, ни кода, ни патентов"
+    if feats.get("breadth", 0) >= 8 and feats.get("openalex_total", 0) >= 7:
+        return "массовая технология: присутствует во всех типах источников с большим объёмом"
+    top = pred.predictors[0] if pred.predictors else None
+    if top:
+        return f"модель отнесла к зрелым: главный фактор — {top['ru']} ({top['value']})"
+    return "модель отнесла к зрелым технологиям"
+
+
+def facts_line(feats: dict) -> str:
+    """Числовые факты для карточки — чтобы LLM опиралась на данные, а не на память."""
+    parts = []
+    for key, ru in (("github", "GitHub"), ("arxiv", "arXiv"), ("openalex", "публикации"), ("epo", "патенты EPO"),
+                    ("techcrunch", "TechCrunch"), ("news", "новости RSS")):
+        total = feats.get(f"{key}_total", 0)
+        if total > 0:
+            n = int(round(2.718281828 ** total - 1))
+            parts.append(f"{ru}: около {n} за 8 лет, рост за 2 года {feats.get(f'{key}_growth', 0):+.1f}, "
+                         f"первое упоминание {int(feats.get(f'{key}_first_age', 0))} лет назад")
+    if feats.get("wiki_exists_en"):
+        parts.append(f"статья в Википедии есть, возраст {int(feats.get('wiki_age', 0))} лет")
+    else:
+        parts.append("статьи в Википедии нет")
+    return "; ".join(parts) or "числовых данных мало"
+
+
+def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
+              model: Stage1Model, top: int = 15, end_year: int | None = None,
+              progress=None) -> dict:
+    """Главная функция этапа 2. Возвращает словарь для API и интерфейса."""
+    t0 = time.time()
+    end_year = end_year or date.today().year
+    say = progress or (lambda m: None)
+
+    say("Разбираю запрос")
+    q = llm.parse_query(text)
+    terms = [q.get("topic_en", "")] + list(q.get("terms_en", []))
+    terms = [t for t in dict.fromkeys(t for t in terms if t)]
+    say(f"Область: {q['area']}; термины: {', '.join(terms)}")
+
+    say("Собираю свежие документы из источников")
+    docs = harvest(sources, terms, end_year - 1, say)
+    if not docs:
+        return {"query": text, "parsed": q, "trends": [], "excluded": [], "stats": {"documents": 0},
+                "error": "источники не вернули документов"}
+
+    say(f"Извлекаю названия технологий из {len(docs)} документов")
+    llm_docs = [{"title": d.title, "snippet": d.snippet} for d in docs]
+    cands = llm.extract_technologies(q.get("topic_ru") or text, llm_docs)
+    say(f"Кандидатов: {len(cands)}")
+
+    say("Собираю подтверждения и считаю признаки")
+    names = [c["name_en"] for c in cands]
+    feats_all = extractor.extract_many(names, workers=4, progress=say)
+
+    def ev(c):
+        base = [docs[i] for i in c["docs"] if 0 <= i < len(docs)]
+        return c["name_en"], evidence_for(sources, c["name_en"], base)
+    evidence: dict[str, list[SourceDoc]] = {}
+    with ThreadPoolExecutor(max_workers=4) as ex:
+        for name, ed in ex.map(ev, cands):
+            evidence[name] = ed
+
+    rows = []
+    for c in cands:
+        name = c["name_en"]
+        feats = feats_all.get(name, {})
+        pred = model.predict(feats)
+        ed = evidence.get(name, [])
+        reason = exclusion_reason(name, pred, feats, ed)
+        stage = estimate_stage(ed, feats)
+        trend = estimate_trend(feats)
+        rows.append({
+            "name_en": name, "name_ru": c.get("name_ru") or name,
+            "probability": round(pred.probability, 3),
+            "predictors": pred.predictors[:6],
+            "stage": stage, "stage_ru": STAGE_RU[stage],
+            "trend": trend, "trend_ru": TREND_RU[trend],
+            "score": stage + trend,
+            "exclusion_reason": reason,
+            "documents": [d.to_dict() for d in ed],
+            "features": feats,
+        })
+
+    included = [r for r in rows if not r["exclusion_reason"]]
+    excluded = [r for r in rows if r["exclusion_reason"]]
+    included.sort(key=lambda r: (r["probability"] * 0.6 + r["score"] / 7 * 0.4), reverse=True)
+    top_rows = included[:top]
+
+    say(f"Пишу карточки для {len(top_rows)} сигналов")
+    def card(r):
+        try:
+            return r["name_en"], llm.write_card(r["name_en"], r["name_ru"], r["documents"], facts_line(r["features"]))
+        except Exception as e:
+            log.warning("карточка «%s»: %s", r["name_en"], e)
+            return r["name_en"], {}
+    with ThreadPoolExecutor(max_workers=4) as ex:
+        cards = dict(ex.map(card, top_rows))
+    for i, r in enumerate(top_rows, 1):
+        r["rank"] = i
+        c = cards.get(r["name_en"]) or {}
+        r["card"] = {k: c.get(k, "") for k in ("description", "advantage", "case", "explanation")}
+        for d, s in zip(r["documents"], c.get("sources_ru") or []):
+            d["summary_ru"] = s
+            d["auto_translated"] = d.get("language") != "ru"
+
+    stats = {
+        "documents": len(docs),
+        "sources_used": sorted({d.source_name.split(" · ")[0] for d in docs}),
+        "candidates": len(cands),
+        "included": len(included),
+        "excluded": len(excluded),
+        "confident_75": sum(1 for r in included if r["probability"] >= 0.75),
+        "seconds": round(time.time() - t0, 1),
+    }
+    model_log = [{"step": c.step, "model": c.model, "tokens_in": c.tokens_in,
+                  "tokens_out": c.tokens_out, "latency_ms": c.latency_ms} for c in llm.calls]
+    say("готово")
+    return {
+        "query": text, "parsed": q, "model": llm.model_name, "model_log": model_log,
+        "stats": stats, "trends": top_rows,
+        "excluded": [{k: r[k] for k in ("name_en", "name_ru", "probability", "exclusion_reason", "score")}
+                     for r in excluded],
+        "feature_names_ru": FEATURE_RU,
+    }

@@ -1,0 +1,137 @@
+import { useState } from 'react';
+import { Link } from 'react-router-dom';
+import { ExcludedSection } from '../components/ExcludedSection';
+import { ModelBar } from '../components/ModelBar';
+import { Progress } from '../components/Progress';
+import { StatsBar } from '../components/StatsBar';
+import { TrendCard } from '../components/TrendCard';
+import { useJobContext } from '../JobContext';
+
+/** Шесть областей ТЗ плюс две свободные формулировки. */
+const AREA_CHIPS = [
+  'Периферийные вычисления (Edge)',
+  'Защита ИИ',
+  'Индустриальный ИИ',
+  'Инфраструктура ИИ',
+  'Роботы',
+  'Финтех',
+];
+
+const FREE_CHIPS = [
+  'перспективные решения в финтехе',
+  'что нового в защите моделей машинного обучения от атак',
+];
+
+export function SearchPage() {
+  const { state, start } = useJobContext();
+  const [text, setText] = useState(state.query);
+  const running = state.status === 'running';
+  const result = state.result;
+
+  const submit = () => {
+    const value = text.trim();
+    if (value && !running) void start(value);
+  };
+
+  const pick = (value: string) => {
+    setText(value);
+    if (!running) void start(value);
+  };
+
+  return (
+    <div className="page">
+      <section className="hero">
+        <h1>Поиск слабых сигналов</h1>
+        <p className="hero__lead">
+          Опишите направление свободным текстом. Сервис разберёт запрос, найдёт документы в открытых
+          источниках — публикациях, препринтах, патентах, новостях, репозиториях и стартапах, — оценит
+          каждого кандидата интерпретируемой моделью и покажет ТОП-15 зарождающихся технологий
+          с источниками и причинами отсева.
+        </p>
+
+        <div className="search-box">
+          <textarea
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) submit();
+            }}
+            placeholder="например: перспективные решения в финтехе"
+            rows={2}
+            autoFocus
+          />
+          <div className="search-box__row">
+            <span className="search-box__hint">Ctrl / ⌘ + Enter — начать поиск</span>
+            <button className="btn" onClick={submit} disabled={running || !text.trim()}>
+              {running ? 'Идёт поиск…' : 'Найти слабые сигналы'}
+            </button>
+          </div>
+        </div>
+
+        <div className="chips">
+          <span className="chips__label">Области ТЗ:</span>
+          {AREA_CHIPS.map((c) => (
+            <button className="chip" key={c} onClick={() => pick(c)} disabled={running}>
+              {c}
+            </button>
+          ))}
+        </div>
+        <div className="chips">
+          <span className="chips__label">Свободные формулировки:</span>
+          {FREE_CHIPS.map((c) => (
+            <button className="chip chip--free" key={c} onClick={() => pick(c)} disabled={running}>
+              {c}
+            </button>
+          ))}
+        </div>
+
+        {running && <Progress stage={state.stage} log={state.log} />}
+
+        {state.status === 'error' && (
+          <div className="error-box">
+            <b>Поиск не выполнен</b>
+            <code>{state.error}</code>
+          </div>
+        )}
+      </section>
+
+      {result && (
+        <section>
+          <div className="section-title">
+            <h2>Результат по запросу «{result.query}»</h2>
+            {result.parsed?.area && <span>область: {result.parsed.area}</span>}
+          </div>
+
+          <StatsBar stats={result.stats} />
+          <ModelBar model={result.model} log={result.model_log} />
+
+          {result.parsed?.terms_en && result.parsed.terms_en.length > 0 && (
+            <p className="muted" style={{ fontSize: 13, marginTop: 10 }}>
+              Поисковые термины модели: {result.parsed.terms_en.join(' · ')}
+            </p>
+          )}
+
+          <div className="section-title">
+            <h2>ТОП-{result.trends?.length ?? 0} слабых сигналов</h2>
+            <span>карточка разворачивается по клику · балл = стадия (1–4) + тренд (1–3)</span>
+            {state.jobId && (
+              <Link to={`/report/${state.jobId}`} style={{ marginLeft: 'auto', fontSize: 14 }}>
+                Открыть отчёт «Инсайт» →
+              </Link>
+            )}
+          </div>
+
+          {(result.trends ?? []).map((t) => (
+            <TrendCard trend={t} key={`${t.rank}-${t.name_en}`} />
+          ))}
+
+          <div className="section-title">
+            <h2>Что не прошло отбор</h2>
+            <span>каждый кандидат отсеян по явной причине</span>
+          </div>
+          <ExcludedSection items={result.excluded} />
+        </section>
+      )}
+    </div>
+  );
+}

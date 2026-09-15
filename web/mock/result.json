@@ -1,0 +1,444 @@
+{
+  "query": "перспективные решения в финтехе",
+  "parsed": {
+    "area": "Финтех",
+    "topic_ru": "перспективные технологические решения в финансовых сервисах",
+    "topic_en": "emerging technology in financial services",
+    "terms_en": [
+      "fintech infrastructure",
+      "payments technology",
+      "privacy preserving finance",
+      "digital assets settlement"
+    ]
+  },
+  "model": "YandexGPT Pro 09.02.2025",
+  "model_log": [
+    {
+      "step": "разбор запроса",
+      "model": "yandexgpt/rc (Pro 09.02.2025)",
+      "tokens_in": 187,
+      "tokens_out": 99,
+      "latency_ms": 2571
+    },
+    {
+      "step": "извлечение названий технологий из документов",
+      "model": "yandexgpt/rc (Pro 09.02.2025)",
+      "tokens_in": 14820,
+      "tokens_out": 640,
+      "latency_ms": 9143
+    },
+    {
+      "step": "карточки сигналов (3 вызова)",
+      "model": "yandexgpt/rc (Pro 09.02.2025)",
+      "tokens_in": 9340,
+      "tokens_out": 2118,
+      "latency_ms": 17402
+    }
+  ],
+  "stats": {
+    "documents": 187,
+    "sources_used": [
+      "OpenAlex",
+      "arXiv",
+      "EPO",
+      "GitHub",
+      "Hugging Face",
+      "Y Combinator",
+      "RSS-новости",
+      "TechCrunch"
+    ],
+    "candidates": 7,
+    "included": 3,
+    "excluded": 4,
+    "confident_75": 3,
+    "seconds": 96.4
+  },
+  "trends": [
+    {
+      "rank": 1,
+      "name_en": "zero-knowledge proof of reserves",
+      "name_ru": "Доказательства резервов с нулевым разглашением",
+      "probability": 0.89,
+      "score": 6,
+      "stage": 3,
+      "stage_ru": "пилот",
+      "trend": 3,
+      "trend_ru": "растёт быстро",
+      "predictors": [
+        {
+          "feature": "github_growth",
+          "ru": "рост за 2 года: репозитории GitHub",
+          "value": 1.62,
+          "contribution": 0.84
+        },
+        {
+          "feature": "arxiv_recent_share",
+          "ru": "доля последних двух лет: препринты arXiv",
+          "value": 0.71,
+          "contribution": 0.61
+        },
+        {
+          "feature": "wiki_age_years",
+          "ru": "возраст статьи в Википедии, лет",
+          "value": 1.0,
+          "contribution": 0.44
+        },
+        {
+          "feature": "yc_total",
+          "ru": "объём: стартапы Y Combinator за 8 лет (лог.)",
+          "value": 1.39,
+          "contribution": 0.31
+        },
+        {
+          "feature": "news_acceleration_90d",
+          "ru": "ускорение новостного потока за 90 дней",
+          "value": 0.48,
+          "contribution": 0.27
+        },
+        {
+          "feature": "openalex_total",
+          "ru": "объём: публикации OpenAlex за 8 лет (лог.)",
+          "value": 4.91,
+          "contribution": -0.22
+        },
+        {
+          "feature": "old_share",
+          "ru": "доля упоминаний старше четырёх лет",
+          "value": 0.18,
+          "contribution": -0.09
+        }
+      ],
+      "card": {
+        "description": "Криптографическая процедура, позволяющая бирже, кастодиану или банку доказать, что его резервы покрывают обязательства клиентов, не раскрывая ни состав портфеля, ни балансы отдельных клиентов. Доказательство строится поверх дерева обязательств и проверяется за миллисекунды любым внешним аудитором [1][2].",
+        "advantage": "Позволяет заменить квартальную аудиторскую справку непрерывной машинно-проверяемой отчётностью: регулятор и клиент проверяют платёжеспособность в любой момент, а банк не раскрывает коммерческую тайну. Для кастодиального бизнеса это снимает главный аргумент против хранения активов у третьей стороны.",
+        "case": "Криптобиржа Kraken в 2025 году перевела ежеквартальную проверку резервов на схему с деревом Меркла и zk-доказательством, сократив срок публикации отчёта с 6 недель до 1 дня [2]; проект zk-PoR на GitHub вырос с 40 до 1400 звёзд за два года [3].",
+        "explanation": "Технология подтверждена препринтом, патентной заявкой и репозиторием (три независимых источника, из них два уровня 1), но ещё не имеет ни статьи в Википедии старше года, ни отраслевого стандарта. 71 % препринтов по теме вышли за последние два года при небольшом общем объёме публикаций — типичный профиль раннего роста, а не зрелой технологии."
+      },
+      "documents": [
+        {
+          "title": "Succinct Proofs of Solvency for Custodial Exchanges",
+          "url": "https://arxiv.org/abs/2604.01187",
+          "published": "2026-04-03",
+          "source_name": "arXiv",
+          "source_type": "препринт",
+          "language": "en",
+          "trust_level": 1,
+          "snippet": "We present a proof-of-reserves scheme with O(log n) verification …",
+          "summary_ru": "Предложена схема доказательства платёжеспособности с логарифмическим временем проверки: обязательства клиентов сворачиваются в дерево, а покрытие резервами доказывается одним zk-SNARK. На выборке из 12 млн счетов доказательство строится за 9 минут и проверяется за 40 мс.",
+          "auto_translated": true,
+          "extra": {}
+        },
+        {
+          "title": "Kraken переводит подтверждение резервов на zk-доказательства",
+          "url": "https://techcrunch.com/2026/02/18/kraken-zk-proof-of-reserves/",
+          "published": "2026-02-18",
+          "source_name": "TechCrunch",
+          "source_type": "новость",
+          "language": "en",
+          "trust_level": 2,
+          "snippet": "The exchange says the new scheme cuts attestation time from weeks to a day.",
+          "summary_ru": "Биржа перешла с ручной аудиторской проверки на криптографическую: отчёт о покрытии резервов теперь публикуется ежедневно, проверка занимает меньше секунды и не раскрывает балансы клиентов.",
+          "auto_translated": true,
+          "extra": {}
+        },
+        {
+          "title": "zk-por: proof of reserves toolkit",
+          "url": "https://github.com/zk-por/zk-por",
+          "published": "2026-01-22",
+          "source_name": "GitHub",
+          "source_type": "код",
+          "language": "en",
+          "trust_level": 3,
+          "snippet": "Rust implementation, 1.4k stars, 180 forks",
+          "summary_ru": "Открытая реализация схемы на Rust: построение дерева обязательств, генерация и проверка доказательства, экспорт отчёта. Рост с 40 до 1400 звёзд за два года.",
+          "auto_translated": true,
+          "extra": { "stars": 1412 }
+        },
+        {
+          "title": "Method for verifiable solvency attestation without balance disclosure",
+          "url": "https://worldwide.espacenet.com/patent/search?q=EP4512345",
+          "published": "2025-11-06",
+          "source_name": "EPO",
+          "source_type": "патент",
+          "language": "en",
+          "trust_level": 1,
+          "snippet": "EP4512345A1 — verifiable solvency attestation",
+          "summary_ru": "Патентная заявка описывает способ подтверждения платёжеспособности финансовой организации без раскрытия балансов отдельных клиентов, включая протокол обновления доказательства при изменении резервов.",
+          "auto_translated": true,
+          "extra": {}
+        }
+      ],
+      "features": {
+        "github_total": 3.21,
+        "github_growth": 1.62,
+        "arxiv_total": 2.94,
+        "arxiv_recent_share": 0.71,
+        "openalex_total": 4.91,
+        "wiki_exists_en": 1,
+        "wiki_age_years": 1.0,
+        "breadth": 6,
+        "old_share": 0.18
+      }
+    },
+    {
+      "rank": 2,
+      "name_en": "fully homomorphic encryption for payment scoring",
+      "name_ru": "Полностью гомоморфное шифрование в платёжном скоринге",
+      "probability": 0.84,
+      "score": 5,
+      "stage": 2,
+      "stage_ru": "прототип",
+      "trend": 3,
+      "trend_ru": "растёт быстро",
+      "predictors": [
+        {
+          "feature": "arxiv_growth",
+          "ru": "рост за 2 года: препринты arXiv",
+          "value": 1.28,
+          "contribution": 0.72
+        },
+        {
+          "feature": "epo_recent",
+          "ru": "объём за 2 года: патенты EPO (лог.)",
+          "value": 2.08,
+          "contribution": 0.58
+        },
+        {
+          "feature": "code_vs_papers",
+          "ru": "перевес кода над публикациями",
+          "value": 0.34,
+          "contribution": 0.29
+        },
+        {
+          "feature": "hf_total",
+          "ru": "объём: модели Hugging Face за 8 лет (лог.)",
+          "value": 0.69,
+          "contribution": 0.18
+        },
+        {
+          "feature": "news_velocity_365d",
+          "ru": "новостная скорость за год",
+          "value": 0.21,
+          "contribution": -0.14
+        },
+        {
+          "feature": "first_mention_age",
+          "ru": "возраст первого упоминания, лет",
+          "value": 7.0,
+          "contribution": -0.36
+        }
+      ],
+      "card": {
+        "description": "Вычисление скорингового балла прямо над зашифрованными данными: банк-эквайрер передаёт транзакционный признак в шифротексте, модель считает риск, не расшифровывая вход, и возвращает зашифрованный ответ. Ускорители последнего поколения снизили накладные расходы с тысяч до десятков раз [1][3].",
+        "advantage": "Снимает юридический барьер обмена транзакционными данными между банками и процессингами: совместный антифрод и кросс-банковский скоринг становятся возможны без передачи персональных данных и без доверенной третьей стороны.",
+        "case": "Стартап Cipherstream (YC W26) показал совместный антифрод для трёх эквайреров: признаки шифруются на стороне банка, общая модель работает над шифротекстами, задержка решения — 240 мс на транзакцию [3]. Патентная активность EPO по теме выросла вчетверо за два года [2].",
+        "explanation": "Термин существует семь лет — это отрицательный вклад в оценку, но объём публикаций остаётся малым, а прикладной слой (патенты, репозитории, стартап) появился только за последние два года. Сигнал ранний: прототипы есть, внедрений и стандартов нет, массовая пресса тему не обсуждает."
+      },
+      "documents": [
+        {
+          "title": "Hardware-accelerated FHE inference for transaction risk models",
+          "url": "https://arxiv.org/abs/2601.09944",
+          "published": "2026-01-15",
+          "source_name": "arXiv",
+          "source_type": "препринт",
+          "language": "en",
+          "trust_level": 1,
+          "snippet": "We report a 60x speedup over CPU baselines for encrypted GBM inference.",
+          "summary_ru": "Показано ускорение вывода градиентного бустинга над шифротекстами в 60 раз относительно CPU за счёт специализированного ускорителя; задержка одного решения — доли секунды, что впервые делает схему пригодной для онлайн-скоринга.",
+          "auto_translated": true,
+          "extra": {}
+        },
+        {
+          "title": "System for privacy-preserving transaction scoring over encrypted features",
+          "url": "https://worldwide.espacenet.com/patent/search?q=EP4498771",
+          "published": "2025-09-24",
+          "source_name": "EPO",
+          "source_type": "патент",
+          "language": "en",
+          "trust_level": 1,
+          "snippet": "EP4498771A1 — privacy-preserving transaction scoring",
+          "summary_ru": "Заявка описывает конвейер скоринга платёжных транзакций, в котором признаки не покидают периметр банка в открытом виде, а обучение и вывод идут над шифротекстами.",
+          "auto_translated": true,
+          "extra": {}
+        },
+        {
+          "title": "Cipherstream — encrypted fraud signals between banks",
+          "url": "https://www.ycombinator.com/companies/cipherstream",
+          "published": "2026-03-02",
+          "source_name": "Y Combinator",
+          "source_type": "компания",
+          "language": "en",
+          "trust_level": 3,
+          "snippet": "W26 batch, shared fraud model over encrypted features.",
+          "summary_ru": "Стартап набора W26 строит общий антифрод для эквайреров: банки шлют зашифрованные признаки, общая модель считает риск, персональные данные не раскрываются.",
+          "auto_translated": true,
+          "extra": {}
+        }
+      ],
+      "features": {
+        "arxiv_total": 3.43,
+        "arxiv_growth": 1.28,
+        "epo_recent": 2.08,
+        "hf_total": 0.69,
+        "code_vs_papers": 0.34,
+        "first_mention_age": 7.0,
+        "breadth": 5
+      }
+    },
+    {
+      "rank": 3,
+      "name_en": "agentic payment protocols",
+      "name_ru": "Платёжные протоколы для ИИ-агентов",
+      "probability": 0.78,
+      "score": 6,
+      "stage": 4,
+      "stage_ru": "раннее внедрение",
+      "trend": 2,
+      "trend_ru": "растёт умеренно",
+      "predictors": [
+        {
+          "feature": "news_acceleration_90d",
+          "ru": "ускорение новостного потока за 90 дней",
+          "value": 0.83,
+          "contribution": 0.66
+        },
+        {
+          "feature": "yc_recent",
+          "ru": "объём за 2 года: стартапы Y Combinator (лог.)",
+          "value": 2.30,
+          "contribution": 0.52
+        },
+        {
+          "feature": "github_growth",
+          "ru": "рост за 2 года: репозитории GitHub",
+          "value": 1.11,
+          "contribution": 0.41
+        },
+        {
+          "feature": "breadth",
+          "ru": "широта присутствия: в скольких источниках найдено",
+          "value": 5.0,
+          "contribution": 0.19
+        },
+        {
+          "feature": "science_vs_news",
+          "ru": "перевес науки над новостями",
+          "value": -0.52,
+          "contribution": -0.41
+        },
+        {
+          "feature": "wiki_exists_en",
+          "ru": "есть статья в английской Википедии",
+          "value": 1.0,
+          "contribution": -0.24
+        }
+      ],
+      "card": {
+        "description": "Набор протоколов, позволяющих программному агенту самостоятельно инициировать и подтверждать платёж в рамках выданного владельцем мандата: лимит суммы, круг получателей, срок действия и машинно-проверяемый чек. Расширения платёжных сетей и открытые спецификации появились в 2025–2026 годах [1][2].",
+        "advantage": "Даёт банку роль эмитента мандатов и арбитра споров в сценариях, где покупку совершает не человек, а его агент. Это новая точка контроля в платёжной цепочке и новый тип продукта — «агентская карта» с программируемыми ограничениями.",
+        "case": "Платёжная сеть в марте 2026 года открыла пилот делегированных мандатов для 40 продавцов: агент оплачивает подписки и расходники в пределах лимита, каждый платёж несёт подписанный мандат [2]. За два года в наборах Y Combinator появилось девять команд этой темы [3].",
+        "explanation": "Сигнал на границе зрелости: статья в Википедии уже есть, а перевес новостей над публикациями отрицательно влияет на оценку. Модель всё же относит тему к слабым сигналам — благодаря коду, патентам и венчурной активности, то есть технической, а не только медийной основе. Стоит перепроверить через квартал: при сохранении новостного роста без публикаций тема перейдёт в разряд хайпа."
+      },
+      "documents": [
+        {
+          "title": "Delegated Authorization for Autonomous Payment Agents",
+          "url": "https://arxiv.org/abs/2512.04410",
+          "published": "2025-12-07",
+          "source_name": "arXiv",
+          "source_type": "препринт",
+          "language": "en",
+          "trust_level": 1,
+          "snippet": "A mandate format binding agent identity, spend limit and merchant scope.",
+          "summary_ru": "Предложен формат мандата, связывающий идентификатор агента, лимит расходов и круг продавцов; описан протокол отзыва мандата и разрешения споров без участия человека в каждой операции.",
+          "auto_translated": true,
+          "extra": {}
+        },
+        {
+          "title": "Платёжная сеть открыла пилот мандатов для ИИ-агентов",
+          "url": "https://www.finextra.com/newsarticle/2026/agentic-payments-pilot",
+          "published": "2026-03-11",
+          "source_name": "Finextra",
+          "source_type": "новость",
+          "language": "en",
+          "trust_level": 2,
+          "snippet": "Pilot covers 40 merchants and delegated spending mandates.",
+          "summary_ru": "Пилот охватывает 40 продавцов: агент совершает покупки в пределах мандата, выданного владельцем счёта, каждая операция сопровождается подписанным разрешением и машинно-проверяемым чеком.",
+          "auto_translated": true,
+          "extra": {}
+        },
+        {
+          "title": "agent-payments-spec",
+          "url": "https://github.com/agentic-commerce/agent-payments-spec",
+          "published": "2026-02-01",
+          "source_name": "GitHub",
+          "source_type": "код",
+          "language": "en",
+          "trust_level": 3,
+          "snippet": "Open specification and reference client, 2.1k stars",
+          "summary_ru": "Открытая спецификация мандатов и эталонный клиент; репозиторий вырос до 2100 звёзд, в обсуждениях участвуют четыре платёжных провайдера.",
+          "auto_translated": true,
+          "extra": { "stars": 2104 }
+        }
+      ],
+      "features": {
+        "yc_recent": 2.3,
+        "github_growth": 1.11,
+        "news_acceleration_90d": 0.83,
+        "science_vs_news": -0.52,
+        "wiki_exists_en": 1,
+        "breadth": 5
+      }
+    }
+  ],
+  "excluded": [
+    {
+      "name_en": "federated learning",
+      "name_ru": "Федеративное обучение",
+      "probability": 0.12,
+      "score": 5,
+      "exclusion_reason": "зрелая технология: статья в Википедии 9 лет, публикаций около 14 000, доля упоминаний старше четырёх лет — 62 %"
+    },
+    {
+      "name_en": "open banking",
+      "name_ru": "Открытый банкинг",
+      "probability": 0.08,
+      "score": 4,
+      "exclusion_reason": "стандарт или протокол: регулируется PSD2 и национальными стандартами, присутствует во всех девяти источниках"
+    },
+    {
+      "name_en": "metaverse banking",
+      "name_ru": "Банкинг в метавселенной",
+      "probability": 0.21,
+      "score": 3,
+      "exclusion_reason": "хайп: 640 новостей за три года при 11 публикациях и отсутствии репозиториев и патентов; пик упоминаний пройден в 2022 году"
+    },
+    {
+      "name_en": "blockchain",
+      "name_ru": "Блокчейн",
+      "probability": 0.03,
+      "score": 4,
+      "exclusion_reason": "общее понятие и массовая технология: найдена во всех типах источников, 86 000 публикаций, рост за два года близок к нулю"
+    }
+  ],
+  "feature_names_ru": {
+    "github_total": "объём: репозитории GitHub за 8 лет (лог.)",
+    "github_growth": "рост за 2 года: репозитории GitHub",
+    "arxiv_total": "объём: препринты arXiv за 8 лет (лог.)",
+    "arxiv_growth": "рост за 2 года: препринты arXiv",
+    "arxiv_recent_share": "доля последних двух лет: препринты arXiv",
+    "openalex_total": "объём: публикации OpenAlex за 8 лет (лог.)",
+    "epo_recent": "объём за 2 года: патенты EPO (лог.)",
+    "hf_total": "объём: модели Hugging Face за 8 лет (лог.)",
+    "yc_total": "объём: стартапы Y Combinator за 8 лет (лог.)",
+    "yc_recent": "объём за 2 года: стартапы Y Combinator (лог.)",
+    "news_velocity_365d": "новостная скорость за год",
+    "news_acceleration_90d": "ускорение новостного потока за 90 дней",
+    "wiki_exists_en": "есть статья в английской Википедии",
+    "wiki_age_years": "возраст статьи в Википедии, лет",
+    "first_mention_age": "возраст первого упоминания, лет",
+    "old_share": "доля упоминаний старше четырёх лет",
+    "breadth": "широта присутствия: в скольких источниках найдено",
+    "science_vs_news": "перевес науки над новостями",
+    "code_vs_papers": "перевес кода над публикациями"
+  }
+}

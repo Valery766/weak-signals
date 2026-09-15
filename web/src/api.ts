@@ -1,0 +1,127 @@
+// Доступ к REST API. При VITE_MOCK=1 сеть не используется вовсе:
+// данные берутся из web/mock/*.json, а прогресс имитируется по шагам.
+
+import type { Job, ModelInfo, QueryResult, SourcesInfo } from './types';
+
+export const MOCK = import.meta.env.VITE_MOCK === '1';
+
+/** Шаги, которые сервис проходит по запросу (для индикатора и мок-режима). */
+export const PIPELINE_STAGES: string[] = [
+  'разбор запроса моделью: область и английские поисковые термины',
+  'поиск публикаций: OpenAlex, Crossref',
+  'поиск препринтов: arXiv',
+  'поиск патентов: EPO',
+  'новости: 34 RSS-ленты и архив TechCrunch',
+  'код и продукты: GitHub, Hugging Face, Y Combinator',
+  'извлечение названий технологий из найденных документов',
+  'расчёт признаков по источникам',
+  'классификация: логистическая регрессия, вероятность и предикторы',
+  'скоринг: стадия + тренд, отсев зрелых и хайпа',
+  'карточки сигналов: YandexGPT Pro по найденным документам',
+];
+
+async function asError(r: Response): Promise<Error> {
+  let text = `${r.status} ${r.statusText}`;
+  try {
+    const body = await r.json();
+    if (body?.detail) text = typeof body.detail === 'string' ? body.detail : JSON.stringify(body.detail);
+  } catch {
+    /* тело не JSON — оставляем код статуса */
+  }
+  return new Error(text);
+}
+
+// --- мок-режим ---------------------------------------------------------------
+
+interface MockJob {
+  started: number;
+  query: string;
+}
+
+const mockJobs = new Map<string, MockJob>();
+const STEP_MS = 1100; // один шаг конвейера в мок-режиме
+
+let mockResultCache: QueryResult | null = null;
+
+async function mockResult(query: string): Promise<QueryResult> {
+  if (!mockResultCache) {
+    const mod = await import('../mock/result.json');
+    mockResultCache = (mod.default ?? mod) as unknown as QueryResult;
+  }
+  return { ...mockResultCache, query: query || mockResultCache.query };
+}
+
+function mockJobState(job: MockJob): { done: boolean; stage: string; log: string[] } {
+  const elapsed = Date.now() - job.started;
+  const passed = Math.min(PIPELINE_STAGES.length, Math.floor(elapsed / STEP_MS));
+  const done = passed >= PIPELINE_STAGES.length;
+  return {
+    done,
+    stage: done ? 'готово' : PIPELINE_STAGES[passed],
+    log: PIPELINE_STAGES.slice(0, done ? PIPELINE_STAGES.length : passed),
+  };
+}
+
+// --- публичные вызовы --------------------------------------------------------
+
+/** POST /api/query → job_id */
+export async function postQuery(text: string, top = 15): Promise<string> {
+  if (MOCK) {
+    const id = 'mock' + Math.random().toString(36).slice(2, 10);
+    mockJobs.set(id, { started: Date.now(), query: text });
+    return id;
+  }
+  const r = await fetch('/api/query', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text, top }),
+  });
+  if (!r.ok) throw await asError(r);
+  const data = (await r.json()) as { job_id: string };
+  return data.job_id;
+}
+
+/** GET /api/job/{id} */
+export async function getJob(jobId: string, fallbackQuery = ''): Promise<Job> {
+  if (MOCK) {
+    const job = mockJobs.get(jobId);
+    if (!job) {
+      // перезагрузили страницу отчёта — отдаём готовый результат сразу
+      return { status: 'done', stage: 'готово', log: PIPELINE_STAGES, result: await mockResult(fallbackQuery) };
+    }
+    const state = mockJobState(job);
+    if (!state.done) return { status: 'running', stage: state.stage, log: state.log, result: null };
+    return { status: 'done', stage: 'готово', log: PIPELINE_STAGES, result: await mockResult(job.query) };
+  }
+  const r = await fetch(`/api/job/${encodeURIComponent(jobId)}`);
+  if (!r.ok) throw await asError(r);
+  return (await r.json()) as Job;
+}
+
+/** GET /api/model */
+export async function getModel(): Promise<ModelInfo> {
+  if (MOCK) {
+    const mod = await import('../mock/model.json');
+    await delay(350);
+    return (mod.default ?? mod) as unknown as ModelInfo;
+  }
+  const r = await fetch('/api/model');
+  if (!r.ok) throw await asError(r);
+  return (await r.json()) as ModelInfo;
+}
+
+/** GET /api/sources */
+export async function getSources(): Promise<SourcesInfo> {
+  if (MOCK) {
+    const mod = await import('../mock/sources.json');
+    await delay(250);
+    return (mod.default ?? mod) as unknown as SourcesInfo;
+  }
+  const r = await fetch('/api/sources');
+  if (!r.ok) throw await asError(r);
+  return (await r.json()) as SourcesInfo;
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}

@@ -1,0 +1,55 @@
+# Полный стенд одной командой: docker compose up --build
+# Сервисы разделены по ролям, как требует ТЗ: хранилище, парсинг (worker),
+# инференс и API (api), интерфейс (web).
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: signals
+      POSTGRES_USER: signals
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-signals}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U signals -d signals"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  api:
+    build: .
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://signals:${POSTGRES_PASSWORD:-signals}@db:5432/signals
+      WS_DATA_DIR: /data
+    volumes:
+      - wsdata:/data
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  web:
+    build: ./web
+    ports:
+      - "3000:80"
+    depends_on:
+      - api
+
+  worker:
+    build: .
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://signals:${POSTGRES_PASSWORD:-signals}@db:5432/signals
+      WS_DATA_DIR: /data
+    volumes:
+      - wsdata:/data
+    command: ["python", "scripts/worker.py"]
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  pgdata:
+  wsdata:
