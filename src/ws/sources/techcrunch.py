@@ -63,41 +63,33 @@ class TechCrunch:
         return out
 
     def year_counts(self, term: str, years: list[int]) -> dict[int, int]:
-        """Число статей за каждый год.
+        """Число статей за каждый год — тремя запросами вместо восьми.
 
-        Один запрос вместо восьми: берём 100 самых свежих статей окна с датами
-        и общий счётчик `X-WP-Total`. Если статей ≤ 100 — распределение по
-        годам точное; иначе свежие годы (после года сотой статьи) точные, а
-        остаток равномерно ложится на более ранние годы окна. WordPress-API
-        TechCrunch однопоточный и медленный, поэтому это главный выигрыш
-        по времени живого демо.
+        Точные суммы за последние два года и за два года до них (именно они
+        определяют рост), плюс общий счётчик окна; остаток равномерно ложится
+        на более ранние годы, внутри пары лет — поровну. WordPress-API
+        TechCrunch однопоточный и медленный, так что это главный выигрыш
+        по времени живого демо. Признаки модели считаются этим же кодом.
         """
         t = clean_term(term)
         out = {y: 0 for y in years}
-        data = self._get({
-            "search": t,
-            "after": f"{years[0]}-01-01T00:00:00",
-            "before": f"{years[-1]}-12-31T23:59:59",
-            "per_page": 100,
-            "orderby": "date",
-            "order": "desc",
-            "_fields": "date",
-        })
-        if not data:
+
+        def count(a: int, b: int) -> int:
+            data = self._get({"search": t, "after": f"{a}-01-01T00:00:00",
+                              "before": f"{b}-12-31T23:59:59", "per_page": 1, "_fields": "id"})
+            return int(data.get("total") or 0) if data else 0
+
+        total = count(years[0], years[-1])
+        if total == 0:
             return out
-        items = data.get("items") or []
-        if not isinstance(items, list):
-            return out
-        for it in items:
-            y = int((it.get("date") or "0000")[:4] or 0)
-            if y in out:
-                out[y] += 1
-        total = int(data.get("total") or 0)
-        if total <= len(items) or not items:
-            return out
-        cutoff = min(int((it.get("date") or "9999")[:4]) for it in items)
-        rest = max(total - len(items), 0)
-        span = [y for y in years if y < cutoff] or [years[0]]
+        counted = 0
+        for a, b in ((years[-2], years[-1]), (years[-4], years[-3])):
+            n = count(a, b)
+            out[a] += n // 2
+            out[b] += n - n // 2
+            counted += n
+        rest = max(total - counted, 0)
+        span = years[:-4] or [years[0]]
         for y in span:
             out[y] += rest // len(span)
         out[span[0]] += rest - (rest // len(span)) * len(span)
