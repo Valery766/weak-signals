@@ -1,0 +1,6 @@
+{
+  "name": "weak-signals-screenshots",
+  "private": true,
+  "description": "Снимки экранов интерфейса через Playwright и локальный Chrome (без загрузки Chromium)",
+  "dependencies": { "playwright": "1.56.1" }
+}

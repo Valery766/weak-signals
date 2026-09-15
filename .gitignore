@@ -18,3 +18,5 @@ web/dist/
 *.db
 *.predictions.csv
 .DS_Store
+tools/screenshots/node_modules/
+tools/screenshots/out/
