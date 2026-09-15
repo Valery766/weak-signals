@@ -80,3 +80,10 @@ docs/                   архитектура (PlantUML), методологи�
 - `docs/dataset-methodology.md` — построение негативного класса и протокол валидации.
 - `docs/SOURCES.md` — источники: эндпоинты, лимиты, уровни доверия.
 - `docs/model-report.md` — метрики модели этапа 1.
+
+## CI/CD
+
+Репозиторий зеркалится на SourceCraft; конфигурация пайплайна — `.sourcecraft/ci.yaml`
+(проверки бэкенда и сборка интерфейса на каждое изменение `main`, сборка Docker-образов
+по изменениям docker-файлов и тегам `v*`). Дымовой тест без сети:
+`WS_DATA_DIR=/tmp/ws-ci python tools/ci/smoke_test.py`. Подробнее — `docs/ci-cd.md`.
