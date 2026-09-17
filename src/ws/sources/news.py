@@ -23,7 +23,7 @@ from sqlalchemy import (Integer, String, Text, DateTime, create_engine, func,
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 
-from .base import DATA, NEWS, SourceDoc, clean_term
+from .base import DATA, NEWS, SourceDoc, clean_term, has_phrase, phrase_forms
 from .feeds import FEEDS
 from .http import request
 
@@ -201,8 +201,16 @@ class News:
         self.store = store or NewsStore()
 
     def _where(self, term: str):
-        """Все слова термина должны встретиться в заголовке или в тексте."""
-        words = [w for w in clean_term(term).lower().split() if len(w) > 1]
+        """SQL-предфильтр: все слова термина есть в заголовке или в тексте.
+
+        Точную фразу база не проверяет: в текстах она встречается и через
+        дефис, и через пробел, а нормализовать поле средствами SQL одинаково
+        на SQLite и PostgreSQL нельзя. Поэтому SQL отбирает кандидатов по И
+        (дёшево и с тем же индексом, что раньше), а фразу проверяет уже
+        Python — `_hit` ниже. Дефис в слове заменён на пробел, потому что в
+        LIKE он не должен обрезать слово: «co-packaged» → «co» и «packaged».
+        """
+        words = [w for w in clean_term(term).replace("-", " ").lower().split() if len(w) > 1]
         if not words:
             return None
         return and_(*[
@@ -211,56 +219,74 @@ class News:
             for w in words
         ])
 
+    @staticmethod
+    def _hit(title: str, summary: str, forms: tuple[str, ...]) -> bool:
+        """Есть ли точная фраза в заголовке или в тексте новости."""
+        return has_phrase(f"{title or ''} {_strip_html(summary or '')}", forms)
+
     def year_counts(self, term: str, years: list[int]) -> dict[int, int]:
-        """Сколько новостей с термином вышло в каждый год (по сохранённым)."""
+        """Сколько новостей с точной фразой вышло в каждый год (по сохранённым)."""
         cond = self._where(term)
-        if cond is None:
-            return {y: 0 for y in years}
+        forms = phrase_forms(term)
         out = {y: 0 for y in years}
+        if cond is None or not forms:
+            return out
         try:
             with Session(self.store.engine) as s:
                 rows = s.execute(
-                    select(NewsItem.published).where(cond, NewsItem.published.is_not(None))
+                    select(NewsItem.published, NewsItem.title, NewsItem.summary)
+                    .where(cond, NewsItem.published.is_not(None))
                 ).all()
         except SQLAlchemyError as exc:
             log.warning("поиск по новостям не удался: %s", exc)
             return out
-        for (dt,) in rows:
-            if dt and dt.year in out:
+        for dt, title, summary in rows:
+            if dt and dt.year in out and self._hit(title, summary, forms):
                 out[dt.year] += 1
         return out
 
     def recent_counts(self, term: str, days: tuple[int, ...] = (30, 90, 365)) -> dict:
-        """Признак «новостная скорость»: сколько публикаций за последние N дней."""
+        """Признак «новостная скорость»: публикаций с фразой за последние N дней."""
         cond = self._where(term)
+        forms = phrase_forms(term)
         out = {d: 0 for d in days}
-        if cond is None:
+        if cond is None or not forms:
             return out
         now = datetime.now()
+        horizon = now - timedelta(days=max(days))
         try:
             with Session(self.store.engine) as s:
-                for d in days:
-                    since = now - timedelta(days=d)
-                    out[d] = int(s.scalar(
-                        select(func.count()).select_from(NewsItem)
-                        .where(cond, NewsItem.published.is_not(None),
-                               NewsItem.published >= since)) or 0)
+                rows = s.execute(
+                    select(NewsItem.published, NewsItem.title, NewsItem.summary)
+                    .where(cond, NewsItem.published.is_not(None),
+                           NewsItem.published >= horizon)
+                ).all()
         except SQLAlchemyError as exc:
             log.warning("recent_counts не удался: %s", exc)
+            return out
+        # Одна выборка на все окна: фразу проверяем в Python, счётчик SQL для
+        # этого уже не годится.
+        for dt, title, summary in rows:
+            if not dt or not self._hit(title, summary, forms):
+                continue
+            age = (now - dt).days
+            for d in days:
+                if age <= d:
+                    out[d] += 1
         return out
 
     def search(self, term: str, limit: int = 20) -> list[SourceDoc]:
-        """Свежие новости по термину, самые новые первыми."""
+        """Свежие новости с точной фразой, самые новые первыми."""
         cond = self._where(term)
-        if cond is None:
+        forms = phrase_forms(term)
+        if cond is None or not forms:
             return []
         try:
             with Session(self.store.engine) as s:
-                rows = s.scalars(
+                rows = [r for r in s.scalars(
                     select(NewsItem).where(cond)
                     .order_by(NewsItem.published.desc().nulls_last())
-                    .limit(limit)
-                ).all()
+                ).all() if self._hit(r.title, r.summary, forms)][:limit]
                 return [SourceDoc(
                     title=r.title,
                     url=r.url,

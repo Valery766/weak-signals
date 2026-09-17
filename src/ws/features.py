@@ -10,11 +10,11 @@
 «ключевые предикторы», как требует ТЗ.
 
 Словарь признаков шире входа модели: `series_features()` считает сырые
-рядовые признаки (объём, рост, наклон, возраст первого упоминания),
+рядовые признаки (объём, рост, наклон, возраст ряда),
 `derived()` строит из них производные, а на вход классификатора идут только
-ключи из `FEATURE_RU` (см. `feature_names()`). Сырые «рост» и «возраст
-первого упоминания» в этот список не входят: в обучающей выборке они
-смешивают динамику ряда с фактом «источник ничего не нашёл» — подробности
+ключи из `FEATURE_RU` (см. `feature_names()`). Сырые «рост» и «возраст ряда»
+в этот список не входят: в обучающей выборке они смешивают динамику ряда
+с фактом «источник ничего не нашёл» — подробности
 в docstring `derived()` и в `docs/methodology.md`, раздел 3.
 """
 
@@ -45,6 +45,21 @@ COUNT_SOURCES = {
     "yc": "стартапы Y Combinator",
     "news": "новости из RSS-лент",
     "techcrunch": "статьи TechCrunch",
+}
+
+
+# Контекстные источники «И-объёма»: сколько документов находит поиск по всем
+# словам названия (мешок слов). Это не ряд технологии и в динамику не идёт —
+# только масштаб темы и доля, которую занимает в ней точная фраза. Нужно,
+# чтобы отличить «фразы нет, потому что о предмете никто не пишет» от «фразы
+# нет, потому что у зрелой области другое устоявшееся название»: после
+# перехода на фразовые ряды у 63 % позитивов и 18 % негативов обучающей
+# выборки не нашлось ни одного источника, и без контекста они неразличимы
+# (docs/agent-reports/2026-09-17-phrase-series.md).
+BAG_SOURCES = {
+    "openalex": "научные публикации (OpenAlex)",
+    "techcrunch": "статьи TechCrunch",
+    "github": "репозитории GitHub",
 }
 
 
@@ -91,8 +106,8 @@ def derived(f: dict[str, float]) -> dict[str, float]:
        агрегируются — по среднему и со взвешиванием по объёму. Отдельно
        разделяются рост при малой базе (`birth_growth` — рождение термина) и
        рост при большой базе (`hype_growth` — разогрев зрелой темы).
-    3. **Зрелость.** Возраст самого раннего упоминания, взвешенные доли
-       «старых» и «свежих» упоминаний, зрелость по Википедии.
+    3. **Зрелость.** Возраст ряда (год, к которому накопилось 10 % объёма),
+       взвешенные доли «старых» и «свежих» упоминаний, зрелость по Википедии.
     """
     out: dict[str, float] = {}
 
@@ -101,9 +116,18 @@ def derived(f: dict[str, float]) -> dict[str, float]:
         present = 1.0 if f.get(f"{k}_total", 0.0) > 0 else 0.0
         first_age = f.get(f"{k}_first_age", float(WINDOW_YEARS + 2))
         out[f"{k}_present"] = present
-        # 1 — источник впервые упомянул технологию в этом году, 0 — четыре и более лет назад.
+        # 1 — источник набрал первые 10 % объёма в этом году, 0 — четыре и более лет назад.
         out[f"{k}_new"] = present * max(0.0, 1.0 - first_age / 4.0)
         out[f"{k}_slope_sat"] = math.tanh(f.get(f"{k}_slope", 0.0))
+
+    # Доля точной фразы в И-объёме: 0 — название термина и есть то, как о нём
+    # пишут (устоявшийся термин); сильно отрицательное — слова названия
+    # встречаются часто, а сама фраза почти нет (описательное название или
+    # только зарождающийся термин). Оба слагаемых — логарифмы, поэтому
+    # разность и есть логарифм доли.
+    for k in BAG_SOURCES:
+        bag = f.get(f"bag_{k}_volume", 0.0)
+        out[f"phrase_share_{k}"] = (f.get(f"{k}_total", 0.0) - bag) if bag > 0 else 0.0
 
     # Зрелость по Википедии: 0 — статьи нет, растёт с возрастом статьи.
     # Раздельные «есть статья» и «возраст статьи» наказывали свежую статью
@@ -168,6 +192,33 @@ def derived(f: dict[str, float]) -> dict[str, float]:
     return out
 
 
+# Доля объёма ряда, по накоплению которой считается «возраст» технологии
+# в источнике. Год первого ненулевого значения для этого не годится: у
+# «agentic payments» ряд GitHub 2, 0, 0, 0, 3, 3, 445, 446 — два случайных
+# репозитория 2019 года давали возраст 7 лет и обнуляли признак новизны,
+# хотя термин родился в 2025. Десятая часть объёма отсекает такие хвосты и
+# при этом не сдвигает оценку у ровных рядов зрелых технологий.
+FIRST_AGE_QUANTILE = 0.1
+
+
+def first_age(counts: list[int], years: list[int]) -> float:
+    """Возраст года, к которому накопилось 10 % объёма ряда.
+
+    Пустой ряд — «нет данных»: WINDOW_YEARS + 2, то же значение, что и раньше.
+    У ряда с единственным ненулевым годом результат совпадает с прежним
+    «годом первого упоминания».
+    """
+    total = sum(counts)
+    if total <= 0:
+        return float(WINDOW_YEARS + 2)
+    acc = 0
+    for y, n in zip(years, counts):
+        acc += n
+        if acc >= total * FIRST_AGE_QUANTILE:
+            return float(years[-1] - y)
+    return 0.0
+
+
 def series_features(prefix: str, counts: dict[int, int], years: list[int]) -> dict[str, float]:
     """Признаки одного временного ряда."""
     c = [counts.get(y, 0) for y in years]
@@ -176,7 +227,6 @@ def series_features(prefix: str, counts: dict[int, int], years: list[int]) -> di
     prev2 = sum(c[-4:-2])
     older = sum(c[:-4])
     active = [y for y, n in zip(years, c) if n > 0]
-    first_age = (years[-1] - active[0]) if active else WINDOW_YEARS + 2
     # Наклон последних 4 лет относительно среднего уровня (аналог RecentTrend у Porter).
     tail = c[-4:]
     mean_tail = sum(tail) / 4 or 1.0
@@ -187,7 +237,7 @@ def series_features(prefix: str, counts: dict[int, int], years: list[int]) -> di
         f"{prefix}_recent_share": (last2 / total) if total else 0.0,
         f"{prefix}_growth": math.log((last2 + 1) / (prev2 + 1)),
         f"{prefix}_older_share": (older / total) if total else 0.0,
-        f"{prefix}_first_age": float(first_age),
+        f"{prefix}_first_age": first_age(c, years),
         f"{prefix}_active_years": float(len(active)),
         f"{prefix}_slope": slope,
     }
@@ -207,7 +257,7 @@ for _k, _ru in COUNT_SOURCES.items():
         f"{_k}_total": f"объём: {_ru} за {WINDOW_YEARS} лет (лог.)",
         f"{_k}_last2": f"объём: {_ru} за последние 2 года (лог.)",
         f"{_k}_present": f"источник нашёл технологию: {_ru}",
-        f"{_k}_new": f"первое упоминание не старше 4 лет: {_ru}",
+        f"{_k}_new": f"технология моложе 4 лет (10 % объёма ряда): {_ru}",
         f"{_k}_recent_share": f"доля последних 2 лет: {_ru}",
         f"{_k}_older_share": f"доля «старых» упоминаний (старше 4 лет): {_ru}",
         f"{_k}_active_years": f"число активных лет: {_ru}",
@@ -232,9 +282,9 @@ FEATURE_RU.update({
     "n_growing": "число источников с заметным ростом",
     "news_accel": "ускорение новостного потока (месяц к году)",
     # зрелость
-    "min_first_age": "возраст самого позднего «первого упоминания» среди источников, лет",
-    "max_first_age": "возраст самого раннего упоминания среди источников, лет",
-    "w_first_age": "возраст первого упоминания, взвешенный по объёму источников, лет",
+    "min_first_age": "возраст самого свежего источника (10 % объёма ряда), лет",
+    "max_first_age": "возраст самого давнего источника (10 % объёма ряда), лет",
+    "w_first_age": "возраст технологии (10 % объёма ряда), взвешенный по объёму источников, лет",
     "mean_older_share": "средняя доля упоминаний старше 4 лет по источникам",
     "mean_recent_share": "средняя доля последних 2 лет по источникам",
     "w_older_share": "доля упоминаний старше 4 лет, взвешенная по объёму источников",
@@ -254,6 +304,12 @@ FEATURE_RU.update({
     "venture": "венчурная активность (стартапы + TechCrunch)",
     "venture_density": "венчурная плотность: стартапы и деловые новости против публикаций",
 })
+# Контекст «И-объёма»: масштаб темы по словам названия и доля точной фразы в нём.
+for _k, _ru in BAG_SOURCES.items():
+    FEATURE_RU[f"bag_{_k}_volume"] = f"объём по всем словам названия (не по фразе): {_ru} (лог.)"
+    FEATURE_RU[f"bag_{_k}_last2"] = f"тот же объём за последние 2 года: {_ru} (лог.)"
+    FEATURE_RU[f"bag_{_k}_recent_share"] = f"доля последних 2 лет в объёме по всем словам названия: {_ru}"
+    FEATURE_RU[f"phrase_share_{_k}"] = f"насколько название устоялось как термин: доля фразы в этом объёме, {_ru} (лог.)"
 
 
 @dataclass
@@ -284,12 +340,30 @@ class FeatureExtractor:
                 log.warning("источник %s отказал на «%s»: %s", key, term, e)
                 return key, {}
 
+        def bag(key: str) -> tuple[str, tuple[int, int]]:
+            """Контекстный И-объём: за всё окно и за последние два года."""
+            src = self.sources.get(key)
+            fn = getattr(src, "bag_total", None) if src is not None else None
+            if fn is None:
+                return key, (0, 0)
+            try:
+                return key, (int(fn(term, self.years) or 0),
+                             int(fn(term, self.years[-2:]) or 0))
+            except Exception as e:
+                log.warning("И-объём %s отказал на «%s»: %s", key, term, e)
+                return key, (0, 0)
+
         # Источники независимы и у каждого свой лимит — опрашиваем параллельно.
         with ThreadPoolExecutor(max_workers=len(COUNT_SOURCES)) as ex:
+            bags = ex.map(bag, BAG_SOURCES)
             for key, counts in ex.map(one, COUNT_SOURCES):
                 sf = series_features(key, counts, self.years)
                 f.update(sf)
                 totals[key] = sum(counts.get(y, 0) for y in self.years)
+            for key, (total, last2) in bags:
+                f[f"bag_{key}_volume"] = _log1p(total)
+                f[f"bag_{key}_last2"] = _log1p(last2)
+                f[f"bag_{key}_recent_share"] = (last2 / total) if total else 0.0
 
         # Википедия — прямой признак зрелости: у зарождающейся технологии
         # либо нет статьи, либо она свежая и малопосещаемая.

@@ -18,6 +18,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import time
 from dataclasses import dataclass, field, asdict
 from pathlib import Path
@@ -101,3 +102,62 @@ class DiskCache:
 def clean_term(term: str) -> str:
     """Нормализация термина для запросов: без лишних пробелов и кавычек."""
     return " ".join(term.replace('"', " ").split())
+
+
+# Версия схемы ключей дискового кэша для рядов по годам. Менять при любом
+# изменении смысла ряда: старые записи тогда просто не находятся, и в признаки
+# не подмешиваются ряды, посчитанные по прежним правилам. `phrase-v2` —
+# переход с поиска «все слова термина» (И-поиск, мешок слов) на точную фразу,
+# 17.09.2026.
+SERIES_VERSION = "phrase-v2"
+
+_PUNCT = re.compile(r"[^a-z0-9а-яё'\s]+")
+
+
+def normalize(text: str) -> str:
+    """Текст к виду, в котором сравнивается фраза.
+
+    Нижний регистр; дефис, подчёркивание и слэш — разделители слов (в текстах
+    пишут и «co-packaged optics», и «co packaged optics»); остальная пунктуация
+    выбрасывается; результат обрамлён пробелами, поэтому проверка вхождения
+    фразы автоматически идёт по границам слов, а не по подстроке (иначе
+    «agent» находился бы в «agentic»).
+    """
+    s = (text or "").lower().replace("\u2019", "'").replace("\u2018", "'")
+    for ch in "-_/\u2013\u2014":
+        s = s.replace(ch, " ")
+    return " " + " ".join(_PUNCT.sub(" ", s).split()) + " "
+
+
+def phrase_forms(term: str) -> tuple[str, ...]:
+    """Варианты фразы, которые считаем одним и тем же термином.
+
+    Удалённые поисковики (OpenAlex, GitHub) приводят слова к основе сами, а
+    локальная проверка этого не умеет — поэтому допускаем единственное и
+    множественное число последнего слова: «digital twin» ↔ «digital twins»,
+    «settlement rails» ↔ «settlement rail». Больше никаких вольностей:
+    ноль по фразе должен означать ноль.
+    """
+    base = normalize(term).strip()
+    if not base:
+        return ()
+    forms = {base}
+    if base.endswith("ies") and len(base) > 4:
+        forms.add(base[:-3] + "y")
+    elif base.endswith("es") and len(base) > 3:
+        forms.add(base[:-2])
+    if base.endswith("s") and len(base) > 2:
+        forms.add(base[:-1])
+    else:
+        forms.add(base + "s")
+        if base.endswith(("s", "x", "z", "ch", "sh")):
+            forms.add(base + "es")
+    return tuple(f" {f} " for f in sorted(forms))
+
+
+def has_phrase(text: str, forms: tuple[str, ...]) -> bool:
+    """Встречается ли фраза (любая из её форм) в тексте."""
+    if not forms:
+        return False
+    blob = normalize(text)
+    return any(f in blob for f in forms)

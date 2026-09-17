@@ -4,6 +4,17 @@
 и поле `total_count` (проверено в research/04, §Г.1: фраза
 "retrieval augmented generation" даёт 0 в 2019 → 531 в 2023 → 15 154 в 2025).
 
+Кавычки у GitHub — настоящий фразовый поиск, это ровно то, что нам нужно
+(замер 17.09.2026: `"agentic payments" in:name,description` — 901 репозиторий,
+без кавычек — 6 452). Дефис GitHub нормализует сам: «co-packaged optics» и
+«co packaged optics» дают одинаковые 4 репозитория.
+
+`in:readme` намеренно НЕ включён: он считает репозитории, где фраза просто
+упомянута в описании проекта, а не те, что этой технологией являются, и
+пачкает как раз первый год ряда — по «agentic payments» за 2019 год
+`in:name,description` даёт 1 репозиторий, а с readme — 9 (по «federated
+learning» 202 против 534). Для «технология пошла в код» нужен первый счёт.
+
 Лимиты (замерено на /rate_limit): без токена search — 10 запросов/мин,
 с токеном — 30/мин. `GITHUB_TOKEN` берём из окружения, если он есть.
 """
@@ -15,7 +26,7 @@ import os
 import threading
 import time
 
-from .base import CODE, DiskCache, SourceDoc, clean_term
+from .base import CODE, SERIES_VERSION, DiskCache, SourceDoc, clean_term
 from .http import cache_set, request
 
 log = logging.getLogger("ws.sources.github")
@@ -33,7 +44,15 @@ class GitHub:
     def __init__(self, token: str | None = None, ttl_hours: float = 24 * 7):
         self.token = token or os.getenv("GITHUB_TOKEN") or ""
         # Без токена лимит 10 поисков в минуту -> пауза 6.2 с, с токеном 30/мин -> 2.1 с.
+        # Лимит общий на токен: если рядом работает второй процесс (прогрев
+        # кэша этапа 2), паузу увеличивают переменной WS_GITHUB_MIN_INTERVAL,
+        # иначе оба ловят 403 и ряд молча становится нулевым.
         self.min_interval = 2.1 if self.token else 6.2
+        try:
+            self.min_interval = max(float(os.getenv("WS_GITHUB_MIN_INTERVAL") or 0) or self.min_interval,
+                                    self.min_interval if not os.getenv("WS_GITHUB_MIN_INTERVAL") else 0.5)
+        except ValueError:
+            pass
         self.cache = DiskCache("github", ttl_hours)
         self._last_call = 0.0
         self._lock = threading.Lock()
@@ -55,7 +74,9 @@ class GitHub:
             self._last_call = time.time()
 
     def _search(self, q: str, per_page: int = 1, sort: str = "", order: str = "desc") -> dict | None:
-        key = f"{q}|{per_page}|{sort}|{order}"
+        # Версия схемы в ключе: ряды, посчитанные по прежним правилам, не
+        # должны подмешиваться в новые признаки (см. base.SERIES_VERSION).
+        key = f"{SERIES_VERSION}|{q}|{per_page}|{sort}|{order}"
         cached = self.cache.get(key)
         if cached is not None:
             return cached
@@ -123,6 +144,21 @@ class GitHub:
             out[y] += rest // len(span)
         out[span[0]] += rest - (rest // len(span)) * len(span)
         return out
+
+    def bag_total(self, term: str, years: list[int]) -> int:
+        """Контекстный объём: репозитории по всем словам названия (без кавычек).
+
+        Не ряд технологии, а масштаб темы вокруг слов названия: «agentic
+        payments» без кавычек — 6 452 репозитория против 901 по фразе.
+        Нужен, чтобы отличить «фразы нет, потому что тема никому не интересна»
+        от «фразы нет, потому что у зрелой темы другое название».
+        """
+        t = clean_term(term)
+        if not t:
+            return 0
+        q = f"{t} in:name,description created:{years[0]}-01-01..{years[-1]}-12-31"
+        data = self._search(q, per_page=1)
+        return int(data.get("total_count", 0)) if data else 0
 
     def search(self, term: str, limit: int = 20) -> list[SourceDoc]:
         """Самые заметные репозитории по термину (сортировка по звёздам)."""

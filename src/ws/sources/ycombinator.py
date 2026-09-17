@@ -15,7 +15,7 @@ from __future__ import annotations
 import logging
 from collections import Counter
 
-from .base import COMPANY, DiskCache, SourceDoc, clean_term
+from .base import COMPANY, DiskCache, SourceDoc, has_phrase, phrase_forms
 from .http import cache_set, get_json
 
 log = logging.getLogger("ws.sources.yc")
@@ -77,18 +77,25 @@ class YCombinator:
         return slim
 
     def _match(self, term: str) -> list[dict]:
-        """Подстрока термина в названии, описании или тегах (регистронезависимо)."""
-        t = clean_term(term).lower()
-        if not t:
+        """Компании, у которых точная фраза есть в названии, описании или тегах.
+
+        Раньше здесь стояло «фраза ИЛИ все слова по отдельности», то есть
+        фактически мешок слов: под «agentic payments» попадала любая компания,
+        у которой в описании где-то есть «agent» и где-то «payments». Теперь
+        только фраза, с нормализацией дефисов и множественного числа
+        (`base.phrase_forms`), поэтому ряд YC совпадает по смыслу с рядами
+        остальных источников.
+        """
+        forms = phrase_forms(term)
+        if not forms:
             return []
-        words = t.split()
         hits = []
         for c in self.companies():
             blob = " ".join(str(c.get(k) or "") for k in
-                            ("name", "one_liner", "long_description")).lower()
+                            ("name", "one_liner", "long_description"))
             blob += " " + " ".join(
-                str(x).lower() for x in (c.get("tags") or []) + (c.get("industries") or []))
-            if t in blob or all(w in blob for w in words):
+                str(x) for x in (c.get("tags") or []) + (c.get("industries") or []))
+            if has_phrase(blob, forms):
                 hits.append(c)
         return hits
 

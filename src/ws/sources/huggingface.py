@@ -15,7 +15,7 @@ import logging
 import time
 from collections import Counter
 
-from .base import MODEL, DiskCache, SourceDoc, clean_term
+from .base import MODEL, SERIES_VERSION, DiskCache, SourceDoc, clean_term
 from .http import cache_set, get_json
 
 log = logging.getLogger("ws.sources.hf")
@@ -43,7 +43,7 @@ class HuggingFace:
 
     def _fetch(self, term: str, limit: int, full: bool = False) -> list[dict]:
         """Постраничная выкачка результатов поиска (сортировка по дате создания)."""
-        key = f"{self.kind}|{term}|{limit}|{int(full)}"
+        key = f"{SERIES_VERSION}|{self.kind}|{term}|{limit}|{int(full)}"
         cached = self.cache.get(key)
         if cached is not None:
             return cached
@@ -74,7 +74,17 @@ class HuggingFace:
         return items
 
     def year_counts(self, term: str, years: list[int]) -> dict[int, int]:
-        """Сколько моделей/датасетов с термином создано в каждый год."""
+        """Сколько моделей/датасетов с термином создано в каждый год.
+
+        Поиск Hub уже фразовый: он сопоставляет запрос с идентификатором
+        модели целиком, разделители внутри имени ему безразличны. Проверено
+        17.09.2026: «machine unlearning» и «machine-unlearning» дают одни и те
+        же три модели (`Azraelix/machine-unlearning-bias` и другие),
+        «federated learning» — 13 моделей с `Federated_Learning` и
+        `FederatedLearning` в имени, «agentic payments» — ноль. Мешка слов
+        здесь нет, поэтому запрос менять не потребовалось; изменилась только
+        версия ключа кэша.
+        """
         term = clean_term(term)
         items = self._fetch(term, self.max_items)
         hist = Counter()

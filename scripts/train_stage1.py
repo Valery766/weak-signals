@@ -30,7 +30,7 @@ from sklearn.model_selection import RepeatedStratifiedKFold
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from ws.features import COUNT_SOURCES  # noqa: E402
+from ws.features import BAG_SOURCES, COUNT_SOURCES  # noqa: E402
 from ws.model import (Stage1Model, breadth_weights, load_matrix,  # noqa: E402
                       make_gbm, make_logreg)
 
@@ -41,13 +41,14 @@ C_LOGREG = 0.15          # подобрано по CV+LOAO, см. таблицу
 WEIGHT_ALPHA = 0.3       # сила выравнивания по широте присутствия
 MIN_RECALL = 0.85        # ограничение снизу на recall при подборе порога
 
-# Метрики предыдущей версии модели (84 признака, C = 0.3, без выравнивания
-# по широте, порог по F1 без ограничения на recall) — для таблицы «до/после».
+# Метрики предыдущей версии (те же 95 признаков и та же регрессия, но ряды по
+# годам считались И-поиском: «все слова термина», а не точной фразой) — для
+# таблицы «до/после». Замер 17.09.2026, docs/agent-reports/2026-09-17-stage1-model.md.
 BASELINE = {
-    "name": "84 признака, C = 0.3, без выравнивания",
-    "cv": {"accuracy": 0.805, "precision": 0.695, "recall": 0.890, "f1": 0.781, "roc_auc": 0.872},
-    "loao": {"accuracy": 0.821, "recall": 0.850, "roc_auc": 0.863, "min_accuracy": 0.744},
-    "threshold": 0.38,
+    "name": "те же 95 признаков, ряды по И-поиску («мешок слов»)",
+    "cv": {"accuracy": 0.824, "precision": 0.724, "recall": 0.890, "f1": 0.798, "roc_auc": 0.879},
+    "loao": {"accuracy": 0.805, "recall": 0.851, "roc_auc": 0.867, "min_accuracy": 0.767},
+    "threshold": 0.43,
 }
 
 # Производные признаки, появившиеся в новой версии: группы для абляции.
@@ -62,28 +63,31 @@ GROUPS = {
                                       "max_first_age", "mean_active_years"],
     "зрелость по Википедии": ["wiki_maturity"],
     "венчурная плотность": ["venture_density"],
+    "контекст И-объёма": [f"bag_{k}_{s}" for k in BAG_SOURCES for s in ("volume", "last2", "recent_share")]
+                         + [f"phrase_share_{k}" for k in BAG_SOURCES],
 }
 
 # Ручная проверка на живых терминах (не из датасета): признаки считаются по
 # сети скриптом predict_stage1.py, поэтому результат зафиксирован здесь.
 # Прогон 17.09.2026, одни и те же поисковые термины для обеих версий модели.
 LIVE_CHECK = [
-    # (термин, ожидание, P старой модели (порог 0.38), P новой (порог 0.43))
-    ("agentic payments", 1, 0.014, 0.048),
-    ("co-packaged optics", 1, 0.797, 0.835),
-    ("stablecoin settlement", 1, 0.214, 0.278),
-    ("know your agent", 1, 0.094, 0.131),
-    ("vision language action model", 1, 0.110, 0.253),
-    ("vision language model", 1, 0.008, 0.025),
-    ("machine unlearning", 1, 0.023, 0.042),
-    ("federated learning", 0, 0.000, 0.001),
-    ("blockchain technology", 0, 0.000, 0.002),
-    ("robotic process automation", 0, 0.000, 0.000),
-    ("open banking", 0, 0.000, 0.000),
+    # (термин, поисковый термин от YandexGPT, ожидание, P на И-рядах (порог 0.43), P на фразовых рядах)
+    ("agentic payments", "agentic payments", 1, 0.048, 0.002),
+    ("co-packaged optics", "co-packaged optics", 1, 0.835, 0.611),
+    ("stablecoin settlement rails", "stablecoin settlement", 1, 0.278, 0.263),
+    ("know your agent", "know your agent", 1, 0.131, 0.481),
+    ("vision language action model", "vision language model", 1, 0.253, 0.002),
+    ("machine unlearning", "machine unlearning", 1, 0.042, 0.137),
+    ("federated learning", "federated learning", 0, 0.001, 0.000),
+    ("blockchain", "blockchain technology", 0, 0.002, 0.000),
+    ("robotic process automation", "robotic process automation", 0, 0.000, 0.000),
+    ("open banking", "open banking", 0, 0.000, 0.000),
 ]
 
 # Признаки, появившиеся в новой версии представления (для раздела отчёта).
-NEW_FEATURES = ([f"{k}_present" for k in COUNT_SOURCES] + [f"{k}_new" for k in COUNT_SOURCES]
+NEW_FEATURES = ([f"bag_{k}_{s}" for k in BAG_SOURCES for s in ("volume", "last2", "recent_share")]
+                + [f"phrase_share_{k}" for k in BAG_SOURCES]
+                + [f"{k}_present" for k in COUNT_SOURCES] + [f"{k}_new" for k in COUNT_SOURCES]
                 + [f"{k}_slope_sat" for k in COUNT_SOURCES]
                 + ["mean_fall", "rise_index", "fall_index", "birth_growth", "hype_growth",
                    "born_share", "n_born_sources", "new_source_share", "n_new_sources",
@@ -220,13 +224,13 @@ def main() -> None:
         f"(alpha = {WEIGHT_ALPHA}, см. `ws.model.breadth_weights`).",
         f"Порог выбирается по максимуму F1 при ограничении recall ≥ {MIN_RECALL:.2f}.",
         "",
-        "## До и после смены представления признаков",
+        "## До и после перехода на фразовые ряды",
         "",
         "| Версия | Признаков | Порог | Accuracy | Precision | Recall | F1 | ROC-AUC |",
         "|---|---:|---:|---|---|---|---|---|",
-        f"| Было: {BASELINE['name']} | 84 | {BASELINE['threshold']:.2f} | "
+        f"| Было: {BASELINE['name']} | 95 | {BASELINE['threshold']:.2f} | "
         + " | ".join(f"{BASELINE['cv'][k]:.3f}" for k in ("accuracy", "precision", "recall", "f1", "roc_auc")) + " |",
-        f"| Стало: {X.shape[1]} признаков, C = {C_LOGREG}, выравнивание {WEIGHT_ALPHA} | {X.shape[1]} | "
+        f"| Стало: ряды по точной фразе, устойчивый возраст ряда | {X.shape[1]} | "
         f"{best_thr:.2f} | {fmt(m_thr)} |",
         "",
         "| Версия | LOAO accuracy | LOAO recall | LOAO ROC-AUC | Худшая область |",
@@ -264,7 +268,15 @@ def main() -> None:
               "рождение от разогрева там не на чем. Их смысл — на живых терминах, где ряды есть: "
               "именно `hype_growth` отделяет «выросло с большой базы» (зрелая тема) от «выросло с нуля»."]
 
-    lines += ["", "## Новые признаки", "", "| Признак | Смысл |", "|---|---|"]
+    lines += ["", "## Признаки: что изменилось", "",
+              "Ряды по годам считаются теперь по точной фразе, а возраст ряда — по году, к которому "
+              "накопилось 10 % его объёма (было: год первого ненулевого значения). Двенадцать новых "
+              "признаков — контекстный «И-объём»: сколько документов находит поиск по всем словам "
+              "названия и какую долю в нём занимает точная фраза. Он нужен потому, что после перехода "
+              "на фразу у 63 % позитивов и 18 % негативов обучающей выборки не осталось ни одного "
+              "источника, и без контекста они неразличимы: без этих признаков accuracy 0,785, с ними — "
+              f"{m_thr['accuracy']:.3f}.",
+              "", "| Признак | Смысл |", "|---|---|"]
     from ws.features import FEATURE_RU
     for n in NEW_FEATURES:
         if n in FEATURE_RU:
@@ -279,17 +291,30 @@ def main() -> None:
               "",
               "## Проверка на живых терминах (вне датасета)",
               "",
-              "| Термин | Ожидание | P, было | P, стало |",
-              "|---|---|---|---|"]
-    for term, exp, p_old, p_new in LIVE_CHECK:
-        lines.append(f"| {term} | {'слабый сигнал' if exp else 'зрелая'} | {p_old:.3f} | {p_new:.3f} |")
+              "Признаки считаются по сети скриптом `predict_stage1.py --no-evidence`; названия "
+              "переводит в поисковый термин YandexGPT Pro (один вызов), поэтому в таблице приведён "
+              "и сам поисковый термин — именно по нему считается ряд.",
+              "",
+              "| Термин | Поисковый термин | Ожидание | P на И-рядах | P на фразовых рядах |",
+              "|---|---|---|---|---|"]
+    for term, query, exp, p_old, p_new in LIVE_CHECK:
+        lines.append(f"| {term} | {query} | {'слабый сигнал' if exp else 'зрелая'} | {p_old:.3f} | {p_new:.3f} |")
     lines += ["",
-              "Зрелые термины остаются у нуля, зарождающиеся выросли в 2–3 раза. Потолок здесь ставит "
-              "уже не модель, а точность поиска в источниках: TechCrunch отдаёт по запросу "
-              "«agentic payments» 66 статей за 2019 год и 64 за 2020, OpenAlex — около 500 публикаций "
-              "в год начиная с 2019. Это поиск по мешку слов («payments»), и никакой признак не "
-              "исправит неверный ряд. Чистый ряд у GitHub (0 → 445 репозиториев в 2025) и arXiv "
-              "(0 → 28 препринтов в 2026) — там рождение термина видно точно.",
+              "Зрелые термины уверенно у нуля. У зарождающихся картина смешанная, и причина теперь "
+              "не в рядах — ряды стали чистыми, — а в обучающей выборке. После перехода на фразовый "
+              "поиск у 63 из 100 позитивов не нашлось НИ ОДНОГО источника: их `query_en` — это "
+              "описания («AI agent identity management», «robot app store skills»), а не термины, "
+              "которыми технологию называют в источниках. В результате «источник знает термин, и "
+              "знает недавно» в обучающей выборке встречается почти только у негативов, и признаки "
+              "новизны получают отрицательный знак: у «agentic payments» `yc_new` = 1 даёт вклад "
+              "−1,40, `n_new_sources` = 5 — ещё −0,66. Живой термин, который реально нашёлся в пяти "
+              "источниках, модель за это наказывает.",
+              "",
+              "Это не лечится подбором признаков: перебор семи наборов (без контекста, только доли "
+              "фразы, без признаков новизны разреженных источников и т. д.) двигает вероятность "
+              "«agentic payments» в диапазоне 0,002–0,026 при accuracy 0,816–0,848. Лечится только "
+              "заменой `query_en` у позитивов на реальные поисковые термины — это работа с датасетом, "
+              "а не с моделью (см. `docs/agent-reports/2026-09-17-phrase-series.md`).",
               ]
 
     lines += ["", "## Регуляризация и выравнивание по широте присутствия", "",
