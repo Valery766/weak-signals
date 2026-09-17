@@ -27,6 +27,8 @@ export interface TrendCardText {
   advantage?: string;
   case?: string;
   explanation?: string;
+  /** Как технологию оценивают аналитические отчёты (ТЗ: «оценки в аналитических отчётах»). */
+  reports_assessment?: string;
 }
 
 export interface Trend {
@@ -43,6 +45,8 @@ export interface Trend {
   card?: TrendCardText;
   documents?: SourceDocument[];
   features?: Record<string, number>;
+  /** Сколько подтверждений пришло из аналитических отчётов. */
+  report_sources?: number;
 }
 
 export interface ExcludedItem {

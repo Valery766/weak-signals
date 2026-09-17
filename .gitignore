@@ -1,5 +1,6 @@
 __pycache__/
 *.pyc
+.venv
 .venv/
 .env
 
@@ -8,6 +9,7 @@ data/*
 !data/dataset/
 !data/features/
 !data/model/
+!data/reports/
 cache/
 out/
 core/

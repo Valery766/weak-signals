@@ -27,6 +27,7 @@
       "score": 7, "stage": 4, "stage_ru": "раннее внедрение", "trend": 3, "trend_ru": "растёт быстро",
       "predictors": [{"feature": "github_growth", "ru": "рост за 2 года: репозитории GitHub", "value": 1.6, "contribution": 0.82}],
       "card": {"description": "…", "advantage": "…", "case": "…", "explanation": "…"},
+    "reports_assessment": "как технологию оценивают аналитические отчёты (пусто, если отчётов нет)",
       "documents": [
         {"title": "…", "url": "https://…", "published": "2026-04-14", "source_name": "TechCrunch",
          "source_type": "новость", "language": "en", "trust_level": 2, "snippet": "…",

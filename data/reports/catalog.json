@@ -1,0 +1,234 @@
+{
+  "_comment": "Каталог публичных аналитических отчётов о технологических трендах (2024-2026). Все ссылки проверены запросом 16.09.2026: HTTP 200 и непустое тело. Поля: id — стабильный ключ, kind — html | pdf | local. Правила пополнения — docs/SOURCES.md, раздел «Аналитические отчёты».",
+  "reports": [
+    {
+      "id": "gpb-foresight-2040",
+      "title": "Технологический форсайт 2040",
+      "url": "https://www.gazprombank.ru/",
+      "publisher": "Газпромбанк, Центр аналитики ДАВТ",
+      "published": "2025",
+      "language": "ru",
+      "kind": "local",
+      "path": "data/reports/local/gpb-foresight-2040.txt",
+      "origin": "research/Технологический-форсайт-2040_Газпромбанк.pdf",
+      "note": "Отчёт заказчика: 10 технологических направлений, синергии, слепые зоны до 2040 года. Текст извлечён из PDF заранее (64 МБ), поэтому читаем .txt. Текст лежит в репозитории (data/reports/local)."
+    },
+    {
+      "id": "wef-top10-2026",
+      "title": "Top 10 Emerging Technologies of 2026",
+      "url": "https://reports.weforum.org/docs/WEF_Top_10_Emerging_Technologies_Report_2026.pdf",
+      "publisher": "World Economic Forum",
+      "published": "2026",
+      "language": "en",
+      "kind": "pdf"
+    },
+    {
+      "id": "wef-top10-2025",
+      "title": "Top 10 Emerging Technologies of 2025",
+      "url": "https://reports.weforum.org/docs/WEF_Top_10_Emerging_Technologies_of_2025.pdf",
+      "publisher": "World Economic Forum",
+      "published": "2025",
+      "language": "en",
+      "kind": "pdf"
+    },
+    {
+      "id": "wef-top10-2024",
+      "title": "Top 10 Emerging Technologies of 2024",
+      "url": "https://www3.weforum.org/docs/WEF_Top_10_Emerging_Technologies_of_2024.pdf",
+      "publisher": "World Economic Forum",
+      "published": "2024",
+      "language": "en",
+      "kind": "pdf"
+    },
+    {
+      "id": "mit-tr10-2026",
+      "title": "10 Breakthrough Technologies 2026",
+      "url": "https://www.technologyreview.com/2026/01/12/1130697/10-breakthrough-technologies-2026/",
+      "publisher": "MIT Technology Review",
+      "published": "2026-01-12",
+      "language": "en",
+      "kind": "html"
+    },
+    {
+      "id": "mit-tr10-2025",
+      "title": "10 Breakthrough Technologies 2025",
+      "url": "https://www.technologyreview.com/2025/01/03/1109178/10-breakthrough-technologies-2025/",
+      "publisher": "MIT Technology Review",
+      "published": "2025-01-03",
+      "language": "en",
+      "kind": "html"
+    },
+    {
+      "id": "ai-index-2026",
+      "title": "AI Index Report 2026",
+      "url": "https://hai.stanford.edu/assets/files/ai_index_report_2026.pdf",
+      "publisher": "Stanford HAI",
+      "published": "2026",
+      "language": "en",
+      "kind": "pdf"
+    },
+    {
+      "id": "ai-index-2025",
+      "title": "AI Index Report 2025",
+      "url": "https://hai-production.s3.amazonaws.com/files/hai_ai_index_report_2025.pdf",
+      "publisher": "Stanford HAI",
+      "published": "2025",
+      "language": "en",
+      "kind": "pdf"
+    },
+    {
+      "id": "deloitte-tech-trends-2026",
+      "title": "Tech Trends 2026",
+      "url": "https://www.deloitte.com/us/en/insights/topics/technology-management/tech-trends.html",
+      "publisher": "Deloitte Insights",
+      "published": "2026",
+      "language": "en",
+      "kind": "html",
+      "note": "Официальный PDF (mkto.deloitte.com/.../DI_Tech-trends-2026.pdf) зашифрован AES и не читается pypdf без пакета cryptography — берём страницу Deloitte Insights."
+    },
+    {
+      "id": "cbinsights-tech-trends-2026",
+      "title": "Tech Trends 2026",
+      "url": "https://www.cbinsights.com/research/report/top-tech-trends-2026/",
+      "publisher": "CB Insights",
+      "published": "2026",
+      "language": "en",
+      "kind": "html"
+    },
+    {
+      "id": "cbinsights-tech-trends-2025",
+      "title": "Tech Trends 2025",
+      "url": "https://www.cbinsights.com/research/report/top-tech-trends-2025/",
+      "publisher": "CB Insights",
+      "published": "2025",
+      "language": "en",
+      "kind": "html"
+    },
+    {
+      "id": "ark-big-ideas-2026",
+      "title": "Big Ideas 2026: The Investment Opportunity Report",
+      "url": "https://etfs.ark-funds.com/hubfs/1_Download_Files_ETF_Website/Reports/ARKInvest-InvestmentOpportunityReport2026.pdf",
+      "publisher": "ARK Invest",
+      "published": "2026",
+      "language": "en",
+      "kind": "pdf"
+    },
+    {
+      "id": "a16z-big-ideas-2025",
+      "title": "Big Ideas in Tech 2025",
+      "url": "https://a16z.com/big-ideas-in-tech-2025/",
+      "publisher": "Andreessen Horowitz",
+      "published": "2025",
+      "language": "en",
+      "kind": "html"
+    },
+    {
+      "id": "sequoia-ai-2025",
+      "title": "AI in 2025: Building Blocks Firmly in Place",
+      "url": "https://www.sequoiacap.com/article/ai-in-2025/",
+      "publisher": "Sequoia Capital",
+      "published": "2025",
+      "language": "en",
+      "kind": "html"
+    },
+    {
+      "id": "nature-watch-2026",
+      "title": "Seven technologies to watch in 2026",
+      "url": "https://media.nature.com/original/magazine-assets/d41586-026-00188-6/d41586-026-00188-6.pdf",
+      "publisher": "Nature",
+      "published": "2026-01-21",
+      "language": "en",
+      "kind": "pdf"
+    },
+    {
+      "id": "nature-watch-2025",
+      "title": "Technologies to watch in 2025",
+      "url": "https://www.nature.com/articles/d41586-025-00075-6",
+      "publisher": "Nature",
+      "published": "2025-01",
+      "language": "en",
+      "kind": "html"
+    },
+    {
+      "id": "nist-ai-100-2e2025",
+      "title": "NIST AI 100-2 E2025. Adversarial Machine Learning: A Taxonomy and Terminology of Attacks and Mitigations",
+      "url": "https://nvlpubs.nist.gov/nistpubs/ai/NIST.AI.100-2e2025.pdf",
+      "publisher": "NIST",
+      "published": "2025-03",
+      "language": "en",
+      "kind": "pdf"
+    },
+    {
+      "id": "nist-fips-203",
+      "title": "FIPS 203. Module-Lattice-Based Key-Encapsulation Mechanism Standard",
+      "url": "https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.203.pdf",
+      "publisher": "NIST",
+      "published": "2024-08-13",
+      "language": "en",
+      "kind": "pdf"
+    },
+    {
+      "id": "enisa-threat-landscape-2025",
+      "title": "ENISA Threat Landscape 2025",
+      "url": "https://www.enisa.europa.eu/sites/default/files/2026-01/ENISA%20Threat%20Landscape%202025_v1.2.pdf",
+      "publisher": "ENISA",
+      "published": "2025-10",
+      "language": "en",
+      "kind": "pdf"
+    },
+    {
+      "id": "bis-ar2025-ch3",
+      "title": "Annual Economic Report 2025, гл. III. The next-generation monetary and financial system",
+      "url": "https://www.bis.org/publ/arpdf/ar2025e3.htm",
+      "publisher": "Bank for International Settlements",
+      "published": "2025-06-24",
+      "language": "en",
+      "kind": "html"
+    },
+    {
+      "id": "cbr-onfintech-2025-2027",
+      "title": "Основные направления развития финансовых технологий на период 2025-2027 годов",
+      "url": "https://www.cbr.ru/Content/Document/File/166399/onfintech_2025-27.pdf",
+      "publisher": "Банк России",
+      "published": "2025",
+      "language": "ru",
+      "kind": "pdf"
+    },
+    {
+      "id": "cbr-onrnps-2025-2027",
+      "title": "Основные направления развития национальной платёжной системы на период 2025-2027 годов",
+      "url": "https://cbr.ru/content/document/file/170680/onrnps_2025-27.pdf",
+      "publisher": "Банк России",
+      "published": "2025",
+      "language": "ru",
+      "kind": "pdf"
+    },
+    {
+      "id": "issek-sti-policy-2025",
+      "title": "Тренды мировой научно-технической политики в 2025 году",
+      "url": "https://issek.hse.ru/news/1160250802.html",
+      "publisher": "ИСИЭЗ НИУ ВШЭ",
+      "published": "2025",
+      "language": "ru",
+      "kind": "html"
+    },
+    {
+      "id": "issek-sti-policy-2025q3",
+      "title": "Тренды мировой научно-технической политики в III квартале 2025 года",
+      "url": "https://issek.hse.ru/news/1109965058.html",
+      "publisher": "ИСИЭЗ НИУ ВШЭ",
+      "published": "2025",
+      "language": "ru",
+      "kind": "html"
+    },
+    {
+      "id": "csr-tech-megatrends",
+      "title": "Технологические мегатренды определяют будущий облик экономики и общества",
+      "url": "https://www.csr.ru/ru/news/eksperty-tssr-tehnologicheskie-megatrendy-opredelyayut-budushhij-oblik-ekonomiki-i-obshhestva/",
+      "publisher": "Центр стратегических разработок",
+      "published": "2025",
+      "language": "ru",
+      "kind": "html"
+    }
+  ]
+}

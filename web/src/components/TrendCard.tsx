@@ -67,6 +67,12 @@ export function TrendCard({ trend, defaultOpen = false }: { trend: Trend; defaul
               <p>{card.explanation}</p>
             </div>
           )}
+          {card.reports_assessment && (
+            <div className="block">
+              <h4>Оценки в аналитических отчётах</h4>
+              <p>{card.reports_assessment}</p>
+            </div>
+          )}
 
           <div className="block">
             <h4>Источники ({trend.documents?.length ?? 0})</h4>

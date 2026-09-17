@@ -15,6 +15,7 @@ COPY static ./static
 COPY docs ./docs
 COPY data/dataset ./data/dataset
 COPY data/model ./data/model
+COPY data/reports ./data/reports
 COPY app.py .
 
 VOLUME ["/data"]

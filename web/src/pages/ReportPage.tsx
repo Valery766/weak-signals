@@ -168,6 +168,12 @@ export function ReportPage() {
               <p>{t.card.explanation}</p>
             </div>
           )}
+          {t.card?.reports_assessment && (
+            <div className="block">
+              <h4>Оценки в аналитических отчётах</h4>
+              <p>{t.card.reports_assessment}</p>
+            </div>
+          )}
 
           <div className="block">
             <h4>Ключевые предикторы</h4>
