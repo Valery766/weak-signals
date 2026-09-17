@@ -22,10 +22,26 @@ services:
     environment:
       DATABASE_URL: postgresql+psycopg://signals:${POSTGRES_PASSWORD:-signals}@db:5432/signals
       WS_DATA_DIR: /data
+      # Надёжность под жюри: пул воркеров, очередь, таймаут, дедупликация, лимит по IP.
+      WS_QUERY_WORKERS: ${WS_QUERY_WORKERS:-2}
+      WS_QUEUE_MAX: ${WS_QUEUE_MAX:-20}
+      WS_QUERY_TIMEOUT_S: ${WS_QUERY_TIMEOUT_S:-600}
+      WS_RESULT_TTL_MIN: ${WS_RESULT_TTL_MIN:-360}
+      WS_RATE_PER_IP: ${WS_RATE_PER_IP:-10}
+      WS_RATE_WINDOW_MIN: ${WS_RATE_WINDOW_MIN:-10}
+      WS_MAX_QUERY_CHARS: ${WS_MAX_QUERY_CHARS:-300}
+      WS_LOG_LEVEL: ${WS_LOG_LEVEL:-INFO}
+      WS_VERSION: ${WS_VERSION:-}
     volumes:
       - wsdata:/data
     ports:
       - "8000:8000"
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=5)\""]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 90s
     depends_on:
       db:
         condition: service_healthy

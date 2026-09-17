@@ -1,7 +1,7 @@
 // Доступ к REST API. При VITE_MOCK=1 сеть не используется вовсе:
 // данные берутся из web/mock/*.json, а прогресс имитируется по шагам.
 
-import type { Job, ModelInfo, QueryResult, SourcesInfo } from './types';
+import type { Job, JobSummary, ModelInfo, QueryResult, SourcesInfo } from './types';
 
 export const MOCK = import.meta.env.VITE_MOCK === '1';
 
@@ -96,6 +96,15 @@ export async function getJob(jobId: string, fallbackQuery = ''): Promise<Job> {
   const r = await fetch(`/api/job/${encodeURIComponent(jobId)}`);
   if (!r.ok) throw await asError(r);
   return (await r.json()) as Job;
+}
+
+/** GET /api/jobs — последние запросы для блока «недавние». */
+export async function getRecentJobs(limit = 8): Promise<JobSummary[]> {
+  if (MOCK) return [];
+  const r = await fetch(`/api/jobs?limit=${limit}`);
+  if (!r.ok) throw await asError(r);
+  const data = (await r.json()) as { items: JobSummary[] };
+  return data.items ?? [];
 }
 
 /** GET /api/model */

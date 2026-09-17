@@ -1,5 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { getRecentJobs } from '../api';
+import type { JobSummary } from '../types';
 import { ExcludedSection } from '../components/ExcludedSection';
 import { ModelBar } from '../components/ModelBar';
 import { Progress } from '../components/Progress';
@@ -25,8 +27,21 @@ const FREE_CHIPS = [
 export function SearchPage() {
   const { state, start } = useJobContext();
   const [text, setText] = useState(state.query);
-  const running = state.status === 'running';
+  const [recent, setRecent] = useState<JobSummary[]>([]);
+  // Задание может ждать своей очереди — кнопку в это время тоже держим закрытой.
+  const running = state.status === 'running' || state.status === 'queued';
   const result = state.result;
+
+  // Недавние запросы переживают перезапуск сервиса: они лежат в базе.
+  useEffect(() => {
+    let alive = true;
+    getRecentJobs(8)
+      .then((items) => alive && setRecent(items.filter((i) => i.status === 'done')))
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [state.status]);
 
   const submit = () => {
     const value = text.trim();
@@ -85,7 +100,23 @@ export function SearchPage() {
           ))}
         </div>
 
-        {running && <Progress stage={state.stage} log={state.log} />}
+        {recent.length > 0 && !running && (
+          <div className="chips">
+            <span className="chips__label">Недавние запросы:</span>
+            {recent.map((j) => (
+              <Link
+                className="chip"
+                key={j.job_id}
+                to={`/report/${j.job_id}`}
+                title={`отчёт по запросу «${j.query}», сигналов: ${j.trends}`}
+              >
+                {j.query}
+              </Link>
+            ))}
+          </div>
+        )}
+
+        {running && <Progress stage={state.stage} log={state.log} queuePosition={state.queuePosition} />}
 
         {state.status === 'error' && (
           <div className="error-box">

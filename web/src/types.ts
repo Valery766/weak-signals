@@ -93,7 +93,7 @@ export interface QueryResult {
   feature_names_ru?: Record<string, string>;
 }
 
-export type JobStatus = 'running' | 'done' | 'error';
+export type JobStatus = 'queued' | 'running' | 'done' | 'error';
 
 export interface Job {
   status: JobStatus;
@@ -102,6 +102,24 @@ export interface Job {
   result?: QueryResult | null;
   error?: string;
   area?: string;
+  /** Позиция в очереди, если задание ещё не взято воркером (1 — следующее). */
+  queue_position?: number | null;
+  queue_size?: number;
+  seconds?: number | null;
+  created_at?: string | null;
+  finished_at?: string | null;
+}
+
+/** Сводка задания для списка «недавние запросы» (GET /api/jobs). */
+export interface JobSummary {
+  job_id: string;
+  query: string;
+  status: JobStatus;
+  trends: number;
+  seconds?: number | null;
+  created_at?: string | null;
+  finished_at?: string | null;
+  error?: string | null;
 }
 
 export interface Coefficient {

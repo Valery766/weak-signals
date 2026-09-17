@@ -10,11 +10,13 @@ export const POLL_MS = 1500;
 export interface JobState {
   jobId: string | null;
   query: string;
-  status: 'idle' | 'running' | 'done' | 'error';
+  status: 'idle' | 'queued' | 'running' | 'done' | 'error';
   stage: string;
   log: string[];
   result: QueryResult | null;
   error: string | null;
+  /** Позиция в очереди, пока задание не взято воркером. */
+  queuePosition: number | null;
 }
 
 const EMPTY: JobState = {
@@ -25,6 +27,7 @@ const EMPTY: JobState = {
   log: [],
   result: null,
   error: null,
+  queuePosition: null,
 };
 
 /** Состояние поиска: запуск, опрос, восстановление из sessionStorage. */
@@ -61,6 +64,7 @@ export function useJob() {
               log: job.log ?? [],
               result: job.result,
               error: null,
+              queuePosition: null,
             });
             saveLast({ jobId, query, savedAt: Date.now(), result: job.result });
             return;
@@ -69,7 +73,15 @@ export function useJob() {
             setState((s) => ({ ...s, status: 'error', error: job.error ?? 'неизвестная ошибка', log: job.log ?? s.log }));
             return;
           }
-          setState((s) => ({ ...s, status: 'running', stage: job.stage ?? s.stage, log: job.log ?? s.log }));
+          // Задание может ждать в очереди: показываем позицию, а не «идёт поиск».
+          const queued = job.status === 'queued';
+          setState((s) => ({
+            ...s,
+            status: queued ? 'queued' : 'running',
+            stage: job.stage ?? s.stage,
+            log: job.log ?? s.log,
+            queuePosition: queued ? job.queue_position ?? null : null,
+          }));
           timer.current = window.setTimeout(tick, POLL_MS);
         } catch (e) {
           setState((s) => ({ ...s, status: 'error', error: (e as Error).message }));

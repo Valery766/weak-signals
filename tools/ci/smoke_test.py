@@ -68,4 +68,22 @@ for path in ("/api/model", "/api/sources", "/"):
     assert r.status_code == 200, f"{path}: HTTP {r.status_code}"
     print(f"   {path}: 200, {len(r.content)} байт")
 
+step("здоровье сервиса")
+# В CI нет ключа Yandex AI Studio и не поднят пул воркеров (lifespan не запускается),
+# поэтому 503 «degraded» — штатный ответ; проверяем состав ответа, а не код.
+r = client.get("/api/health")
+assert r.status_code in (200, 503), f"/api/health: HTTP {r.status_code}"
+h = r.json()
+for key in ("status", "версия", "база", "модель", "llm", "задания", "настройки"):
+    assert key in h, f"/api/health: нет поля {key}"
+assert h["база"]["доступна"], f"база недоступна: {h['база']['ошибка']}"
+assert h["модель"]["файл_есть"], "файла модели этапа 1 нет"
+print(f"   /api/health: {r.status_code}, статус {h['status']}, версия {h['версия']}, "
+      f"база {h['база']['движок']}, воркеров {h['задания']['воркеров']}")
+
+step("валидация запроса")
+assert client.post("/api/query", json={"text": "   "}).status_code == 400, "пустой запрос не отклонён"
+assert client.post("/api/query", json={"text": "я" * 1000}).status_code == 400, "длинный запрос не отклонён"
+print("   пустой и слишком длинный запрос → 400")
+
 print(f"Готово за {time.time() - t0:.1f} с")

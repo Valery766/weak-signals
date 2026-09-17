@@ -164,3 +164,100 @@ def persist_result(session_factory, result: dict) -> int:
                            latency_ms=m.get("latency_ms", 0)))
         s.commit()
         return q.id
+
+
+# ---------------------------------------------------------------------------
+# Задания API. Нужны, чтобы перезапуск контейнера не терял историю: жюри
+# работает со стендом две недели, ссылка на отчёт должна открываться и после
+# передеплоя. Полный JSON ответа лежит рядом со сводкой — страница отчёта
+# собирается из него без повторного прогона конвейера.
+# ---------------------------------------------------------------------------
+
+
+class Job(Base):
+    """Задание API: один запрос пользователя и его результат."""
+    __tablename__ = "jobs"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)      # job_id из API
+    text: Mapped[str] = mapped_column(Text)                            # исходный запрос
+    norm: Mapped[str] = mapped_column(String(400), index=True)         # ключ дедупликации
+    top: Mapped[int] = mapped_column(Integer, default=15)
+    status: Mapped[str] = mapped_column(String(16), default="done")    # done / error
+    stage: Mapped[str | None] = mapped_column(Text)                    # последний шаг конвейера
+    error: Mapped[str | None] = mapped_column(Text)
+    log: Mapped[list] = mapped_column(JSON, default=list)              # лог шагов
+    result: Mapped[dict | None] = mapped_column(JSON)                  # полный ответ этапа 2
+    trends: Mapped[int] = mapped_column(Integer, default=0)            # сколько сигналов в ТОПе
+    seconds: Mapped[float | None] = mapped_column(Float)               # длительность прогона
+    db_query_id: Mapped[int | None] = mapped_column(Integer)           # ссылка на queries.id
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, index=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+def _job_to_dict(j: "Job", with_result: bool = True) -> dict:
+    out = {
+        "job_id": j.id,
+        "query": j.text,
+        "norm": j.norm,
+        "top": j.top,
+        "status": j.status,
+        "stage": j.stage or "",
+        "error": j.error,
+        "log": list(j.log or []),
+        "trends": j.trends or 0,
+        "seconds": j.seconds,
+        "db_query_id": j.db_query_id,
+        "created_at": j.created_at.isoformat() if j.created_at else None,
+        "finished_at": j.finished_at.isoformat() if j.finished_at else None,
+    }
+    if with_result:
+        out["result"] = j.result
+    return out
+
+
+def save_job(session_factory, job: dict) -> None:
+    """Записать (или обновить) задание. Ошибки записи гасятся вызывающим кодом."""
+    with session_factory() as s:
+        row = s.get(Job, job["job_id"])
+        if row is None:
+            row = Job(id=job["job_id"])
+            s.add(row)
+        row.text = job.get("query", "")
+        row.norm = (job.get("norm") or "")[:400]
+        row.top = int(job.get("top", 15) or 15)
+        row.status = job.get("status", "done")
+        row.stage = job.get("stage")
+        row.error = job.get("error")
+        row.log = list(job.get("log") or [])
+        row.result = job.get("result")
+        row.trends = len(((job.get("result") or {}).get("trends") or []))
+        row.seconds = job.get("seconds")
+        row.db_query_id = job.get("db_query_id")
+        if job.get("created_at"):
+            row.created_at = job["created_at"]
+        row.finished_at = job.get("finished_at") or _now()
+        s.commit()
+
+
+def load_job(session_factory, job_id: str) -> dict | None:
+    """Достать завершённое задание по id — так GET /api/job/{id} переживает перезапуск."""
+    with session_factory() as s:
+        row = s.get(Job, job_id)
+        return _job_to_dict(row) if row else None
+
+
+def find_job_by_norm(session_factory, norm: str, top: int, since: datetime) -> dict | None:
+    """Последнее успешное задание с таким же нормализованным запросом — для дедупликации."""
+    with session_factory() as s:
+        row = (s.query(Job)
+               .filter(Job.norm == norm, Job.top == top, Job.status == "done",
+                       Job.finished_at >= since)
+               .order_by(Job.finished_at.desc())
+               .first())
+        return _job_to_dict(row) if row else None
+
+
+def recent_jobs(session_factory, limit: int = 20) -> list[dict]:
+    """Сводки последних заданий без тяжёлого JSON результата."""
+    with session_factory() as s:
+        rows = s.query(Job).order_by(Job.created_at.desc()).limit(max(1, min(limit, 100))).all()
+        return [_job_to_dict(r, with_result=False) for r in rows]
