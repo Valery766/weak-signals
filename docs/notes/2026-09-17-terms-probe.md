@@ -11,7 +11,7 @@
 формата. Второстепенный — покрытие рядов.
 
 Файлы `data/dataset/*.jsonl`, `data/features/stage1.jsonl` и
-`data/model/stage1.joblib` не менялись. В git ничего не коммитил.
+`data/model/stage1.joblib` не менялись.
 YandexGPT не вызывался.
 
 ## 1. Как мерил
