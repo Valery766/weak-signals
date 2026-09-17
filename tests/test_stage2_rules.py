@@ -321,3 +321,15 @@ def test_evidence_for_skips_documents_not_about_the_candidate(doc, list_source):
     off_topic = list_source([doc("Крупный банк обновил мобильное приложение")])
     out = stage2.evidence_for({"news": off_topic}, "agentic payments", base, use_cache=False)
     assert [d.url for d in out] == [base[0].url]
+
+
+def test_merge_parenthetical_and_specialisation():
+    """Аббревиатура в скобках и уточнение трёхсловного ядра склеиваются
+    (пример с живого стенда 17.09: два «know your agent» в одном ТОП)."""
+    from ws.stage2 import merge_similar
+    names = ["know your agent", "know your agent (kya) identity verification", "agent identity standard"]
+    cands = [{"name_en": n, "name_ru": n, "docs": [i], "aliases": [], "companies": []} for i, n in enumerate(names)]
+    merged = merge_similar(cands, {"fintech", "finance"})
+    got = {m["name_en"]: sorted(m["docs"]) for m in merged}
+    assert got["know your agent"] == [0, 1]
+    assert "agent identity standard" in got

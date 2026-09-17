@@ -123,7 +123,10 @@ def _core_words(name: str, area_words: set[str]) -> tuple[str, ...]:
     в единственном числе. «ai powered agents in finance» и «ai agents in
     finance» → ('agent', 'finance'); «agentic payments» и «ai agentic
     payments» → ('agentic', 'payment')."""
-    words = re.findall(r"[a-z0-9][a-z0-9]+", name.lower().replace("-", " "))
+    # Аббревиатура в скобках — синоним, а не часть смысла: «know your agent (kya)»
+    # и «know your agent» — одно и то же.
+    plain = re.sub(r"\([^)]*\)", " ", name.lower())
+    words = re.findall(r"[a-z0-9][a-z0-9]+", plain.replace("-", " "))
     core = []
     for w in words:
         if w in MERGE_DROP or w in area_words or len(w) <= 2:
@@ -169,15 +172,18 @@ def merge_similar(cands: list[dict], area_words: set[str]) -> list[dict]:
     order: list[tuple[str, ...]] = []
 
     def find_group(key: tuple[str, ...]) -> tuple[str, ...] | None:
-        """Точное совпадение ядра или вложение с одним лишним словом:
-        «agentic payments» ⊂ «agentic payments for apis» — один сигнал."""
+        """Точное совпадение ядра или вложение: «agentic payments» ⊂ «agentic
+        payments for apis» — один сигнал. Двухсловное ядро допускает одно лишнее
+        слово, трёхсловное и длиннее — два: «know your agent» ⊂ «know your agent
+        identity verification» — уточнение того же класса решений."""
         if key in groups:
             return key
         ks = set(key)
         for k in order:
             gs = set(k)
             small, big = (ks, gs) if len(ks) <= len(gs) else (gs, ks)
-            if len(small) >= 2 and small <= big and len(big) - len(small) <= 1:
+            extra = len(big) - len(small)
+            if small <= big and ((len(small) == 2 and extra <= 1) or (len(small) >= 3 and extra <= 2)):
                 return k
         return None
 
