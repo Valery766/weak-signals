@@ -105,6 +105,9 @@ class Query:
         self.words = words
         self.keys = [_key(w) for w in words]
         # Порог как в stage2._mentions: два слова — оба, больше — две трети.
+        # Проверено 17.09: требование всех трёх слов теряет уместные отчёты
+        # («stablecoin settlement rails» → ARK, BIS, a16z пишут про стейблкоины,
+        # но не про «rails»); лишнюю цитату модель сама помечает как не по теме.
         n = len(self.keys)
         self.need = n if n <= 2 else -(-2 * n // 3)
         # Склеенный вариант для терминов с дефисом: «post-quantum» ↔ «postquantum».
