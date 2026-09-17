@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -30,20 +31,36 @@ GENERIC = "общее_понятие"
 OFFTOPIC = "не_по_направлению"
 
 SYSTEM = """Ты эксперт по технологическому скаутингу. Тебе дают список терминов,
-извлечённых из научных статей по направлению «{area}».
+извлечённых из документов по направлению «{area}».
+
+ОПИСАНИЕ НАПРАВЛЕНИЯ (по нему решается вопрос «по направлению или нет»):
+- английский тег направления: {area}
+- русское название направления: {topic_ru}
+- подобласти и классы решений, которые в это направление входят:
+{terms}
 
 Для каждого термина определи категорию:
 - "технология" — название конкретной технологии, метода её реализации, класса
-  технических решений или инструмента. Примеры: federated learning, digital twin,
-  perovskite solar cell, retrieval augmented generation, CRISPR, solid-state battery.
+  технических решений или инструмента, И ПРИ ЭТОМ относящееся к направлению.
+  Примеры: federated learning, digital twin, perovskite solar cell,
+  retrieval augmented generation, CRISPR, solid-state battery.
 - "метод_исследования" — научный метод или дизайн исследования, не технология.
   Примеры: quasi-experimental, systematic review, meta-analysis, cohort study.
 - "область_применения" — отрасль, сфера или предметная область, а не технология.
   Примеры: precision agriculture, healthcare, financial institutions, education.
 - "общее_понятие" — общее слово, обрывок фразы или абстракция.
   Примеры: teaching practices, student learning, in-service, low-resource, human agency.
-- "не_по_направлению" — это технология, но она не относится к направлению
-  «{area}» (например, space solar arrays в запросе про индустриальный ИИ).
+- "не_по_направлению" — это технология, но её задача из другой отрасли:
+  она не относится ни к одной из перечисленных выше подобластей и не решает
+  задач направления «{topic_ru}». Проверяй буквально по списку подобластей,
+  а не по общему ощущению «тоже про ИИ» или «тоже про железо»: соседство
+  технологий в новостной ленте не делает их одним направлением.
+  Примеры: «drone swarm defence» и «humanoid robot platform» в запросе про
+  индустриальный ИИ (это оборона и сервисная робототехника, а не производство);
+  «space solar arrays» в запросе про финтех; «protein folding» в запросе
+  про периферийные вычисления.
+  Если сомневаешься, относится термин к направлению или нет, — ставь
+  "не_по_направлению": лишний кандидат в выдаче дороже пропущенного.
 
 Отвечай ТОЛЬКО JSON-массивом без пояснений, в том же порядке, что и вход:
 [{{"t":"термин","c":"категория"}}, ...]"""
@@ -63,12 +80,17 @@ class Classifier:
     def available(self) -> bool:
         return bool(self.api_key and self.folder)
 
-    def _ask(self, area: str, terms: list[str], client: httpx.Client) -> dict[str, str]:
+    def _system(self, area: str, topic_ru: str = "", search_terms: list[str] | None = None) -> str:
+        """Промпт с описанием направления: без него «не_по_направлению» почти не срабатывает."""
+        lines = "\n".join(f"  - {t}" for t in (search_terms or [])[:20]) or "  - (не заданы)"
+        return SYSTEM.format(area=area, topic_ru=topic_ru or area, terms=lines)
+
+    def _ask(self, system: str, terms: list[str], client: httpx.Client) -> dict[str, str]:
         payload = {
             "modelUri": f"gpt://{self.folder}/{self.model}/latest",
             "completionOptions": {"temperature": 0, "maxTokens": 2000},
             "messages": [
-                {"role": "system", "text": SYSTEM.format(area=area)},
+                {"role": "system", "text": system},
                 {"role": "user", "text": json.dumps(terms, ensure_ascii=False)},
             ],
         }
@@ -94,7 +116,7 @@ class Classifier:
         return out
 
     def classify(self, area: str, terms: list[str], cache_file: Path,
-                 progress=None) -> dict[str, str]:
+                 progress=None, topic_ru: str = "", search_terms: list[str] | None = None) -> dict[str, str]:
         cache_file.parent.mkdir(parents=True, exist_ok=True)
         cache: dict[str, str] = {}
         if cache_file.exists():
@@ -103,7 +125,11 @@ class Classifier:
             except Exception:
                 cache = {}
 
-        ckey = lambda t: f"{area}||{t}"  # noqa: E731
+        system = self._system(area, topic_ru, search_terms)
+        # В ключ кэша входит отпечаток промпта: иначе после правки описания
+        # направления вернулись бы старые вердикты, снятые по старому тексту.
+        stamp = hashlib.sha1(system.encode("utf-8")).hexdigest()[:8]
+        ckey = lambda t: f"{area}|{stamp}||{t}"  # noqa: E731
         todo = [t for t in terms if ckey(t) not in cache]
 
         if todo and self.available:
@@ -111,7 +137,7 @@ class Classifier:
                 for i in range(0, len(todo), self.batch):
                     chunk = todo[i:i + self.batch]
                     try:
-                        got = self._ask(area, chunk, c)
+                        got = self._ask(system, chunk, c)
                     except Exception as exc:
                         if progress:
                             progress(f"    классификатор: ошибка пакета — {exc}")

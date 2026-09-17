@@ -6,25 +6,133 @@
     найденных документов, карточки пишутся только по ним;
   * каждый вызов логируется (модель, версия, токены, время) — ТЗ требует
     раскрывать выбор модели в каждом ответе;
-  * ответы строго JSON, температура 0, повтор при сбое разбора.
+  * ответы строго JSON, температура 0, повтор при сбое разбора;
+  * каждый ответ кладётся в дисковый кэш: живое демо обязано быть
+    повторяемым (тот же запрос — тот же ТОП), а платный расход модели
+    не должен расти от каждого повторного прогона.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
 import re
 import time
 from dataclasses import dataclass, field
+from pathlib import Path
 
 import httpx
+
+from .sources.base import DATA
 
 log = logging.getLogger(__name__)
 
 ENDPOINT = "https://llm.api.cloud.yandex.net/foundationModels/v1/completion"
 
 AREAS = ["Edge", "Защита ИИ", "Индустриальный ИИ", "Инфраструктура ИИ", "Роботы", "Финтех"]
+
+# --- дисковый кэш ответов -------------------------------------------------
+# Ключ — sha256 от (модель, system, user, max_tokens, temperature): ответ
+# зависит ровно от этих пяти вещей. Один JSON-файл на ключ, срок жизни
+# 30 суток. Отключается переменной окружения WS_LLM_CACHE=0.
+CACHE_DIR: Path = DATA / "llm_cache"
+CACHE_TTL_SECONDS = 30 * 24 * 3600
+
+
+def cache_enabled() -> bool:
+    return (os.getenv("WS_LLM_CACHE") or "1").strip().lower() not in ("0", "false", "no", "off")
+
+
+def cache_key(model: str, system: str, user: str, max_tokens: int, temperature: float) -> str:
+    raw = "\x00".join([model, system, user, str(int(max_tokens)), f"{float(temperature):.4f}"])
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def cache_read(key: str) -> dict | None:
+    path = CACHE_DIR / f"{key}.json"
+    try:
+        if time.time() - path.stat().st_mtime > CACHE_TTL_SECONDS:
+            return None
+        data = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) and isinstance(data.get("text"), str) else None
+
+
+def cache_write(key: str, value: dict) -> None:
+    try:
+        CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        # Пишем через временный файл: карточки идут в шесть потоков, читатель
+        # не должен наткнуться на половину JSON.
+        tmp = CACHE_DIR / f"{key}.{os.getpid()}.tmp"
+        tmp.write_text(json.dumps(value, ensure_ascii=False))
+        tmp.replace(CACHE_DIR / f"{key}.json")
+    except OSError as e:
+        log.warning("кэш LLM не записан: %s", e)
+
+
+# Узкие поисковые фразы по шести областям датасета методологов.
+# Зачем. LLM по свободному запросу выдаёт общие термины («digital payments»,
+# «insurtech applications»), а слабые сигналы живут в узких формулировках,
+# вокруг которых в 2025–2026 годах появляются стартапы и препринты. Эти
+# списки — отраслевой минимум, который добавляется к терминам модели; сами
+# кандидаты по-прежнему извлекаются только из найденных документов.
+SEED_TERMS: dict[str, list[str]] = {
+    "Edge": [
+        "on-device inference runtime", "tinyML microcontroller inference",
+        "edge model distillation", "confidential computing at the edge",
+        "far edge micro data center", "edge native orchestration",
+        "WebAssembly edge runtime", "5G network slicing for edge",
+        "private 5G industrial edge", "edge inference accelerator chip",
+        "sensor fusion at the edge", "satellite edge computing",
+    ],
+    "Защита ИИ": [
+        "prompt injection defence", "AI red teaming automation",
+        "model watermarking provenance", "machine unlearning",
+        "AI agent sandboxing runtime", "AI bill of materials",
+        "guardrail models for agents", "adversarial robustness certification",
+        "training data poisoning detection", "confidential inference enclave",
+        "AI model supply chain security", "deepfake liveness detection",
+    ],
+    "Индустриальный ИИ": [
+        "industrial foundation model", "physics informed neural surrogate",
+        "acoustic predictive maintenance", "reinforcement learning process control",
+        "vision language model defect detection", "closed loop digital twin control",
+        "self optimizing production scheduling", "few shot visual anomaly detection",
+        "generative design for manufacturing", "AI controller on PLC",
+        "industrial energy optimization AI", "robotic foundation model assembly",
+    ],
+    "Инфраструктура ИИ": [
+        "co-packaged optics AI cluster", "optical circuit switching datacenter",
+        "KV cache offloading inference", "liquid cooling AI rack",
+        "chiplet interconnect for inference", "GPU disaggregation over fabric",
+        "sovereign AI cloud", "speculative decoding serving",
+        "photonic compute accelerator", "power capping AI datacenter",
+        "distributed training over wide area", "inference scheduling scheduler",
+    ],
+    "Роботы": [
+        "vision language action model", "robot foundation model",
+        "tactile sensing skin", "dexterous manipulation learning",
+        "sim to real transfer robotics", "teleoperation data collection",
+        "soft actuator artificial muscle", "warehouse mobile manipulation",
+        "robot fleet orchestration software", "legged robot inspection",
+        "surgical microrobotics", "humanoid whole body control",
+    ],
+    "Финтех": [
+        "agentic payments", "stablecoin settlement rails",
+        "know your agent", "proof of reserves attestation",
+        "embedded lending infrastructure", "real-time payment fraud models",
+        "tokenized deposits", "on-device transaction risk",
+        "programmable money", "open finance APIs",
+        "AI underwriting for SME credit", "agent to agent payment protocol",
+    ],
+}
+# Сколько терминов самой модели оставляем, когда у области есть свой список:
+# иначе четырнадцать общих фраз вытесняют узкие и смысл списка теряется.
+LLM_TERMS_WITH_SEEDS = 10
+MAX_TERMS = 16
 
 
 @dataclass
@@ -56,13 +164,25 @@ class LLM:
 
     # --- низкий уровень ----------------------------------------------------
     def complete(self, step: str, system: str, user: str, max_tokens: int = 3000,
-                 temperature: float = 0.0) -> str:
+                 temperature: float = 0.0, use_cache: bool = True) -> str:
         payload = {
             "modelUri": f"gpt://{self.folder}/{self.model}/latest",
             "completionOptions": {"temperature": temperature, "maxTokens": max_tokens},
             "messages": [{"role": "system", "text": system}, {"role": "user", "text": user}],
         }
         t0 = time.time()
+        cached = use_cache and cache_enabled()
+        key = cache_key(self.model, system, user, max_tokens, temperature) if cached else ""
+        if cached:
+            hit = cache_read(key)
+            if hit is not None:
+                # Лог модели остаётся честным: видно, что ответ взят из кэша,
+                # и что токены за него не списаны.
+                self.model_version = hit.get("model_version") or self.model_version
+                self.calls.append(CallLog(
+                    step=step + " (кэш)", model=self.model_name, tokens_in=0, tokens_out=0,
+                    latency_ms=int((time.time() - t0) * 1000)))
+                return hit["text"]
         last = None
         for attempt in range(3):
             try:
@@ -78,15 +198,20 @@ class LLM:
                     tokens_in=int(usage.get("inputTextTokens", 0)),
                     tokens_out=int(usage.get("completionTokens", 0)),
                     latency_ms=int((time.time() - t0) * 1000)))
-                return res["alternatives"][0]["message"]["text"]
+                text = res["alternatives"][0]["message"]["text"]
+                if cached:
+                    cache_write(key, {"text": text, "model_version": self.model_version,
+                                      "model": self.model, "step": step})
+                return text
             except Exception as e:  # сеть, 429, 5xx
                 last = e
                 log.warning("LLM «%s», попытка %d: %s", step, attempt + 1, e)
                 time.sleep(2 * (attempt + 1))
         raise RuntimeError(f"LLM недоступна на шаге «{step}»: {last}")
 
-    def complete_json(self, step: str, system: str, user: str, max_tokens: int = 3000):
-        text = self.complete(step, system, user, max_tokens)
+    def complete_json(self, step: str, system: str, user: str, max_tokens: int = 3000,
+                      use_cache: bool = True):
+        text = self.complete(step, system, user, max_tokens, use_cache=use_cache)
         m = re.search(r"[\[{].*[\]}]", text, re.S)
         if not m:
             raise ValueError(f"LLM не вернула JSON на шаге «{step}»: {text[:200]}")
@@ -113,9 +238,24 @@ class LLM:
     def parse_query(self, text: str) -> dict:
         data = self.complete_json("разбор запроса", self.PARSE_SYSTEM, text, max_tokens=800)
         data.setdefault("terms_en", [])
-        data["terms_en"] = [str(t).strip() for t in data["terms_en"] if str(t).strip()][:14]
+        terms = [str(t).strip() for t in data["terms_en"] if str(t).strip()][:14]
         if data.get("area") not in AREAS:
             data["area"] = "другое"
+        seeds = SEED_TERMS.get(data["area"], [])
+        if seeds:
+            # Термины модели идут первыми (она видела формулировку запроса),
+            # отраслевой список добавляется следом — без дублей, с учётом
+            # регистра и лишних пробелов.
+            terms = terms[:LLM_TERMS_WITH_SEEDS] + seeds
+        seen: set[str] = set()
+        merged: list[str] = []
+        for t in terms:
+            k = " ".join(t.lower().split())
+            if k and k not in seen:
+                seen.add(k)
+                merged.append(t)
+        data["terms_en"] = merged[:MAX_TERMS]
+        data["seed_terms_used"] = bool(seeds)
         return data
 
     # --- 2. извлечение технологий из документов -----------------------------
@@ -162,8 +302,15 @@ class LLM:
         found: dict[str, dict] = {}
         starts = list(range(0, len(docs), batch))
 
-        def one(start: int):
-            chunk = docs[start:start + batch]
+        def extract(start: int, size: int):
+            """Один пакет документов [start, start+size) → список технологий.
+
+            Если модель отказалась отвечать или не вернула JSON (так бывает на
+            пакетах про мошенничество и криптоактивы: «Я не могу обсуждать…»),
+            пакет делится пополам и обе половины уходят отдельно — так теряется
+            не 20 документов, а в худшем случае 2–3.
+            """
+            chunk = docs[start:start + size]
             lines = []
             for i, d in enumerate(chunk, start + 1):
                 snippet = (d.get("snippet") or "")[:700].replace("\n", " ")
@@ -174,8 +321,16 @@ class LLM:
                                           self.EXTRACT_SYSTEM.format(topic=topic),
                                           "\n".join(lines), max_tokens=3000)
             except Exception as e:
-                log.warning("извлечение технологий, пакет %d: %s", start // batch + 1, e)
+                if len(chunk) > 3:
+                    half = len(chunk) // 2
+                    log.warning("извлечение технологий, пакет с %d (%d док.): %s — делю пополам",
+                                start + 1, len(chunk), str(e)[:80])
+                    return (extract(start, half) or []) + (extract(start + half, len(chunk) - half) or [])
+                log.warning("извлечение технологий, документы %d–%d: %s", start + 1, start + len(chunk), e)
                 return []
+
+        def one(start: int):
+            return extract(start, batch)
 
         from concurrent.futures import ThreadPoolExecutor
         with ThreadPoolExecutor(max_workers=workers) as ex:
@@ -210,6 +365,9 @@ class LLM:
  "advantage": 1–2 предложения — потенциальное преимущество для бизнеса/банка,
  "case": 1–2 предложения — конкретный кейс, компания или проект из документов,
  "explanation": 1–2 предложения — почему это именно слабый сигнал (стадия, кто обсуждает, динамика),
+ "reports_assessment": 1–2 предложения — как технологию оценивают аналитические отчёты
+   (только по документам с источником «Аналитические отчёты»: кто и в каком году, суть оценки,
+   ссылка номером); если таких документов нет — пустая строка "",
  "sources_ru": [для каждого документа краткое русское резюме в одном предложении, в порядке номеров]}"""
 
     def write_card(self, name_en: str, name_ru: str, docs: list[dict], facts: str) -> dict:
@@ -222,7 +380,7 @@ class LLM:
         user = (f"Технология: {name_en} ({name_ru})\n"
                 f"Факты о динамике по источникам: {facts}\n\nДокументы:\n" + "\n".join(lines))
         data = self.complete_json("карточка", self.CARD_SYSTEM, user, max_tokens=1500)
-        for k in ("description", "advantage", "case", "explanation"):
+        for k in ("description", "advantage", "case", "explanation", "reports_assessment"):
             data[k] = str(data.get(k, "")).strip()
         srcs = data.get("sources_ru") or []
         data["sources_ru"] = [str(s) for s in srcs][:len(docs)]

@@ -12,19 +12,22 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 import re
 import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
+from pathlib import Path
 
 from .classifier import Classifier, TECH
 from .features import FEATURE_RU, FeatureExtractor
 from .llm import LLM, CallLog
 from .model import Stage1Model
 from .sources.base import (BLOG, CODE, COMPANY, DATA, MODEL, NEWS, PATENT, PREPRINT,
-                           PUBLICATION, SourceDoc)
+                           PUBLICATION, REPORT, SourceDoc)
 
 log = logging.getLogger(__name__)
 
@@ -39,14 +42,20 @@ HARVEST = {"gnews": 30, "news": 20, "techcrunch": 20, "yc": 12, "github": 8, "hu
 JUNK_VENUES = ("zenodo", "ssrn", "researchgate", "preprints.org", "authorea")
 # GitHub здесь намеренно нет: его лимит (10 запросов/мин без токена) —
 # главный тормоз живого демо, а ряд по годам GitHub и так входит в признаки.
-EVIDENCE = ("gnews", "news", "techcrunch", "arxiv", "openalex", "epo")
+# Аналитические отчёты (McKinsey, WEF, MIT TR, Банк России…) — подтверждения
+# уровня доверия 1 и материал для поля «оценки в аналитических отчётах».
+EVIDENCE = ("gnews", "news", "techcrunch", "arxiv", "openalex", "epo", "reports")
 NEWSY = ("gnews", "news", "techcrunch", "yc")
-MAX_CANDIDATES = 30
+MAX_CANDIDATES = 25
 LOW_CONFIDENCE = 0.25          # ниже — модель уверенно относит к зрелым
 # Модификаторы для новостного поиска: венчурные новости — родина сигналов.
 VENTURE_SUFFIXES = (" startup", " launches")
 STAGE_RU = {1: "концепция/исследование", 2: "прототип/PoC", 3: "пилот", 4: "раннее внедрение"}
 TREND_RU = {1: "стабильный", 2: "растёт", 3: "растёт быстро"}
+# Неакадемические подтверждения: без хотя бы одного из них кандидат — статья,
+# а не сигнал рынка. Блоги и пресс-релизы сюда намеренно не входят: ТЗ прямо
+# запрещает опираться на них как на единственное основание.
+PRACTICAL_KINDS = (NEWS, CODE, COMPANY, PATENT, MODEL, REPORT)
 # Слова-обёртки: имя, составленное только из них (плюс слова самого
 # направления), — не технология, а общее понятие: «ai-powered robots»,
 # «edge ai infrastructure», «ai security framework».
@@ -72,6 +81,89 @@ def is_generic_name(name: str, area_words: set[str]) -> bool:
     return len(specific) == 0
 
 
+# Класс серийных изделий: если кандидат назван бытовым или коммерческим
+# продуктом, рынок уже сформирован — газонокосилка-робот продаётся в
+# гипермаркете, это не зарождающаяся технология. Список намеренно узкий:
+# ложное исключение стоит дороже, чем пропущенный зрелый продукт.
+APPLIANCE_WORDS = {
+    "mower", "mowers", "lawnmower", "lawnmowers", "vacuum", "vacuums",
+    "appliance", "appliances", "dishwasher", "dishwashers", "refrigerator",
+    "refrigerators", "smartphone", "smartphones", "handset", "handsets",
+    "tablet", "tablets", "laptop", "laptops", "smartwatch", "smartwatches",
+    "headset", "headsets", "printer", "printers", "scooter", "scooters",
+    "toy", "toys",
+}
+# «Рыночные» слова работают только в паре со словом-изделием: «consumer
+# devices», «commercial products» — класс товаров, а не технология.
+MARKET_WORDS = {"commercial", "consumer", "retail", "household", "domestic", "mainstream", "shelf"}
+PRODUCT_WORDS = {"product", "products", "goods", "devices", "gadgets", "lineup"}
+
+
+def mass_product_name(name: str) -> bool:
+    """Имя кандидата — класс серийных продуктов, а не технология."""
+    words = set(re.findall(r"[a-z]+", name.lower()))
+    if words & APPLIANCE_WORDS:
+        return True
+    return bool(words & MARKET_WORDS and words & PRODUCT_WORDS)
+
+
+def _ru_plural(n: int, one: str, few: str, many: str) -> str:
+    if n % 10 == 1 and n % 100 != 11:
+        return one
+    if 2 <= n % 10 <= 4 and not 12 <= n % 100 <= 14:
+        return few
+    return many
+
+
+def _core_words(name: str, area_words: set[str]) -> tuple[str, ...]:
+    """Смысловое ядро имени: значимые слова без обёрток и слов направления,
+    в единственном числе. «ai powered agents in finance» и «ai agents in
+    finance» → ('agent', 'finance'); «agentic payments» и «ai agentic
+    payments» → ('agentic', 'payment')."""
+    words = re.findall(r"[a-z0-9][a-z0-9]+", name.lower().replace("-", " "))
+    core = []
+    for w in words:
+        if w in GENERIC_WORDS or w in area_words or len(w) <= 2:
+            continue
+        if len(w) > 4 and w.endswith("s") and not w.endswith("ss"):
+            w = w[:-1]
+        core.append(w)
+    return tuple(sorted(set(core)))
+
+
+def merge_similar(cands: list[dict], area_words: set[str]) -> list[dict]:
+    """Склейка кандидатов с одинаковым смысловым ядром имени.
+
+    Извлечение идёт пакетами документов, и одно понятие выходит из разных
+    пакетов под разными обёртками: «ai agents in finance», «ai powered agents
+    in finance», «ai agentic payments» / «agentic payments». В выдаче это
+    двойники, которые занимают места в ТОП-15 и делят между собой
+    подтверждения. Имя оставляем самое короткое (обёртки — шум), документы,
+    синонимы и компании объединяем; длинные варианты идут в синонимы.
+    """
+    groups: dict[tuple[str, ...], dict] = {}
+    order: list[tuple[str, ...]] = []
+    for c in cands:
+        key = _core_words(c["name_en"], area_words)
+        if not key:                       # только обёртки — решит is_generic_name
+            key = (c["name_en"],)
+        cur = groups.get(key)
+        if cur is None:
+            groups[key] = dict(c, aliases=list(c.get("aliases") or []),
+                               companies=list(c.get("companies") or []), docs=list(c.get("docs") or []))
+            order.append(key)
+            continue
+        short, long_ = sorted([cur["name_en"], c["name_en"]], key=lambda n: (len(n.split()), len(n)))
+        if long_ not in cur["aliases"] and long_ != short:
+            cur["aliases"].append(long_)
+        if short != cur["name_en"]:
+            cur["name_en"], cur["name_ru"] = short, c.get("name_ru") or cur.get("name_ru")
+        cur["docs"] = sorted(set(cur["docs"]) | set(c.get("docs") or []))
+        for fld in ("aliases", "companies"):
+            cur[fld] = list(dict.fromkeys(cur[fld] + [str(v) for v in (c.get(fld) or [])]))[:4]
+    return [groups[k] for k in order]
+
+
 STANDARD_RX = re.compile(r"\b(iso|iec|ieee|rfc|etsi|3gpp|itu|gost|гост|pci dss|swift|iso/iec)\b", re.I)
 DEPLOY_RX = re.compile(r"\b(raises|raised|funding|series [abc]|launch|launches|deploy|deployed|pilot|"
                        r"customers|production|rollout|partnership|contract|acquire)\b", re.I)
@@ -88,6 +180,69 @@ def _title_key(doc: SourceDoc) -> str:
 
 def _junk(doc: SourceDoc) -> bool:
     return any(j in doc.source_name.lower() for j in JUNK_VENUES)
+
+
+def unique_works(docs: list[SourceDoc]) -> list[SourceDoc]:
+    """Препринт и журнальная версия одной работы — одна публикация.
+
+    arXiv, OpenAlex и Crossref возвращают один и тот же текст трижды: как
+    препринт, как публикацию и как запись о ней. Считать это «тремя
+    независимыми подтверждениями» — самый частый способ выдать за слабый
+    сигнал заголовок одной статьи. Сравниваем нормализованное название
+    целиком и общее начало (журнальная версия любит дописывать подзаголовок:
+    «…for data fusion in IoMT» → «…for data fusion in IoMT: a survey»).
+    Сравниваем не больше 60 символов и не меньше 30: на тридцати символах
+    случайных совпадений у научных заголовков уже не бывает.
+    """
+    kept: list[str] = []
+    out: list[SourceDoc] = []
+    for d in docs:
+        key = _title_key(d)
+        if key and any(k == key or (min(len(k), len(key), 60) >= 30
+                                    and k[:min(len(k), len(key), 60)] == key[:min(len(k), len(key), 60)])
+                       for k in kept):
+            continue
+        kept.append(key)
+        out.append(d)
+    return out
+
+
+class EvidenceCache:
+    """Дисковый кэш подтверждений: один JSON на кандидата, срок жизни сутки.
+
+    Подтверждения стоят 6–10 сетевых запросов на кандидата (новости, arXiv,
+    OpenAlex, EPO) — это половина времени живого демо. В пределах суток
+    ответы источников по одному и тому же названию не меняются.
+    """
+
+    def __init__(self, ttl_hours: float = 24.0):
+        self.dir: Path = DATA / "evidence_cache"
+        self.ttl = ttl_hours * 3600
+
+    def _path(self, key: str) -> Path:
+        return self.dir / (hashlib.sha1(key.encode("utf-8")).hexdigest()[:20] + ".json")
+
+    def get(self, key: str) -> list[dict] | None:
+        path = self._path(key)
+        try:
+            if time.time() - path.stat().st_mtime > self.ttl:
+                return None
+            data = json.loads(path.read_text())
+        except (OSError, ValueError):
+            return None
+        return data if isinstance(data, list) else None
+
+    def set(self, key: str, value: list[dict]) -> None:
+        try:
+            self.dir.mkdir(parents=True, exist_ok=True)
+            tmp = self._path(key).with_suffix(".tmp")
+            tmp.write_text(json.dumps(value, ensure_ascii=False))
+            tmp.replace(self._path(key))
+        except OSError as e:
+            log.warning("кэш подтверждений не записан: %s", e)
+
+
+EVIDENCE_CACHE = EvidenceCache()
 
 
 def harvest(sources: dict, terms: list[str], min_year: int, progress=None) -> list[SourceDoc]:
@@ -115,8 +270,12 @@ def harvest(sources: dict, terms: list[str], min_year: int, progress=None) -> li
                     seen.add(tk)
                     out.append(d)
     # Порядок HARVEST сохраняем: новости и стартапы — в начале списка для LLM.
+    # Внутри источника сортируем по ссылке и названию: иначе порядок зависит
+    # от того, какой поток раньше вернулся, пакеты для извлечения каждый раз
+    # разные и один и тот же запрос даёт разный ТОП. Живому демо нужна
+    # повторяемость, а кэш ответов LLM без стабильного порядка бесполезен.
     order = {k: i for i, k in enumerate(HARVEST)}
-    out.sort(key=lambda d: order.get(_source_key(d), 99))
+    out.sort(key=lambda d: (order.get(_source_key(d), 99), d.url, d.title))
     if progress:
         progress(f"собрано документов: {len(out)} из {len(jobs)} запросов к источникам")
     return out
@@ -136,15 +295,15 @@ def _source_key(doc: SourceDoc) -> str:
     return "news"
 
 
-def evidence_for(sources: dict, name: str, base: list[SourceDoc], limit: int = 4,
-                 aliases: list[str] | None = None, companies: list[str] | None = None) -> list[SourceDoc]:
-    """Документы-подтверждения кандидата: из общей выборки плюс прямой поиск.
+def search_evidence(sources: dict, name: str, limit: int = 4,
+                    aliases: list[str] | None = None,
+                    companies: list[str] | None = None) -> list[SourceDoc]:
+    """Прямой поиск подтверждений по названию, синонимам и компаниям.
 
     Ищем не только по названию, но и по синонимам и по компаниям из документов —
     так делает аналитик: новость о раунде стартапа подтверждает технологию,
     даже если в заголовке её название не звучит.
     """
-    seen = {d.url for d in base} | {_title_key(d) for d in base}
     # Пустой или односложный запрос вернул бы просто «самое свежее» из источника.
     terms = [q.strip() for q in [name] + (aliases or [])[:2] if len(q.strip()) >= 4]
     firms = [q.strip() for q in (companies or [])[:2] if len(q.strip()) >= 4]
@@ -161,6 +320,7 @@ def evidence_for(sources: dict, name: str, base: list[SourceDoc], limit: int = 4
     # и статьях «Ramp» или «Scoop» — это пандус и совок, а не финтех.
     jobs = [(k, q, False) for k in EVIDENCE if k in sources for q in dict.fromkeys(terms)]
     jobs += [(k, q, True) for k in NEWSY if k in sources for q in dict.fromkeys(firms)]
+    seen: set[str] = set()
     found: list[SourceDoc] = []
     with ThreadPoolExecutor(max_workers=min(len(jobs), 8) or 1) as ex:
         for triples in ex.map(one, jobs):
@@ -173,10 +333,47 @@ def evidence_for(sources: dict, name: str, base: list[SourceDoc], limit: int = 4
                     seen.add(d.url)
                     seen.add(tk)
                     found.append(d)
-    # Документы, из которых кандидат извлечён, идут первыми — это его
-    # первоисточники; найденные подтверждения — надёжные и свежие вперёд.
+    # Надёжные и свежие — вперёд.
     found.sort(key=lambda d: (d.trust_level, -(int((d.published or "0000")[:4]) if d.published else 0)))
-    return (list(base) + found)[:8]
+    return found
+
+
+def evidence_for(sources: dict, name: str, base: list[SourceDoc], limit: int = 4,
+                 aliases: list[str] | None = None, companies: list[str] | None = None,
+                 use_cache: bool = True) -> list[SourceDoc]:
+    """Документы-подтверждения кандидата: из общей выборки плюс прямой поиск.
+
+    Результат прямого поиска кэшируется на сутки по ключу «название +
+    синонимы + компании»: при повторе того же запроса подтверждения берутся
+    с диска, а не из десяти сетевых вызовов. Документы-первоисточники (base)
+    в кэш не попадают — они зависят от текущей выборки.
+    """
+    key = json.dumps([name, sorted((aliases or [])[:2]), sorted((companies or [])[:2]), limit],
+                     ensure_ascii=False)
+    found: list[SourceDoc] | None = None
+    if use_cache:
+        raw = EVIDENCE_CACHE.get(key)
+        if raw is not None:
+            try:
+                found = [SourceDoc(**d) for d in raw]
+            except TypeError:      # формат кэша поменялся — перезапросим
+                found = None
+    if found is None:
+        found = search_evidence(sources, name, limit, aliases, companies)
+        if use_cache:
+            EVIDENCE_CACHE.set(key, [d.to_dict() for d in found])
+
+    # Документы, из которых кандидат извлечён, идут первыми — это его
+    # первоисточники; дубликаты найденного отсекаем уже здесь.
+    seen = {d.url for d in base} | {_title_key(d) for d in base}
+    out = list(base)
+    for d in found:
+        tk = _title_key(d)
+        if d.url and d.url not in seen and tk not in seen:
+            seen.add(d.url)
+            seen.add(tk)
+            out.append(d)
+    return out[:8]
 
 
 def _names_firm(doc: SourceDoc, firm: str) -> bool:
@@ -227,25 +424,56 @@ def estimate_trend(feats: dict) -> int:
 
 
 def exclusion_reason(name: str, pred, feats: dict, docs: list[SourceDoc]) -> str | None:
-    """Почему кандидат не слабый сигнал — формулировка для интерфейса."""
+    """Почему кандидат не слабый сигнал — формулировка для интерфейса.
+
+    Правила до проверки вероятности модели — жёсткие: они снимают мусор,
+    которому модель как раз даёт высокую вероятность (у заголовка одной
+    статьи и у нишевого серийного продукта признаки одинаково разрежены).
+    """
     solid = [d for d in docs if d.trust_level <= 2]
     if len(docs) < 2 or (not solid and len(docs) < 3):
         return "недостаточно подтверждений: нет двух независимых источников (соцсети и блоги не считаются)"
-    kinds = {d.source_type for d in docs}
-    venues = {d.source_name for d in docs}
-    if kinds <= {PUBLICATION, PREPRINT} and (len(docs) < 3 or len(venues) < 2):
-        return "единичная научная работа: нет подтверждений вне публикаций (новости, код, патенты, компании)"
+
+    # 1. Академический мусор. Препринт и журнальная версия одной работы —
+    # одна публикация; если вне науки кандидат не подтверждён ничем, это
+    # тема статьи, а не сигнал рынка — исключаем при любой вероятности.
+    papers_raw = [d for d in docs if d.source_type in (PUBLICATION, PREPRINT)]
+    papers = unique_works(papers_raw)
+    practical = [d for d in docs if d.source_type in PRACTICAL_KINDS]
+    if papers and not practical:
+        n = len(papers)
+        merged = (f"; препринт и журнальная версия считаются одной работой "
+                  f"({len(papers_raw)} документа → {n})") if len(papers_raw) > n else ""
+        return (f"единичная научная работа: {n} {_ru_plural(n, 'публикация', 'публикации', 'публикаций')} "
+                f"и ни одного подтверждения вне науки — нет ни новостей, ни кода, "
+                f"ни компаний, ни патентов{merged}")
+
     words = name.split()
     if len(words) == 1 and (re.search(r"[a-z][A-Z]", name) or name.isupper()):
         return "название конкретной системы или продукта, а не класс технологии"
     if STANDARD_RX.search(name):
         return "стандарт или протокол, а не зарождающаяся технология"
+
+    # 2. Зрелость. «Commercial robotic mowers» модель оценивает в 0,94:
+    # узкое название редко встречается в счётчиках источников, признаки
+    # выглядят «свежими». Рынок при этом сформирован — решаем по названию
+    # и по паре «много новостей за год + давняя статья в Википедии».
+    wiki_age = feats.get("wiki_age", 0)
+    total_papers = feats.get("openalex_total", 0)
+    # news_365d — логарифм числа новостей за год: 1,4 ≈ 3, 2,0 ≈ 6, 3,0 ≈ 19.
+    news_year = feats.get("news_365d", 0.0)
+    if mass_product_name(name):
+        return ("массовый продукт: сформированный рынок серийных изделий, "
+                "а не зарождающаяся технология")
+    if news_year >= 2.0 and feats.get("wiki_exists_en") and wiki_age > 5:
+        return (f"массовый продукт: сформированный рынок — статья в Википедии "
+                f"{int(wiki_age)} лет, новостей за год около "
+                f"{int(round(2.718281828 ** news_year - 1))}")
+
     # Явно зрелые (низкая вероятность) исключаем с причиной; пограничные
     # оставляем в выдаче с честной уверенностью — жюри видит вероятность.
     if pred.label == 1 or pred.probability >= LOW_CONFIDENCE:
         return None
-    wiki_age = feats.get("wiki_age", 0)
-    total_papers = feats.get("openalex_total", 0)
     if wiki_age >= 6 and total_papers >= 6:
         return (f"зрелая технология: статья в Википедии {int(wiki_age)} лет, "
                 f"публикаций около {int(round(2.718 ** total_papers))}")
@@ -306,14 +534,47 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
     say(f"Извлекаю названия технологий из {len(docs)} документов")
     llm_docs = [{"title": d.title, "snippet": d.snippet, "source_type": d.source_type} for d in docs]
     cands = llm.extract_technologies(q.get("topic_ru") or text, llm_docs)
+    # Двойники одного понятия из разных пакетов извлечения склеиваем сразу:
+    # слова направления и обёртки в имени не считаются.
+    area_words_early = set(re.findall(r"[a-z0-9]+", (q.get("topic_en", "") + " " + q.get("area", "") + " " + text).lower()))
+    before = len(cands)
+    cands = merge_similar(cands, area_words_early)
+    if len(cands) < before:
+        say(f"Склеено двойников: {before - len(cands)}")
+    noise: list[dict] = []
+
+    # Первый фильтр — бесплатный: имя кандидата должно встречаться в тех
+    # документах, из которых оно якобы извлечено. Извлечение изредка сочиняет
+    # красивый термин («tokenized storytelling»), которого нет ни в одном
+    # документе; такой кандидат — не сигнал, а фантазия модели. Правило
+    # мягкое (_mentions loose): достаточно одного значимого слова имени или
+    # синонима. Делаем это до классификатора, чтобы не тратить на выдумки токены.
+    backed: list[dict] = []
+    for c in cands:
+        own = [docs[i] for i in c["docs"] if 0 <= i < len(docs)]
+        variants = [c["name_en"]] + [str(a) for a in (c.get("aliases") or [])]
+        variants = [v for v in variants if len(v.strip()) >= 3]
+        if own and any(_mentions(d, v, loose=True) for d in own for v in variants):
+            backed.append(c)
+        else:
+            noise.append({"name_en": c["name_en"], "name_ru": c.get("name_ru") or c["name_en"],
+                          "probability": 0.0, "score": 0,
+                          "exclusion_reason": "название не подтверждено текстом документов"})
+    if len(backed) < len(cands):
+        say(f"Без подтверждения названия в документах: {len(cands) - len(backed)}")
+    cands = backed
+
     # Второй фильтр — «технология или нет»: извлечение иногда пропускает
     # области («generative AI», «embedded finance») и общие понятия; они
     # уходят в исключённые с причиной «шум», не тратя лимиты на признаки.
-    noise: list[dict] = []
+    # Классификатору передаём описание направления (русское название и
+    # список поисковых терминов) — без него категория «не_по_направлению»
+    # почти не срабатывает и в «индустриальный ИИ» попадают боевые дроны.
     clf = Classifier(model=llm.model)
     if clf.available and cands:
         cats = clf.classify(q.get("topic_en") or text, [c["name_en"] for c in cands],
-                            DATA / "classify_cache.json")
+                            DATA / "classify_cache.json",
+                            topic_ru=q.get("topic_ru") or text, search_terms=terms)
         # Слова направления — только из тега и самого запроса, не из всех поисковых
         # терминов: иначе «open banking» или «biometric authentication» становятся
         # «пустыми» именами, а зрелые они или нет — решает модель, не фильтр.
@@ -340,7 +601,9 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
 
     # Сначала кандидаты с наибольшей поддержкой в документах: их подтверждения
     # уже на руках, а признаки по каждому стоят десятки секунд лимитов API.
-    cands.sort(key=lambda c: -len(c["docs"]))
+    # При равной поддержке — по алфавиту: сортировка обязана быть
+    # воспроизводимой, иначе на границе MAX_CANDIDATES состав ТОП «плавает».
+    cands.sort(key=lambda c: (-len(c["docs"]), c["name_en"]))
     if len(cands) > MAX_CANDIDATES:
         say(f"Кандидатов: {len(cands)}, в расчёт берём {MAX_CANDIDATES} с наибольшей поддержкой")
         cands = cands[:MAX_CANDIDATES]
@@ -358,8 +621,15 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
     # одновременно, а не друг за другом.
     evidence: dict[str, list[SourceDoc]] = {}
     with ThreadPoolExecutor(max_workers=1) as bg:
-        ev_future = bg.submit(lambda: dict(ThreadPoolExecutor(max_workers=4).map(ev, cands)))
-        feats_all = extractor.extract_many(names, workers=4, progress=say)
+        def all_evidence():
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                return dict(pool.map(ev, cands))
+
+        ev_future = bg.submit(all_evidence)
+        # Шесть потоков вместо четырёх: лимиты держат сами коннекторы
+        # (GitHub — общий замок на 30 запросов/мин с токеном), а на тёплом
+        # кэше потоки почти не ходят в сеть.
+        feats_all = extractor.extract_many(names, workers=6, progress=say)
         evidence = ev_future.result()
 
     timings["признаки и подтверждения"] = round(time.time() - t0 - sum(timings.values()), 1)
@@ -393,7 +663,18 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
         kinds = {d["source_type"] for d in r["documents"]}
         r["evidence_kinds"] = len(kinds)
         r["rank_score"] = round(r["probability"] * 0.5 + r["score"] / 7 * 0.3 + min(len(kinds), 4) / 4 * 0.2, 4)
-    included.sort(key=lambda r: r["rank_score"], reverse=True)
+        # Понижение для «бумажных» кандидатов: чем больше доля публикаций
+        # и препринтов среди подтверждений, тем ниже ранг. Академический вал
+        # сам по себе не делает технологию слабым сигналом (см. §5
+        # методологии); при доле 1,0 балл падает на 40 %, при 0,5 — на 20 %.
+        papers = sum(1 for d in r["documents"] if d["source_type"] in (PUBLICATION, PREPRINT))
+        share = papers / max(len(r["documents"]), 1)
+        if share >= 0.5:
+            r["paper_share"] = round(share, 2)
+            r["rank_penalty"] = "подтверждения преимущественно научные"
+            r["rank_score"] = round(r["rank_score"] * (1.0 - 0.4 * share), 4)
+    # При равном ранге — по названию: тот же запрос обязан давать тот же ТОП.
+    included.sort(key=lambda r: (-r["rank_score"], r["name_en"]))
     top_rows = included[:top]
 
     say(f"Пишу карточки для {len(top_rows)} сигналов")
@@ -403,12 +684,14 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
         except Exception as e:
             log.warning("карточка «%s»: %s", r["name_en"], e)
             return r["name_en"], {}
-    with ThreadPoolExecutor(max_workers=4) as ex:
+    with ThreadPoolExecutor(max_workers=6) as ex:
         cards = dict(ex.map(card, top_rows))
     for i, r in enumerate(top_rows, 1):
         r["rank"] = i
         c = cards.get(r["name_en"]) or {}
-        r["card"] = {k: c.get(k, "") for k in ("description", "advantage", "case", "explanation")}
+        r["card"] = {k: c.get(k, "") for k in ("description", "advantage", "case", "explanation",
+                                               "reports_assessment")}
+        r["report_sources"] = sum(1 for d in r["documents"] if d.get("source_type") == REPORT)
         for d, s in zip(r["documents"], c.get("sources_ru") or []):
             d["summary_ru"] = s
             d["auto_translated"] = d.get("language") != "ru"
