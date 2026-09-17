@@ -1,0 +1,25 @@
+# AI-навыки SourceCraft (Code Assistant в интерфейсе и CI/CD).
+# Собственные навыки команды — в .sourcecraft/skills/:
+#   tz-audit             — аудит соответствия ТЗ по коду;
+#   signal-cards-review  — ревью выдачи этапа 2 глазами эксперта банка;
+#   jury-pr-review       — ревью предложений изменений по требованиям кейса;
+#   defense-prep         — вопросы жюри и ответы с опорой на репозиторий.
+# Здесь — настройки системных навыков и навыки, подключённые из каталога.
+skills:
+  - source:
+      name: pr-description
+    settings:
+      instructions: |-
+        Пиши только на русском языке. Учитывай правила из AGENTS.md.
+        Если меняются модели (data/model), укажи метрики до и после.
+      inputs:
+        description_format: |-
+          Сначала краткое описание изменений цельным текстом, не больше 5 предложений: что изменено и зачем.
+          Затем блок «Основные изменения:» маркированным списком.
+          Затем блок «Как проверено:» — команды, тесты и цифры, если они есть в изменениях.
+  - source:
+      repo: examples/skills
+      path: .sourcecraft/skills/repo-summary
+  - source:
+      repo: examples/skills
+      path: .sourcecraft/skills/issue-decomposition

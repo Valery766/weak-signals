@@ -7,9 +7,15 @@
 #                 ответы API без сети) и сборка React-интерфейса (web/dist).
 # docker-images — сборка образов api и web и проверка docker-compose: на push
 #                 в main, если менялись Dockerfile / зависимости / compose, и на теги v*.
+# ai-review     — AI-навыки SourceCraft на каждое предложение изменений в main:
+#                 ревью изменений по требованиям кейса и аудит соответствия ТЗ.
+# ai-audit      — ежедневно в main: аудит соответствия ТЗ, ревью примеров выдачи
+#                 этапа 2 (docs/examples) и вопросы жюри к защите.
+# Навыки команды лежат в .sourcecraft/skills/, подключённые из каталога — в .sourcecraft/ai.yaml.
+# AI-кубики не блокируют checks: у них allow_failure, а результат — отчёт в логе кубика.
 on:
   pull_request:
-    - workflows: [checks]
+    - workflows: [checks, ai-review]
       filter:
         target_branches: ["main"]
   push:
@@ -30,6 +36,10 @@ on:
     - workflows: [docker-images]
       filter:
         tags: ["v*"]
+  schedule:
+    - workflows: [ai-audit]
+      cron: "0 6 * * *"
+      description: ежедневный AI-аудит соответствия ТЗ и качества выдачи
 
 workflows:
   checks:
@@ -82,3 +92,43 @@ workflows:
             script:
               - cp -n .env.example .env
               - if docker compose version >/dev/null 2>&1; then docker compose config --quiet && echo "compose OK"; else echo "compose plugin is absent on the worker, skipped"; fi
+
+  ai-review:
+    tasks:
+      - name: jury-review
+        cubes:
+          - name: jury-pr-review
+            skill: jury-pr-review
+            allow_failure: true
+      - name: tz-audit
+        cubes:
+          - name: tz-audit
+            skill: tz-audit
+            allow_failure: true
+            with:
+              focus: "Всё"
+
+  ai-audit:
+    tasks:
+      - name: tz-audit
+        cubes:
+          - name: tz-audit
+            skill: tz-audit
+            allow_failure: true
+            with:
+              focus: "Всё"
+      - name: cards-review
+        cubes:
+          - name: signal-cards-review
+            skill: signal-cards-review
+            allow_failure: true
+            with:
+              strictness: "Жюри"
+      - name: defense-prep
+        cubes:
+          - name: defense-prep
+            skill: defense-prep
+            allow_failure: true
+            with:
+              topic: "Все темы"
+              count: "15"
