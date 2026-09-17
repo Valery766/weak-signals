@@ -47,6 +47,7 @@ JUNK_VENUES = ("zenodo", "ssrn", "researchgate", "preprints.org", "authorea")
 EVIDENCE = ("gnews", "news", "techcrunch", "arxiv", "openalex", "epo", "reports")
 NEWSY = ("gnews", "news", "techcrunch", "yc")
 MAX_CANDIDATES = 25
+MAX_REPORT_DOCS = 2            # цитат из аналитических отчётов на кандидата
 LOW_CONFIDENCE = 0.25          # ниже — модель уверенно относит к зрелым
 # Модификаторы для новостного поиска: венчурные новости — родина сигналов.
 VENTURE_SUFFIXES = (" startup", " launches")
@@ -71,6 +72,8 @@ GENERIC_WORDS = {
     "management", "optimization", "optimisation", "analytics", "insight", "insights",
     "artificial", "intelligence", "machine", "learning", "deep", "neural", "network", "networks",
     "computing", "operations", "process", "processes", "industry", "industrial", "enterprise",
+    "high", "performance", "power", "development", "toolkit", "suite", "capabilities",
+    "capability", "products", "product", "general", "purpose", "large", "scale",
 }
 
 
@@ -123,12 +126,33 @@ def _core_words(name: str, area_words: set[str]) -> tuple[str, ...]:
     words = re.findall(r"[a-z0-9][a-z0-9]+", name.lower().replace("-", " "))
     core = []
     for w in words:
-        if w in GENERIC_WORDS or w in area_words or len(w) <= 2:
+        if w in MERGE_DROP or w in area_words or len(w) <= 2:
             continue
-        if len(w) > 4 and w.endswith("s") and not w.endswith("ss"):
-            w = w[:-1]
-        core.append(w)
+        core.append(_stem(w))
     return tuple(sorted(set(core)))
+
+
+# Для склейки отбрасываем только обёртки-прилагательные и служебные слова;
+# существительные («model», «platform», «runtime») остаются — по ним и видно,
+# что «foundation model» и «inference runtime» — разные вещи.
+MERGE_DROP = {
+    "ai", "ml", "powered", "driven", "native", "enabled", "based", "augmented", "assisted",
+    "new", "next", "generation", "modern", "advanced", "smart", "intelligent", "generative",
+    "digital", "novel", "emerging",
+    "for", "and", "with", "the", "of", "in", "on", "to", "via", "from", "using", "at", "by",
+    "or", "an", "a", "into", "over", "under",
+}
+
+
+def _stem(w: str) -> str:
+    """Грубая основа слова для сравнения имён: «robotic», «robots», «robot» →
+    «robot»; «payments» → «payme»; «foundation» → «found». Для склейки двойников
+    точность не нужна, нужна устойчивость к словоформам."""
+    if len(w) > 6:
+        return w[:5]
+    if len(w) > 4 and w.endswith("s") and not w.endswith("ss"):
+        return w[:-1]
+    return w
 
 
 def merge_similar(cands: list[dict], area_words: set[str]) -> list[dict]:
@@ -143,11 +167,26 @@ def merge_similar(cands: list[dict], area_words: set[str]) -> list[dict]:
     """
     groups: dict[tuple[str, ...], dict] = {}
     order: list[tuple[str, ...]] = []
+
+    def find_group(key: tuple[str, ...]) -> tuple[str, ...] | None:
+        """Точное совпадение ядра или вложение с одним лишним словом:
+        «agentic payments» ⊂ «agentic payments for apis» — один сигнал."""
+        if key in groups:
+            return key
+        ks = set(key)
+        for k in order:
+            gs = set(k)
+            small, big = (ks, gs) if len(ks) <= len(gs) else (gs, ks)
+            if len(small) >= 2 and small <= big and len(big) - len(small) <= 1:
+                return k
+        return None
+
     for c in cands:
         key = _core_words(c["name_en"], area_words)
         if not key:                       # только обёртки — решит is_generic_name
             key = (c["name_en"],)
-        cur = groups.get(key)
+        gkey = find_group(key)
+        cur = groups.get(gkey) if gkey else None
         if cur is None:
             groups[key] = dict(c, aliases=list(c.get("aliases") or []),
                                companies=list(c.get("companies") or []), docs=list(c.get("docs") or []))
@@ -364,16 +403,20 @@ def evidence_for(sources: dict, name: str, base: list[SourceDoc], limit: int = 4
             EVIDENCE_CACHE.set(key, [d.to_dict() for d in found])
 
     # Документы, из которых кандидат извлечён, идут первыми — это его
-    # первоисточники; дубликаты найденного отсекаем уже здесь.
+    # первоисточники; дубликаты найденного отсекаем уже здесь. Цитаты из
+    # аналитических отчётов — не больше двух и после остальных: абзац отчёта
+    # совпадает по общим словам почти с любым кандидатом направления, и без
+    # ограничения отчёты вытесняют новости, код и патенты из восьми мест.
     seen = {d.url for d in base} | {_title_key(d) for d in base}
     out = list(base)
+    reports: list[SourceDoc] = []
     for d in found:
         tk = _title_key(d)
         if d.url and d.url not in seen and tk not in seen:
             seen.add(d.url)
             seen.add(tk)
-            out.append(d)
-    return out[:8]
+            (reports if d.source_type == REPORT else out).append(d)
+    return (out + reports[:MAX_REPORT_DOCS])[:8]
 
 
 def _names_firm(doc: SourceDoc, firm: str) -> bool:
@@ -433,6 +476,10 @@ def exclusion_reason(name: str, pred, feats: dict, docs: list[SourceDoc]) -> str
     solid = [d for d in docs if d.trust_level <= 2]
     if len(docs) < 2 or (not solid and len(docs) < 3):
         return "недостаточно подтверждений: нет двух независимых источников (соцсети и блоги не считаются)"
+    # Абзац отчёта совпадает по общим словам направления; сигнал должен быть
+    # виден и в первичных источниках — новостях, коде, статьях, патентах.
+    if all(d.source_type == REPORT for d in docs):
+        return "недостаточно подтверждений: только цитаты из аналитических отчётов, нет первичных источников"
 
     # 1. Академический мусор. Препринт и журнальная версия одной работы —
     # одна публикация; если вне науки кандидат не подтверждён ничем, это
