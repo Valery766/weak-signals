@@ -12,12 +12,14 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import time
 from typing import Iterator
 
 import httpx
 
+log = logging.getLogger(__name__)
 BASE = "https://api.openalex.org"
 
 WORK_FIELDS = ",".join([
@@ -33,6 +35,23 @@ WORK_FIELDS = ",".join([
     "primary_location",
     "abstract_inverted_index",
 ])
+
+
+# Пауза между успешными запросами без ключа: вежливый темп для анонимного пула.
+ANON_PAUSE_S = float(os.getenv("OPENALEX_ANON_PAUSE_S", "0.15"))
+
+
+def _budget_exhausted(headers) -> bool:
+    """429 из-за денег, а не из-за частоты: у ключа не осталось ни дневного,
+    ни предоплаченного бюджета (заголовки OpenAlex x-ratelimit-*-usd)."""
+    def num(name: str) -> float:
+        try:
+            return float(headers.get(name, "") or "nan")
+        except ValueError:
+            return float("nan")
+    daily, prepaid = num("x-ratelimit-remaining-usd"), num("x-ratelimit-prepaid-remaining-usd")
+    known = [v for v in (daily, prepaid) if v == v]      # без NaN
+    return bool(known) and all(v <= 0 for v in known)
 
 
 class OpenAlex:
@@ -67,7 +86,19 @@ class OpenAlex:
                     except ValueError:
                         pass
                 if r.status_code == 200:
+                    if not self.api_key and ANON_PAUSE_S:
+                        time.sleep(ANON_PAUSE_S)
                     return r.json()
+                if r.status_code == 429 and self.api_key and _budget_exhausted(r.headers):
+                    # Бюджет ключа (дневной и предоплаченный) кончился посреди расчёта.
+                    # Без этого перехода запрос падал бы, источник возвращал пустой
+                    # ряд, и в признаки молча попадали нули. Анонимный пул медленнее,
+                    # но отдаёт те же данные; переключаемся для всего клиента.
+                    log.warning("OpenAlex: бюджет ключа исчерпан (сброс через %s с) — перехожу в анонимный пул",
+                                r.headers.get("x-ratelimit-reset", "?"))
+                    self.api_key = ""
+                    last = "HTTP 429 (бюджет ключа)"
+                    continue
                 if r.status_code in (429, 500, 502, 503, 504):
                     time.sleep(2 ** attempt)
                     last = f"HTTP {r.status_code}"
