@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# Полностью автоматическое первое развёртывание стенда с Mac.
+# Ждёт, пока ВМ станет доступна по SSH (например, пока пользователь выключит VPN),
+# затем: первичная настройка ВМ, код (зафиксированное состояние main), .env,
+# прогретые кэши, сборка и запуск контейнеров, проверка. Пишет лог в
+# ~/weak-signals-data/deploy.log и в конце печатает DONE.
+#   nohup deploy/first-deploy.sh &   затем: tail -f ~/weak-signals-data/deploy.log
+set -uo pipefail
+cd "$(dirname "$0")/.."
+LOG="$HOME/weak-signals-data/deploy.log"
+exec > >(tee -a "$LOG") 2>&1
+DATA="${WS_DATA_DIR_LOCAL:-$HOME/weak-signals-data}"
+COMPOSE="docker compose -f docker-compose.yml -f deploy/docker-compose.prod.yml"
+
+echo "=== $(date '+%H:%M:%S') старт; жду доступности стенда по SSH (до 90 минут) ==="
+ok=0
+for i in $(seq 1 540); do
+  if ssh -o BatchMode=yes -o ConnectTimeout=10 stand true 2>/dev/null; then ok=1; break; fi
+  sleep 10
+done
+[ "$ok" = 1 ] || { echo "!!! стенд недоступен за 90 минут, выхожу"; exit 1; }
+echo "=== $(date '+%H:%M:%S') стенд доступен ==="
+
+echo "--- 1/5 первичная настройка ВМ (Docker, файрвол, swap) ---"
+scp -q deploy/stand-bootstrap.sh stand:/tmp/ && ssh stand 'command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1 && echo "docker уже есть" || sudo bash /tmp/stand-bootstrap.sh'
+ssh stand 'sudo mkdir -p /srv/weak-signals /srv/ws-data && sudo chown -R ubuntu:ubuntu /srv/weak-signals /srv/ws-data'
+
+echo "--- 2/5 код: зафиксированное состояние main ($(git rev-parse --short HEAD)) ---"
+git archive --format=tar HEAD | ssh stand 'tar -x -C /srv/weak-signals' && scp -q .env stand:/srv/weak-signals/.env && echo "код и .env скопированы"
+
+echo "--- 3/5 прогретые кэши источников ---"
+ITEMS=()
+for x in sources corpus series features llm_cache evidence_cache news.db classify_cache.json wiki_cache.json; do
+  [ -e "$DATA/$x" ] && ITEMS+=("$DATA/$x")
+done
+rsync -az --info=stats1 "${ITEMS[@]}" stand:/srv/ws-data/ && echo "кэши скопированы"
+
+echo "--- 4/5 сборка и запуск контейнеров ---"
+ssh stand "cd /srv/weak-signals && $COMPOSE up -d --build 2>&1 | tail -25 && $COMPOSE ps"
+
+echo "--- 5/5 проверка ---"
+ssh stand 'for i in 1 2 3 4 5 6; do sleep 15; curl -s -m 15 http://localhost:8000/api/model | head -c 120 && break; echo "api ещё не готов ($i)"; done; echo; curl -s -o /dev/null -w "web: %{http_code}\n" http://localhost:3000/; sudo ss -tlnp | grep -E ":80 |:443 " | head -3'
+echo "=== $(date '+%H:%M:%S') DONE — можно включать VPN ==="
