@@ -9,10 +9,19 @@
     POST /api/query            — этап 2: свободный запрос (очередь заданий)
     GET  /api/job/{id}         — статус, позиция в очереди и результат
     GET  /api/jobs             — последние запросы (для «недавних» в интерфейсе)
-    GET  /api/health           — состояние сервиса для мониторинга стенда
+    GET  /api/health           — состояние сервиса для мониторинга стенда (и какие модели загружены)
+    POST /api/classify         — этап 1: вероятность «слабый сигнал» по списку названий
+    GET  /api/model            — обе модели: файл, порог, стиль терминов, метрики, коэффициенты
     POST /api/analyze          — библиометрический режим v1 (фоновая задача)
     GET  /api/cached           — что уже посчитано
     GET  /api/methodology      — веса, пороги, формула (ТЗ требует прозрачности)
+
+Классификатор один на оба этапа — data/model/stage1.joblib (ws.model.MODEL_CARDS):
+он обучен на коротких английских терминах, которые выписывает LLM, а именно
+такие названия получают и проверка организаторов (русское описание →
+YandexGPT → термин), и этап 2 (имена кандидатов из документов). Вариант
+expert (data/model/stage2.joblib) оставлен как альтернатива для сравнения:
+WS_QUERY_MODEL=stage2 переключает на него классификацию кандидатов.
 
 Надёжность (стенд для жюри работает две недели без участия команды):
 пул воркеров с очередью, дедупликация одинаковых запросов, жёсткий таймаут
@@ -329,12 +338,17 @@ def _run_pipeline(job_id: str) -> None:
         else:
             rt = runtime()
             if rt["model"] is None:
-                raise RuntimeError("модель этапа 1 ещё не обучена: запустите scripts/train_stage1.py")
+                raise RuntimeError("нет ни data/model/stage1.joblib, ни data/model/stage2.joblib: "
+                                   "обучите модель scripts/train_stage1.py")
             llm = LLM()   # свой лог вызовов на каждый запрос
             if not llm.available:
                 raise RuntimeError("нет ключа Yandex AI Studio (YC_API_KEY / YC_FOLDER_ID)")
+            if rt["query_model_info"].get("fallback"):
+                progress(f"ВНИМАНИЕ: нет {MODEL_PATHS[QUERY_MODEL_KEY].name} — кандидатов классифицирует "
+                         f"{rt['query_model_info'].get('file')}, обученная на другом стиле терминов")
             result = stage2.run_query(text, llm, rt["sources"], rt["extractor"], rt["model"],
-                                      top=int(params.get("top", 15)), progress=progress)
+                                      top=int(params.get("top", 15)), progress=progress,
+                                      model_info=rt["query_model_info"])
             try:
                 result["db_query_id"] = db.persist_result(rt["db"], result)
                 with LOCK:
@@ -690,8 +704,7 @@ def health() -> JSONResponse:
     except Exception as exc:  # noqa: BLE001
         db_ok, db_error = False, f"{type(exc).__name__}: {exc}"
 
-    model_file = MODEL_DIR / "stage1.joblib"
-    model_loaded = _RT.get("model") is not None   # без замка: прогрев не должен блокировать health
+    models = _models_health()                     # без замка: прогрев не должен блокировать health
     llm_ok = bool(os.getenv("YC_API_KEY") and os.getenv("YC_FOLDER_ID"))
 
     with LOCK:
@@ -700,14 +713,16 @@ def health() -> JSONResponse:
         workers_alive = sum(1 for t in WORKERS if t.is_alive())
         counters = dict(STATS)
 
-    ok = db_ok and model_file.exists() and llm_ok and workers_alive > 0
+    # Откат этапа 2 на stage1.joblib сервис не роняет: запросы выполняются,
+    # а предупреждение видно в «модель.предупреждения».
+    ok = db_ok and models["для_запросов"] is not None and llm_ok and workers_alive > 0
     body = {
         "status": "ok" if ok else "degraded",
         "версия": VERSION,
         "аптайм_с": int(time.time() - STARTED_AT),
         "база": {"доступна": db_ok, "движок": db.database_url().split("://")[0],
                  "ошибка": db_error},
-        "модель": {"файл_есть": model_file.exists(), "загружена": model_loaded},
+        "модель": models,
         "llm": {"ключ_есть": llm_ok, "модель": os.getenv("YC_MODEL", "yandexgpt"),
                 "заглушка": FAKE_QUERY},
         "задания": {"в_работе": running, "в_очереди": queued, "воркеров": workers_alive,
@@ -781,7 +796,8 @@ def methodology() -> dict:
 # ---------------------------------------------------------------------------
 from ws import db, stage2  # noqa: E402
 from ws.llm import LLM  # noqa: E402
-from ws.model import Stage1Model, MODEL_DIR  # noqa: E402
+from ws.model import (FINGERPRINTS, MODEL_CARDS, MODEL_DIR, NESTED_ACCURACY,  # noqa: E402
+                      STAGE1_MODEL_PATH, STAGE2_MODEL_PATH, Stage1Model)
 from ws.sources.registry import build_extractor  # noqa: E402
 
 _RT: dict = {}
@@ -804,41 +820,360 @@ def runtime() -> dict:
             extractor = build_extractor()
             _RT["extractor"] = extractor
             _RT["sources"] = extractor.sources
-            model_file = MODEL_DIR / "stage1.joblib"
-            _RT["model"] = Stage1Model.load(model_file) if model_file.exists() else None
+            models = {key: _load_model(key) for key in MODEL_PATHS}
+            _RT["models"] = models
+            # Кандидатов этапа 2 классифицирует рабочая модель stage1: имена
+            # кандидатов — короткие английские термины LLM, ровно тот стиль, на
+            # котором она обучена. WS_QUERY_MODEL=stage2 переключает на вариант
+            # expert (сравнение моделей). Нет выбранного файла — откат на второй.
+            want = QUERY_MODEL_KEY
+            other = "stage2" if want == "stage1" else "stage1"
+            if models[want] is not None:
+                _RT["model"], info = models[want], dict(MODEL_CARDS[want])
+            elif models[other] is not None:
+                _RT["model"], info = models[other], dict(MODEL_CARDS[other], fallback=True)
+                log.warning("event=query_model_missing file=%s fallback=%s — кандидатов этапа 2 "
+                            "классифицирует модель, обученная на другом стиле терминов",
+                            MODEL_PATHS[want].name, MODEL_PATHS[other].name)
+            else:
+                _RT["model"], info = None, {}
+                log.error("event=no_models — нет ни stage1.joblib, ни stage2.joblib")
+            _RT["query_model_info"] = info
             _RT["db"] = db_factory()
         return _RT
 
 
+MODEL_PATHS = {"stage1": STAGE1_MODEL_PATH, "stage2": STAGE2_MODEL_PATH}
+# Какая модель классифицирует кандидатов этапа 2. По умолчанию рабочая stage1;
+# WS_QUERY_MODEL=stage2 включает вариант expert — им воспроизводится сравнение
+# моделей из docs/agent-reports/2026-09-17-dual-model-final.md.
+QUERY_MODEL_KEY = "stage2" if os.getenv("WS_QUERY_MODEL", "stage1").strip() == "stage2" else "stage1"
+
+
+def _load_model(key: str) -> Stage1Model | None:
+    path = MODEL_PATHS[key]
+    if not path.exists():
+        if key == "stage2":
+            log.warning("event=model_missing file=%s", path)
+        return None
+    try:
+        return Stage1Model.load(path)
+    except Exception as exc:  # noqa: BLE001 — битый файл не должен ронять сервис
+        log.error("event=model_load_failed file=%s error=%s", path, exc)
+        return None
+
+
+def _model_warnings() -> list[str]:
+    """Предупреждения о моделях по состоянию файлов — без загрузки и без замков."""
+    out = []
+    s1, s2 = STAGE1_MODEL_PATH.exists(), STAGE2_MODEL_PATH.exists()
+    if not s1:
+        out.append("нет data/model/stage1.joblib — рабочей модели: без неё не работают ни проверка "
+                   "названий, ни классификация кандидатов этапа 2")
+    if not MODEL_PATHS[QUERY_MODEL_KEY].exists():
+        out.append(f"нет {MODEL_CARDS[QUERY_MODEL_KEY]['file']} (WS_QUERY_MODEL={QUERY_MODEL_KEY}): "
+                   "кандидатов этапа 2 классифицирует вторая модель, обученная на другом стиле терминов")
+    if not s1 and not s2:
+        out.append("нет ни одной модели: этап 2 не работает")
+    if QUERY_MODEL_KEY != "stage1":
+        out.append("WS_QUERY_MODEL=stage2: кандидатов этапа 2 классифицирует вариант expert — "
+                   "режим сравнения моделей, не рабочий по умолчанию")
+    for key in MODEL_PATHS:
+        if not MODEL_PATHS[key].exists():
+            continue
+        actual = _variant_of(key)
+        expected = MODEL_CARDS[key]["variant"]
+        if actual != expected:
+            out.append(f"{MODEL_CARDS[key]['file']}: отпечаток не совпал с вариантом «{expected}» "
+                       f"(в файле «{actual or 'неизвестный'}») — метрики в /api/model могут быть не от него")
+    return out
+
+
+_VARIANTS: dict = {}
+_VARIANTS_LOCK = threading.Lock()
+
+
+def _variant_of(key: str) -> str | None:
+    """Какой вариант терминов реально лежит в файле модели.
+
+    Сверяем отпечаток коэффициентов (Stage1Model.fingerprint) со списком
+    обученных вариантов ws.model.FINGERPRINTS. Так /api/model не выдаст метрики
+    inference_v3 за модель, которую ещё не заменили, и для этого не нужно
+    держать рядом вторую копию joblib. Результат кэшируется по времени
+    изменения файла. None — файла нет, он битый или отпечаток незнакомый.
+    """
+    path = MODEL_PATHS[key]
+    try:
+        stamp = path.stat().st_mtime
+    except OSError:
+        return None
+    with _VARIANTS_LOCK:
+        hit = _VARIANTS.get(key)
+        if hit and hit[0] == stamp:
+            return hit[1]
+    found = None
+    try:
+        found = FINGERPRINTS.get(Stage1Model.load(path).fingerprint())
+    except Exception as exc:  # noqa: BLE001
+        log.warning("event=variant_check_failed file=%s error=%s", path, exc)
+    with _VARIANTS_LOCK:
+        _VARIANTS[key] = (stamp, found)
+    return found
+
+
+def _models_health() -> dict:
+    """Раздел «модель» для /api/health. Поля файл_есть/загружена — модели этапа 1
+    (как раньше, их проверяет дымовой тест), по моделям — в этап1/этап2."""
+    loaded = _RT.get("models") or {}
+    per = {}
+    for key, ru in (("stage1", "этап1"), ("stage2", "этап2")):
+        m = loaded.get(key)
+        per[ru] = {"файл": MODEL_CARDS[key]["file"], "файл_есть": MODEL_PATHS[key].exists(),
+                   "загружена": m is not None, "порог": round(float(m.threshold), 4) if m else None,
+                   "роль": MODEL_CARDS[key]["role"],
+                   "вариант_терминов": _variant_of(key), "ожидаемый_вариант": MODEL_CARDS[key]["variant"]}
+    if _RT.get("query_model_info") is not None:
+        info = _RT["query_model_info"]
+        query_key = (info.get("key") + (" (откат)" if info.get("fallback") else "")) if info else None
+    elif MODEL_PATHS[QUERY_MODEL_KEY].exists():
+        query_key = QUERY_MODEL_KEY
+    elif STAGE1_MODEL_PATH.exists() or STAGE2_MODEL_PATH.exists():
+        query_key = ("stage2" if QUERY_MODEL_KEY == "stage1" else "stage1") + " (откат)"
+    else:
+        query_key = None
+    return {"файл_есть": STAGE1_MODEL_PATH.exists(), "загружена": loaded.get("stage1") is not None,
+            **per, "для_запросов": query_key, "выбор_модели_запросов": f"WS_QUERY_MODEL={QUERY_MODEL_KEY}",
+            "предупреждения": _model_warnings()}
+
+
+def _metrics_summary(key: str) -> dict:
+    """Метрики из отчёта обучения того варианта, который реально лежит в файле."""
+    actual = _variant_of(key)
+    variant = actual or MODEL_CARDS[key]["variant"]
+    # Метрики каждой модели лежат рядом с ней: data/model/stage1-metrics.json и
+    # stage2-metrics.json. Если отпечаток файла не совпал с ожидаемым вариантом,
+    # метрики не подходят — отдаём только вариант и признак «не подтверждён».
+    src = MODEL_DIR / f"{key}-metrics.json" if actual == MODEL_CARDS[key]["variant"] else None
+    src = src if (src and src.exists()) else None
+    out: dict = {"вариант": variant, "вариант_подтверждён": actual == MODEL_CARDS[key]["variant"],
+                 "вложенная_точность": NESTED_ACCURACY.get(variant),
+                 "вложенная_точность_пояснение": "порог подбирается внутри каждого внешнего фолда — "
+                                                 "честная оценка; CV ниже с порогом на тех же OOF завышена"}
+    if src is None:
+        out["источник"] = None
+        return out
+    try:
+        d = json.loads(src.read_text())
+    except (OSError, ValueError) as exc:
+        out["ошибка"] = f"{type(exc).__name__}: {exc}"
+        return out
+
+    def r(m: dict | None) -> dict | None:
+        return {k: round(float(v), 3) for k, v in m.items()} if isinstance(m, dict) else None
+
+    out.update({
+        "источник": str(src.relative_to(ROOT)),
+        "примеров": d.get("n"), "признаков": d.get("n_features"),
+        "порог": round(float(d["threshold"]), 4) if "threshold" in d else None,
+        "cv_при_пороге": r(d.get("cv_at_threshold")),
+        "cv_разброс_accuracy_по_разбиениям": r(d.get("seed_accuracy")),
+        "loao_среднее": r(d.get("loao_mean")),
+        "loao_худшая_область_accuracy": round(float(d["loao_min_accuracy"]), 3)
+        if d.get("loao_min_accuracy") is not None else None,
+    })
+    return out
+
+
+def _model_card(key: str, coefficients: int = 15) -> dict:
+    card = dict(MODEL_CARDS[key])
+    m = (_RT.get("models") or {}).get(key)
+    card.update({
+        "файл_есть": MODEL_PATHS[key].exists(),
+        "загружена": m is not None,
+        "actual_variant": _variant_of(key),
+        "threshold": round(float(m.threshold), 4) if m else None,
+        "n_features": len(m.names) if m else None,
+        "metrics": _metrics_summary(key),
+        "coefficients": m.coefficients()[:coefficients] if m else [],
+    })
+    return card
+
+
 class ClassifyRequest(BaseModel):
     names: list[str]
+    # auto | описание | термин — принудительно выбрать путь получения термина.
+    # stage1/stage2 приняты как прежние имена тех же путей.
+    route: str = "auto"
+
+
+_CYRILLIC = re.compile(r"[а-яё]", re.I)
+_PREDICT: dict = {}
+_PREDICT_LOCK = threading.Lock()
+ROUTE_ALIASES = {"stage1": "описание", "stage2": "термин", "описание": "описание", "термин": "термин"}
+CLASSIFY_RULE = ("оба пути ведут в одну модель (data/model/stage1.joblib), путь решает только, "
+                 "нужно ли сначала получить термин: кириллица, больше четырёх слов или "
+                 "скобки/двоеточие/запятая — «описание», термин строит to_queries из "
+                 "scripts/predict_stage1.py (словарь терминов → YandexGPT), как на проверке "
+                 "организаторов; короткое английское название (до четырёх слов) — «термин», "
+                 "оно идёт в признаки как есть, ровно как имена кандидатов этапа 2")
+
+
+def classify_route(name: str) -> str:
+    """Как получить поисковый термин для названия, пришедшего от пользователя.
+
+    Модель обучена на коротких английских терминах, поэтому русское или
+    длинное описательное название сначала сжимает YandexGPT — тем же кодом и
+    промптом, что и проверка организаторов («описание»). Короткое английское
+    название уже является термином, как имена кандидатов этапа 2, и идёт в
+    признаки без перевода («термин»).
+    """
+    if _CYRILLIC.search(name):
+        return "описание"
+    words = re.findall(r"[A-Za-z0-9][A-Za-z0-9+.\-]*", name)
+    if len(words) > 4 or re.search(r"[:;()\[\],]", name):
+        return "описание"
+    return "термин"
+
+
+def _predict_module():
+    """scripts/predict_stage1.py как модуль — тот же код перевода, промпт и словарь
+    терминов, что у проверки организаторов: путь терминов совпадает по построению."""
+    with _PREDICT_LOCK:
+        if "mod" not in _PREDICT:
+            import importlib.util
+            spec = importlib.util.spec_from_file_location("ws_predict_stage1",
+                                                          ROOT / "scripts" / "predict_stage1.py")
+            mod = importlib.util.module_from_spec(spec)
+            # Без регистрации в sys.modules @dataclass внутри скрипта падает
+            # (dataclasses ищет модуль класса по имени).
+            sys.modules[spec.name] = mod
+            try:
+                spec.loader.exec_module(mod)
+            except Exception:
+                sys.modules.pop(spec.name, None)
+                raise
+            _PREDICT["mod"] = mod
+        return _PREDICT["mod"]
+
+
+def _stage1_terms(llm, names: list[str]) -> dict[str, str]:
+    """Описания → термины так же, как в scripts/predict_stage1.py без флагов:
+    словарь терминов (если построен по тому же промпту) → YandexGPT пакетами.
+    Пустая строка — термин получить не удалось."""
+    import inspect
+    mod = _predict_module()
+    params = inspect.signature(mod.to_queries).parameters
+    kwargs: dict = {}
+    load_dictionary = getattr(mod, "load_dictionary", None)
+    dict_path = getattr(mod, "DICTIONARY_PATH", None)
+    if "dictionary" in params and load_dictionary and dict_path and Path(dict_path).exists():
+        try:
+            dictionary, meta = load_dictionary(dict_path)
+            sha = getattr(mod, "prompt_sha256", None)
+            system = getattr(mod, "TRANSLATE_SYSTEM", "")
+            if not (meta.get("prompt_sha256") and sha and meta["prompt_sha256"] != sha(system)):
+                kwargs["dictionary"] = dictionary
+        except Exception as exc:  # noqa: BLE001 — без словаря переведёт YandexGPT
+            log.warning("event=terms_dictionary_failed error=%s", exc)
+    if "log" in params:
+        kwargs["log"] = lambda msg: log.info("event=classify_terms %s", str(msg).strip())
+    return mod.to_queries(llm, names, **kwargs)
 
 
 @app.post("/api/classify")
 def classify(req: ClassifyRequest) -> dict:
-    """Этап 1: для списка названий технологий — вероятность «слабый сигнал» и предикторы."""
+    """Этап 1: для списка названий технологий — вероятность «слабый сигнал» и предикторы.
+
+    Считает рабочая модель data/model/stage1.joblib. Путь (classify_route)
+    решает только, откуда взять поисковый термин: русское или описательное
+    название сжимает YandexGPT (как на проверке организаторов), короткое
+    английское идёт в признаки как есть (как имена кандидатов этапа 2).
+    """
     rt = runtime()
-    if rt["model"] is None:
-        raise HTTPException(503, "модель этапа 1 ещё не обучена")
-    names = [n.strip() for n in req.names if n.strip()][:50]
-    feats = rt["extractor"].extract_many(names, workers=4)
+    models = rt["models"]
+    model = models["stage1"] or models["stage2"]
+    if model is None:
+        raise HTTPException(503, "модели этапа 1 ещё не обучены")
+    card = MODEL_CARDS["stage1"] if models["stage1"] is not None else MODEL_CARDS["stage2"]
+    if req.route not in ("auto", *ROUTE_ALIASES):
+        raise HTTPException(400, "route: auto, «описание» или «термин» (прежние имена stage1, stage2)")
+    names = list(dict.fromkeys(n.strip() for n in req.names if n.strip()))[:50]
+    forced = ROUTE_ALIASES.get(req.route)
+    routes = {n: (forced or classify_route(n)) for n in names}
+
+    errors: dict[str, str] = {}
+    terms: dict[str, str] = {}
+    llm_log: list[dict] = []
+    described = [n for n in names if routes[n] == "описание"]
+    if described:
+        llm = LLM()
+        try:
+            got = _stage1_terms(llm, described)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("event=classify_translate_failed error=%s", exc)
+            got = {}
+            errors.update({n: f"перевод не удался: {type(exc).__name__}" for n in described})
+        for n in described:
+            if n in errors:
+                continue
+            if (got.get(n) or "").strip():
+                terms[n] = got[n].strip()
+            else:
+                errors[n] = ("термин не получен" + ("" if llm.available else
+                             ": нет ключа YandexGPT, а в словаре терминов этого названия нет")
+                             + " — русское описание в поиск не отправляется")
+        llm_log = [{"step": c.step, "model": c.model, "tokens_in": c.tokens_in,
+                    "tokens_out": c.tokens_out, "latency_ms": c.latency_ms} for c in llm.calls]
+    for n in names:
+        if routes[n] == "термин":
+            terms[n] = n
+
+    todo = [n for n in names if n not in errors and n in terms]
+    feats = rt["extractor"].extract_many(list(dict.fromkeys(terms[n] for n in todo)), workers=4)
     out = []
     for n in names:
-        p = rt["model"].predict(feats.get(n, {}))
-        out.append({"name": n, **p.to_dict()})
+        base = {"name": n, "route": routes[n], "model": card["name"], "model_file": card["file"]}
+        if n in errors:
+            out.append({**base, "error": errors[n]})
+            continue
+        p = model.predict(feats.get(terms[n], {}))
+        item = {**base, "query_en": terms[n], "threshold": round(float(model.threshold), 4), **p.to_dict()}
+        # Модель обучена на терминах из 1–4 слов: на длинном описательном имени
+        # ряды источников разрежены, и вероятность завышена. Честно помечаем.
+        if len(re.findall(r"[A-Za-z0-9][A-Za-z0-9+.\-]*", terms[n])) > 4:
+            item["warning"] = ("термин длиннее обучающих (больше четырёх слов): ряды источников "
+                               "разрежены, вероятность завышена")
+        out.append(item)
     return {"model": "логистическая регрессия на признаках открытых источников",
-            "threshold": rt["model"].threshold, "items": out}
+            "threshold": round(float(model.threshold), 4),
+            "routing_rule": CLASSIFY_RULE,
+            "models": {card["key"]: {"name": card["name"], "file": card["file"],
+                                     "threshold": round(float(model.threshold), 4)}},
+            "model_log": llm_log,
+            "items": out}
 
 
 @app.get("/api/model")
 def model_info() -> dict:
+    """Рабочая модель и альтернатива. Поля верхнего уровня (threshold,
+    coefficients, report_md) — рабочая модель stage1, как раньше: их показывает
+    страница «Модель» интерфейса. models — паспорта обеих моделей (роль,
+    вариант, порог, метрики, команда обучения), query_model — чем
+    классифицируются кандидаты /api/query."""
     rt = runtime()
-    if rt["model"] is None:
-        raise HTTPException(503, "модель этапа 1 ещё не обучена")
+    models = rt["models"]
+    if models["stage1"] is None and models["stage2"] is None:
+        raise HTTPException(503, "модели этапа 1 ещё не обучены")
+    main = models["stage1"] or models["stage2"]
     report = ROOT / "docs" / "model-report.md"
-    return {"threshold": rt["model"].threshold,
-            "coefficients": rt["model"].coefficients()[:30],
-            "report_md": report.read_text() if report.exists() else ""}
+    info = rt.get("query_model_info") or {}
+    return {"threshold": main.threshold,
+            "coefficients": main.coefficients()[:30],
+            "report_md": report.read_text() if report.exists() else "",
+            "query_model": (info.get("key") + (" (откат)" if info.get("fallback") else "")) if info else None,
+            "classify_rule": CLASSIFY_RULE,
+            "warnings": _model_warnings(),
+            "models": {key: _model_card(key) for key in MODEL_PATHS}}
 
 
 @app.get("/api/sources")

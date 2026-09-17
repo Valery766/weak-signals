@@ -1,0 +1,10871 @@
+{
+ "labels": {
+  "stage": {
+   "1": 8,
+   "2": 30,
+   "3": 23,
+   "4": 39
+  },
+  "trend": {
+   "1": 1,
+   "2": 63,
+   "3": 36
+  },
+  "score": {
+   "3": 7,
+   "4": 22,
+   "5": 28,
+   "6": 28,
+   "7": 15
+  }
+ },
+ "grid_sizes": {
+  "stage": 384,
+  "stage_ladder_v1": 136,
+  "trend": 225
+ },
+ "evidence": {
+  "store": "data/model/checks/scoring_evidence.jsonl.gz",
+  "terms": 199,
+  "missing": [],
+  "failed_now": [],
+  "summary": {
+   "v3": {
+    "rows_without_docs": 18,
+    "mean_docs": 3.69,
+    "rows_with_news": 52,
+    "rows_with_funding": 6,
+    "rows_with_pilot": 4,
+    "rows_with_deploy": 12,
+    "rows_with_papers": 52,
+    "rows_with_patents": 19,
+    "rows_with_f_companies": 12,
+    "rows_with_f_code": 68,
+    "rows_with_f_patents": 21,
+    "mean_stage_with_without": {
+     "news": [
+      2.94,
+      2.92
+     ],
+     "funding": [
+      2.83,
+      2.94
+     ],
+     "pilot": [
+      3.0,
+      2.93
+     ],
+     "deploy": [
+      3.17,
+      2.9
+     ],
+     "business": [
+      3.17,
+      2.88
+     ],
+     "papers": [
+      2.73,
+      3.15
+     ],
+     "patents": [
+      2.42,
+      3.05
+     ],
+     "f_companies": [
+      3.25,
+      2.89
+     ],
+     "f_code": [
+      2.97,
+      2.84
+     ],
+     "f_patents": [
+      2.43,
+      3.06
+     ]
+    }
+   },
+   "name_en": {
+    "rows_without_docs": 84,
+    "mean_docs": 0.31,
+    "rows_with_news": 1,
+    "rows_with_funding": 0,
+    "rows_with_pilot": 0,
+    "rows_with_deploy": 0,
+    "rows_with_papers": 1,
+    "rows_with_patents": 1,
+    "rows_with_f_companies": 12,
+    "rows_with_f_code": 68,
+    "rows_with_f_patents": 21,
+    "mean_stage_with_without": {
+     "news": [
+      4.0,
+      2.92
+     ],
+     "funding": [
+      null,
+      2.93
+     ],
+     "pilot": [
+      null,
+      2.93
+     ],
+     "deploy": [
+      null,
+      2.93
+     ],
+     "business": [
+      null,
+      2.93
+     ],
+     "papers": [
+      2.0,
+      2.94
+     ],
+     "patents": [
+      2.0,
+      2.94
+     ],
+     "f_companies": [
+      3.25,
+      2.89
+     ],
+     "f_code": [
+      2.97,
+      2.84
+     ],
+     "f_patents": [
+      2.43,
+      3.06
+     ]
+    }
+   },
+   "union": {
+    "rows_without_docs": 18,
+    "mean_docs": 3.73,
+    "rows_with_news": 52,
+    "rows_with_funding": 6,
+    "rows_with_pilot": 4,
+    "rows_with_deploy": 12,
+    "rows_with_papers": 52,
+    "rows_with_patents": 19,
+    "rows_with_f_companies": 12,
+    "rows_with_f_code": 68,
+    "rows_with_f_patents": 21,
+    "mean_stage_with_without": {
+     "news": [
+      2.94,
+      2.92
+     ],
+     "funding": [
+      2.83,
+      2.94
+     ],
+     "pilot": [
+      3.0,
+      2.93
+     ],
+     "deploy": [
+      3.17,
+      2.9
+     ],
+     "business": [
+      3.17,
+      2.88
+     ],
+     "papers": [
+      2.73,
+      3.15
+     ],
+     "patents": [
+      2.42,
+      3.05
+     ],
+     "f_companies": [
+      3.25,
+      2.89
+     ],
+     "f_code": [
+      2.97,
+      2.84
+     ],
+     "f_patents": [
+      2.43,
+      3.06
+     ]
+    }
+   },
+   "v3+companies": {
+    "rows_without_docs": 18,
+    "mean_docs": 3.91,
+    "rows_with_news": 58,
+    "rows_with_funding": 13,
+    "rows_with_pilot": 6,
+    "rows_with_deploy": 15,
+    "rows_with_papers": 52,
+    "rows_with_patents": 19,
+    "rows_with_f_companies": 12,
+    "rows_with_f_code": 68,
+    "rows_with_f_patents": 21,
+    "mean_stage_with_without": {
+     "news": [
+      2.9,
+      2.98
+     ],
+     "funding": [
+      2.85,
+      2.94
+     ],
+     "pilot": [
+      2.5,
+      2.96
+     ],
+     "deploy": [
+      3.2,
+      2.88
+     ],
+     "business": [
+      2.96,
+      2.92
+     ],
+     "papers": [
+      2.73,
+      3.15
+     ],
+     "patents": [
+      2.42,
+      3.05
+     ],
+     "f_companies": [
+      3.25,
+      2.89
+     ],
+     "f_code": [
+      2.97,
+      2.84
+     ],
+     "f_patents": [
+      2.43,
+      3.06
+     ]
+    }
+   }
+  }
+ },
+ "before": {
+  "trend[v3]": {
+   "n": 100,
+   "exact": 0.34,
+   "within1": 0.91,
+   "mae": 0.75,
+   "qwk": 0.062,
+   "spearman": 0.067,
+   "pred_dist": {
+    "1": 26,
+    "2": 14,
+    "3": 60
+   },
+   "confusion": [
+    [
+     1,
+     0,
+     0
+    ],
+    [
+     16,
+     10,
+     37
+    ],
+    [
+     9,
+     4,
+     23
+    ]
+   ]
+  },
+  "trend[expert]": {
+   "n": 100,
+   "exact": 0.4,
+   "within1": 0.98,
+   "mae": 0.62,
+   "qwk": 0.119,
+   "spearman": 0.169,
+   "pred_dist": {
+    "1": 8,
+    "2": 11,
+    "3": 81
+   },
+   "confusion": [
+    [
+     0,
+     1,
+     0
+    ],
+    [
+     6,
+     8,
+     49
+    ],
+    [
+     2,
+     2,
+     32
+    ]
+   ]
+  },
+  "stage[v3]": {
+   "n": 100,
+   "exact": 0.16,
+   "within1": 0.52,
+   "mae": 1.62,
+   "qwk": -0.001,
+   "spearman": -0.062,
+   "pred_dist": {
+    "1": 70,
+    "2": 19,
+    "3": 11
+   },
+   "confusion": [
+    [
+     4,
+     4,
+     0,
+     0
+    ],
+    [
+     22,
+     7,
+     1,
+     0
+    ],
+    [
+     14,
+     4,
+     5,
+     0
+    ],
+    [
+     30,
+     4,
+     5,
+     0
+    ]
+   ]
+  },
+  "score[v3]": {
+   "n": 100,
+   "exact": 0.18,
+   "within1": 0.46,
+   "mae": 1.75,
+   "qwk": 0.027,
+   "spearman": 0.033,
+   "pred_dist": {
+    "2": 21,
+    "3": 13,
+    "4": 44,
+    "5": 14,
+    "6": 8
+   },
+   "confusion": [
+    [
+     0,
+     0,
+     0,
+     0,
+     0,
+     0
+    ],
+    [
+     2,
+     1,
+     1,
+     3,
+     0,
+     0
+    ],
+    [
+     6,
+     4,
+     9,
+     3,
+     0,
+     0
+    ],
+    [
+     3,
+     4,
+     12,
+     5,
+     4,
+     0
+    ],
+    [
+     7,
+     3,
+     14,
+     1,
+     3,
+     0
+    ],
+    [
+     3,
+     1,
+     8,
+     2,
+     1,
+     0
+    ]
+   ]
+  },
+  "stage[name_en]": {
+   "n": 100,
+   "exact": 0.09,
+   "within1": 0.38,
+   "mae": 1.92,
+   "qwk": -0.004,
+   "spearman": -0.099,
+   "pred_dist": {
+    "1": 99,
+    "2": 1
+   },
+   "confusion": [
+    [
+     8,
+     0,
+     0,
+     0
+    ],
+    [
+     29,
+     1,
+     0,
+     0
+    ],
+    [
+     23,
+     0,
+     0,
+     0
+    ],
+    [
+     39,
+     0,
+     0,
+     0
+    ]
+   ]
+  },
+  "score[name_en]": {
+   "n": 100,
+   "exact": 0.1,
+   "within1": 0.42,
+   "mae": 1.97,
+   "qwk": 0.001,
+   "spearman": 0.002,
+   "pred_dist": {
+    "2": 26,
+    "3": 14,
+    "4": 59,
+    "5": 1
+   },
+   "confusion": [
+    [
+     0,
+     0,
+     0,
+     0,
+     0,
+     0
+    ],
+    [
+     3,
+     0,
+     4,
+     0,
+     0,
+     0
+    ],
+    [
+     7,
+     4,
+     10,
+     1,
+     0,
+     0
+    ],
+    [
+     3,
+     5,
+     20,
+     0,
+     0,
+     0
+    ],
+    [
+     7,
+     5,
+     16,
+     0,
+     0,
+     0
+    ],
+    [
+     6,
+     0,
+     9,
+     0,
+     0,
+     0
+    ]
+   ]
+  },
+  "stage[union]": {
+   "n": 100,
+   "exact": 0.16,
+   "within1": 0.52,
+   "mae": 1.62,
+   "qwk": -0.001,
+   "spearman": -0.062,
+   "pred_dist": {
+    "1": 70,
+    "2": 19,
+    "3": 11
+   },
+   "confusion": [
+    [
+     4,
+     4,
+     0,
+     0
+    ],
+    [
+     22,
+     7,
+     1,
+     0
+    ],
+    [
+     14,
+     4,
+     5,
+     0
+    ],
+    [
+     30,
+     4,
+     5,
+     0
+    ]
+   ]
+  },
+  "score[union]": {
+   "n": 100,
+   "exact": 0.18,
+   "within1": 0.46,
+   "mae": 1.75,
+   "qwk": 0.027,
+   "spearman": 0.033,
+   "pred_dist": {
+    "2": 21,
+    "3": 13,
+    "4": 44,
+    "5": 14,
+    "6": 8
+   },
+   "confusion": [
+    [
+     0,
+     0,
+     0,
+     0,
+     0,
+     0
+    ],
+    [
+     2,
+     1,
+     1,
+     3,
+     0,
+     0
+    ],
+    [
+     6,
+     4,
+     9,
+     3,
+     0,
+     0
+    ],
+    [
+     3,
+     4,
+     12,
+     5,
+     4,
+     0
+    ],
+    [
+     7,
+     3,
+     14,
+     1,
+     3,
+     0
+    ],
+    [
+     3,
+     1,
+     8,
+     2,
+     1,
+     0
+    ]
+   ]
+  },
+  "stage[v3+companies]": {
+   "n": 100,
+   "exact": 0.16,
+   "within1": 0.53,
+   "mae": 1.6,
+   "qwk": -0.045,
+   "spearman": -0.119,
+   "pred_dist": {
+    "1": 64,
+    "2": 16,
+    "3": 19,
+    "4": 1
+   },
+   "confusion": [
+    [
+     4,
+     3,
+     1,
+     0
+    ],
+    [
+     19,
+     5,
+     5,
+     1
+    ],
+    [
+     12,
+     4,
+     7,
+     0
+    ],
+    [
+     29,
+     4,
+     6,
+     0
+    ]
+   ]
+  },
+  "score[v3+companies]": {
+   "n": 100,
+   "exact": 0.18,
+   "within1": 0.51,
+   "mae": 1.67,
+   "qwk": 0.031,
+   "spearman": 0.028,
+   "pred_dist": {
+    "2": 19,
+    "3": 10,
+    "4": 45,
+    "5": 14,
+    "6": 11,
+    "7": 1
+   },
+   "confusion": [
+    [
+     0,
+     0,
+     0,
+     0,
+     0,
+     0
+    ],
+    [
+     2,
+     0,
+     2,
+     3,
+     0,
+     0
+    ],
+    [
+     6,
+     4,
+     9,
+     3,
+     0,
+     0
+    ],
+    [
+     1,
+     2,
+     14,
+     5,
+     5,
+     1
+    ],
+    [
+     7,
+     3,
+     13,
+     1,
+     4,
+     0
+    ],
+    [
+     3,
+     1,
+     7,
+     2,
+     2,
+     0
+    ]
+   ]
+  },
+  "stage[predict_stage1]": {
+   "n": 100,
+   "exact": 0.17,
+   "within1": 0.54,
+   "mae": 1.56,
+   "qwk": -0.003,
+   "spearman": -0.057,
+   "pred_dist": {
+    "1": 62,
+    "2": 27,
+    "3": 11
+   },
+   "confusion": [
+    [
+     3,
+     5,
+     0,
+     0
+    ],
+    [
+     20,
+     9,
+     1,
+     0
+    ],
+    [
+     12,
+     6,
+     5,
+     0
+    ],
+    [
+     27,
+     7,
+     5,
+     0
+    ]
+   ]
+  },
+  "score[predict_stage1]": {
+   "n": 100,
+   "exact": 0.21,
+   "within1": 0.48,
+   "mae": 1.69,
+   "qwk": 0.02,
+   "spearman": 0.01,
+   "pred_dist": {
+    "2": 21,
+    "3": 10,
+    "4": 42,
+    "5": 19,
+    "6": 8
+   },
+   "confusion": [
+    [
+     0,
+     0,
+     0,
+     0,
+     0,
+     0
+    ],
+    [
+     2,
+     1,
+     1,
+     3,
+     0,
+     0
+    ],
+    [
+     6,
+     3,
+     9,
+     4,
+     0,
+     0
+    ],
+    [
+     3,
+     3,
+     10,
+     8,
+     4,
+     0
+    ],
+    [
+     7,
+     2,
+     14,
+     2,
+     3,
+     0
+    ],
+    [
+     3,
+     1,
+     8,
+     2,
+     1,
+     0
+    ]
+   ]
+  },
+  "stage[--no-evidence]": {
+   "n": 100,
+   "exact": 0.18,
+   "within1": 0.63,
+   "mae": 1.31,
+   "qwk": 0.03,
+   "spearman": 0.075,
+   "pred_dist": {
+    "1": 29,
+    "2": 59,
+    "3": 11,
+    "4": 1
+   },
+   "confusion": [
+    [
+     1,
+     6,
+     1,
+     0
+    ],
+    [
+     13,
+     15,
+     1,
+     1
+    ],
+    [
+     3,
+     18,
+     2,
+     0
+    ],
+    [
+     12,
+     20,
+     7,
+     0
+    ]
+   ]
+  },
+  "score[--no-evidence]": {
+   "n": 100,
+   "exact": 0.27,
+   "within1": 0.6,
+   "mae": 1.46,
+   "qwk": 0.058,
+   "spearman": 0.103,
+   "pred_dist": {
+    "2": 20,
+    "3": 10,
+    "4": 12,
+    "5": 49,
+    "6": 8,
+    "7": 1
+   },
+   "confusion": [
+    [
+     0,
+     0,
+     0,
+     0,
+     0,
+     0
+    ],
+    [
+     2,
+     1,
+     0,
+     3,
+     1,
+     0
+    ],
+    [
+     6,
+     2,
+     4,
+     10,
+     0,
+     0
+    ],
+    [
+     3,
+     2,
+     4,
+     18,
+     0,
+     1
+    ],
+    [
+     6,
+     2,
+     4,
+     12,
+     4,
+     0
+    ],
+    [
+     3,
+     3,
+     0,
+     6,
+     3,
+     0
+    ]
+   ]
+  }
+ },
+ "nested": {
+  "cv_5x3/min": {
+   "stage[v3]": {
+    "exact": 0.243,
+    "exact_sd": 0.005,
+    "within1": 0.887,
+    "within1_sd": 0.005,
+    "mae": 0.88,
+    "mae_sd": 0.008,
+    "qwk": 0.1,
+    "qwk_sd": 0.027,
+    "spearman": 0.128,
+    "spearman_sd": 0.031,
+    "confusion_first_pass": [
+     [
+      0,
+      2,
+      5,
+      1
+     ],
+     [
+      0,
+      0,
+      28,
+      2
+     ],
+     [
+      0,
+      3,
+      17,
+      3
+     ],
+     [
+      0,
+      3,
+      29,
+      7
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "2": 8,
+     "3": 79,
+     "4": 13
+    }
+   },
+   "stage[name_en]": {
+    "exact": 0.27,
+    "exact_sd": 0.008,
+    "within1": 0.893,
+    "within1_sd": 0.005,
+    "mae": 0.847,
+    "mae_sd": 0.012,
+    "qwk": 0.118,
+    "qwk_sd": 0.029,
+    "spearman": 0.151,
+    "spearman_sd": 0.032,
+    "confusion_first_pass": [
+     [
+      0,
+      2,
+      5,
+      1
+     ],
+     [
+      0,
+      1,
+      27,
+      2
+     ],
+     [
+      0,
+      3,
+      18,
+      2
+     ],
+     [
+      0,
+      3,
+      29,
+      7
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "2": 9,
+     "3": 79,
+     "4": 12
+    }
+   },
+   "stage[union]": {
+    "exact": 0.243,
+    "exact_sd": 0.005,
+    "within1": 0.887,
+    "within1_sd": 0.005,
+    "mae": 0.88,
+    "mae_sd": 0.008,
+    "qwk": 0.1,
+    "qwk_sd": 0.027,
+    "spearman": 0.128,
+    "spearman_sd": 0.031,
+    "confusion_first_pass": [
+     [
+      0,
+      2,
+      5,
+      1
+     ],
+     [
+      0,
+      0,
+      28,
+      2
+     ],
+     [
+      0,
+      3,
+      17,
+      3
+     ],
+     [
+      0,
+      3,
+      29,
+      7
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "2": 8,
+     "3": 79,
+     "4": 13
+    }
+   },
+   "stage[v3+companies]": {
+    "exact": 0.237,
+    "exact_sd": 0.009,
+    "within1": 0.877,
+    "within1_sd": 0.005,
+    "mae": 0.897,
+    "mae_sd": 0.012,
+    "qwk": 0.07,
+    "qwk_sd": 0.028,
+    "spearman": 0.097,
+    "spearman_sd": 0.033,
+    "confusion_first_pass": [
+     [
+      0,
+      1,
+      6,
+      1
+     ],
+     [
+      0,
+      0,
+      28,
+      2
+     ],
+     [
+      0,
+      3,
+      16,
+      4
+     ],
+     [
+      0,
+      3,
+      29,
+      7
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "2": 7,
+     "3": 79,
+     "4": 14
+    }
+   },
+   "stage[predict_stage1]": {
+    "exact": 0.227,
+    "exact_sd": 0.005,
+    "within1": 0.797,
+    "within1_sd": 0.005,
+    "mae": 1.047,
+    "mae_sd": 0.009,
+    "qwk": -0.014,
+    "qwk_sd": 0.018,
+    "spearman": 0.01,
+    "spearman_sd": 0.02,
+    "confusion_first_pass": [
+     [
+      0,
+      3,
+      4,
+      1
+     ],
+     [
+      3,
+      2,
+      23,
+      2
+     ],
+     [
+      1,
+      5,
+      14,
+      3
+     ],
+     [
+      6,
+      6,
+      20,
+      7
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "1": 10,
+     "2": 16,
+     "3": 61,
+     "4": 13
+    }
+   },
+   "stage·константа": {
+    "exact": 0.23,
+    "exact_sd": 0.0,
+    "within1": 0.92,
+    "within1_sd": 0.0,
+    "mae": 0.85,
+    "mae_sd": 0.0,
+    "qwk": 0.0,
+    "qwk_sd": 0.0,
+    "spearman": null,
+    "confusion_first_pass": [
+     [
+      0,
+      0,
+      8,
+      0
+     ],
+     [
+      0,
+      0,
+      30,
+      0
+     ],
+     [
+      0,
+      0,
+      23,
+      0
+     ],
+     [
+      0,
+      0,
+      39,
+      0
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "3": 100
+    }
+   },
+   "stage·выбор": {
+    "chosen": [
+     {
+      "rule": {
+       "base": 3,
+       "up_companies": true,
+       "up_market": null,
+       "down_patents": true,
+       "down_papers": null,
+       "concept": false
+      },
+      "folds": 8
+     },
+     {
+      "rule": {
+       "base": 3,
+       "up_companies": true,
+       "up_market": null,
+       "down_patents": false,
+       "down_papers": null,
+       "concept": false
+      },
+      "folds": 2
+     },
+     {
+      "rule": {
+       "base": 3,
+       "up_companies": true,
+       "up_market": 2,
+       "down_patents": true,
+       "down_papers": null,
+       "concept": false
+      },
+      "folds": 2
+     }
+    ],
+    "n_folds": 15
+   },
+   "stage_ladder_v1[v3]": {
+    "exact": 0.323,
+    "exact_sd": 0.012,
+    "within1": 0.69,
+    "within1_sd": 0.008,
+    "mae": 0.993,
+    "mae_sd": 0.017,
+    "qwk": 0.077,
+    "qwk_sd": 0.019,
+    "spearman": 0.128,
+    "spearman_sd": 0.01,
+    "confusion_first_pass": [
+     [
+      0,
+      7,
+      0,
+      1
+     ],
+     [
+      0,
+      25,
+      3,
+      2
+     ],
+     [
+      0,
+      15,
+      4,
+      4
+     ],
+     [
+      0,
+      27,
+      7,
+      5
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "2": 74,
+     "3": 14,
+     "4": 12
+    }
+   },
+   "stage_ladder_v1[name_en]": {
+    "exact": 0.313,
+    "exact_sd": 0.009,
+    "within1": 0.66,
+    "within1_sd": 0.0,
+    "mae": 1.033,
+    "mae_sd": 0.012,
+    "qwk": 0.046,
+    "qwk_sd": 0.018,
+    "spearman": 0.121,
+    "spearman_sd": 0.005,
+    "confusion_first_pass": [
+     [
+      0,
+      7,
+      0,
+      1
+     ],
+     [
+      0,
+      28,
+      1,
+      1
+     ],
+     [
+      0,
+      21,
+      1,
+      1
+     ],
+     [
+      0,
+      32,
+      4,
+      3
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "2": 88,
+     "3": 6,
+     "4": 6
+    }
+   },
+   "stage_ladder_v1[union]": {
+    "exact": 0.323,
+    "exact_sd": 0.012,
+    "within1": 0.69,
+    "within1_sd": 0.008,
+    "mae": 0.993,
+    "mae_sd": 0.017,
+    "qwk": 0.077,
+    "qwk_sd": 0.019,
+    "spearman": 0.128,
+    "spearman_sd": 0.01,
+    "confusion_first_pass": [
+     [
+      0,
+      7,
+      0,
+      1
+     ],
+     [
+      0,
+      25,
+      3,
+      2
+     ],
+     [
+      0,
+      15,
+      4,
+      4
+     ],
+     [
+      0,
+      27,
+      7,
+      5
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "2": 74,
+     "3": 14,
+     "4": 12
+    }
+   },
+   "stage_ladder_v1[v3+companies]": {
+    "exact": 0.313,
+    "exact_sd": 0.012,
+    "within1": 0.69,
+    "within1_sd": 0.0,
+    "mae": 1.003,
+    "mae_sd": 0.012,
+    "qwk": 0.062,
+    "qwk_sd": 0.018,
+    "spearman": 0.076,
+    "spearman_sd": 0.018,
+    "confusion_first_pass": [
+     [
+      0,
+      6,
+      1,
+      1
+     ],
+     [
+      0,
+      22,
+      5,
+      3
+     ],
+     [
+      0,
+      14,
+      4,
+      5
+     ],
+     [
+      0,
+      26,
+      6,
+      7
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "2": 68,
+     "3": 16,
+     "4": 16
+    }
+   },
+   "stage_ladder_v1[predict_stage1]": {
+    "exact": 0.293,
+    "exact_sd": 0.012,
+    "within1": 0.68,
+    "within1_sd": 0.008,
+    "mae": 1.093,
+    "mae_sd": 0.017,
+    "qwk": 0.031,
+    "qwk_sd": 0.017,
+    "spearman": 0.045,
+    "spearman_sd": 0.009,
+    "confusion_first_pass": [
+     [
+      0,
+      7,
+      0,
+      1
+     ],
+     [
+      3,
+      22,
+      3,
+      2
+     ],
+     [
+      1,
+      14,
+      4,
+      4
+     ],
+     [
+      6,
+      21,
+      7,
+      5
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "1": 10,
+     "2": 64,
+     "3": 14,
+     "4": 12
+    }
+   },
+   "stage_ladder_v1·константа": {
+    "exact": 0.23,
+    "exact_sd": 0.0,
+    "within1": 0.92,
+    "within1_sd": 0.0,
+    "mae": 0.85,
+    "mae_sd": 0.0,
+    "qwk": 0.0,
+    "qwk_sd": 0.0,
+    "spearman": null,
+    "confusion_first_pass": [
+     [
+      0,
+      0,
+      8,
+      0
+     ],
+     [
+      0,
+      0,
+      30,
+      0
+     ],
+     [
+      0,
+      0,
+      23,
+      0
+     ],
+     [
+      0,
+      0,
+      39,
+      0
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "3": 100
+    }
+   },
+   "stage_ladder_v1·выбор": {
+    "chosen": [
+     {
+      "rule": {
+       "deploy_min": 2,
+       "business_min": 1,
+       "funding_is_market": false,
+       "use_features": true,
+       "floor": 2
+      },
+      "folds": 8
+     },
+     {
+      "rule": {
+       "deploy_min": 1,
+       "business_min": 1,
+       "funding_is_market": false,
+       "use_features": true,
+       "floor": 2
+      },
+      "folds": 5
+     },
+     {
+      "rule": {
+       "deploy_min": 1,
+       "business_min": null,
+       "funding_is_market": false,
+       "use_features": true,
+       "floor": 2
+      },
+      "folds": 1
+     }
+    ],
+    "n_folds": 15
+   },
+   "trend[v3]": {
+    "exact": 0.637,
+    "exact_sd": 0.005,
+    "within1": 1.0,
+    "within1_sd": 0.0,
+    "mae": 0.363,
+    "mae_sd": 0.005,
+    "qwk": 0.096,
+    "qwk_sd": 0.015,
+    "spearman": 0.125,
+    "spearman_sd": 0.018,
+    "confusion_first_pass": [
+     [
+      0,
+      1,
+      0
+     ],
+     [
+      0,
+      58,
+      5
+     ],
+     [
+      0,
+      30,
+      6
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "2": 89,
+     "3": 11
+    }
+   },
+   "trend[expert]": {
+    "exact": 0.737,
+    "exact_sd": 0.005,
+    "within1": 1.0,
+    "within1_sd": 0.0,
+    "mae": 0.263,
+    "mae_sd": 0.005,
+    "qwk": 0.391,
+    "qwk_sd": 0.013,
+    "spearman": 0.422,
+    "spearman_sd": 0.012,
+    "confusion_first_pass": [
+     [
+      0,
+      1,
+      0
+     ],
+     [
+      0,
+      58,
+      5
+     ],
+     [
+      0,
+      20,
+      16
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "2": 79,
+     "3": 21
+    }
+   },
+   "trend·константа": {
+    "exact": 0.63,
+    "exact_sd": 0.0,
+    "within1": 1.0,
+    "within1_sd": 0.0,
+    "mae": 0.37,
+    "mae_sd": 0.0,
+    "qwk": 0.0,
+    "qwk_sd": 0.0,
+    "spearman": null,
+    "confusion_first_pass": [
+     [
+      0,
+      1,
+      0
+     ],
+     [
+      0,
+      63,
+      0
+     ],
+     [
+      0,
+      36,
+      0
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "2": 100
+    }
+   },
+   "trend·выбор": {
+    "chosen": [
+     {
+      "rule": {
+       "sources": "science",
+       "min_last2": 0,
+       "fast": 1.5,
+       "n_fast": 2,
+       "flat": null
+      },
+      "folds": 14
+     },
+     {
+      "rule": {
+       "sources": "science",
+       "min_last2": 10,
+       "fast": 1.5,
+       "n_fast": 2,
+       "flat": null
+      },
+      "folds": 1
+     }
+    ],
+    "n_folds": 15
+   },
+   "score·stage[v3]": {
+    "exact": 0.273,
+    "exact_sd": 0.009,
+    "within1": 0.807,
+    "within1_sd": 0.005,
+    "mae": 0.97,
+    "mae_sd": 0.014,
+    "qwk": 0.113,
+    "qwk_sd": 0.024,
+    "spearman": 0.124,
+    "spearman_sd": 0.031,
+    "confusion_first_pass": [
+     [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      2,
+      4,
+      0,
+      1
+     ],
+     [
+      0,
+      0,
+      0,
+      20,
+      2,
+      0
+     ],
+     [
+      0,
+      0,
+      2,
+      21,
+      5,
+      0
+     ],
+     [
+      0,
+      0,
+      0,
+      21,
+      5,
+      2
+     ],
+     [
+      0,
+      0,
+      3,
+      9,
+      1,
+      2
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "4": 7,
+     "5": 75,
+     "6": 13,
+     "7": 5
+    }
+   },
+   "score·stage[name_en]": {
+    "exact": 0.26,
+    "exact_sd": 0.008,
+    "within1": 0.813,
+    "within1_sd": 0.005,
+    "mae": 0.977,
+    "mae_sd": 0.012,
+    "qwk": 0.105,
+    "qwk_sd": 0.024,
+    "spearman": 0.112,
+    "spearman_sd": 0.032,
+    "confusion_first_pass": [
+     [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      2,
+      4,
+      0,
+      1
+     ],
+     [
+      0,
+      0,
+      0,
+      20,
+      2,
+      0
+     ],
+     [
+      0,
+      0,
+      3,
+      20,
+      5,
+      0
+     ],
+     [
+      0,
+      0,
+      0,
+      22,
+      4,
+      2
+     ],
+     [
+      0,
+      0,
+      3,
+      9,
+      1,
+      2
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "4": 8,
+     "5": 75,
+     "6": 12,
+     "7": 5
+    }
+   },
+   "score·stage[union]": {
+    "exact": 0.273,
+    "exact_sd": 0.009,
+    "within1": 0.807,
+    "within1_sd": 0.005,
+    "mae": 0.97,
+    "mae_sd": 0.014,
+    "qwk": 0.113,
+    "qwk_sd": 0.024,
+    "spearman": 0.124,
+    "spearman_sd": 0.031,
+    "confusion_first_pass": [
+     [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      2,
+      4,
+      0,
+      1
+     ],
+     [
+      0,
+      0,
+      0,
+      20,
+      2,
+      0
+     ],
+     [
+      0,
+      0,
+      2,
+      21,
+      5,
+      0
+     ],
+     [
+      0,
+      0,
+      0,
+      21,
+      5,
+      2
+     ],
+     [
+      0,
+      0,
+      3,
+      9,
+      1,
+      2
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "4": 7,
+     "5": 75,
+     "6": 13,
+     "7": 5
+    }
+   },
+   "score·stage[v3+companies]": {
+    "exact": 0.267,
+    "exact_sd": 0.012,
+    "within1": 0.797,
+    "within1_sd": 0.005,
+    "mae": 0.987,
+    "mae_sd": 0.017,
+    "qwk": 0.087,
+    "qwk_sd": 0.026,
+    "spearman": 0.093,
+    "spearman_sd": 0.034,
+    "confusion_first_pass": [
+     [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      1,
+      5,
+      0,
+      1
+     ],
+     [
+      0,
+      0,
+      0,
+      20,
+      2,
+      0
+     ],
+     [
+      0,
+      0,
+      2,
+      20,
+      6,
+      0
+     ],
+     [
+      0,
+      0,
+      0,
+      21,
+      5,
+      2
+     ],
+     [
+      0,
+      0,
+      3,
+      9,
+      1,
+      2
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "4": 6,
+     "5": 75,
+     "6": 14,
+     "7": 5
+    }
+   },
+   "score·stage[predict_stage1]": {
+    "exact": 0.27,
+    "exact_sd": 0.008,
+    "within1": 0.747,
+    "within1_sd": 0.005,
+    "mae": 1.123,
+    "mae_sd": 0.012,
+    "qwk": 0.051,
+    "qwk_sd": 0.019,
+    "spearman": 0.059,
+    "spearman_sd": 0.023,
+    "confusion_first_pass": [
+     [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     [
+      0,
+      1,
+      2,
+      3,
+      0,
+      1
+     ],
+     [
+      0,
+      2,
+      2,
+      16,
+      2,
+      0
+     ],
+     [
+      0,
+      0,
+      6,
+      17,
+      5,
+      0
+     ],
+     [
+      0,
+      5,
+      2,
+      14,
+      5,
+      2
+     ],
+     [
+      0,
+      2,
+      3,
+      7,
+      1,
+      2
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "3": 10,
+     "4": 15,
+     "5": 57,
+     "6": 13,
+     "7": 5
+    }
+   },
+   "score·stage_ladder_v1[v3]": {
+    "exact": 0.29,
+    "exact_sd": 0.008,
+    "within1": 0.68,
+    "within1_sd": 0.014,
+    "mae": 1.137,
+    "mae_sd": 0.019,
+    "qwk": 0.126,
+    "qwk_sd": 0.019,
+    "spearman": 0.192,
+    "spearman_sd": 0.008,
+    "confusion_first_pass": [
+     [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      6,
+      0,
+      0,
+      1
+     ],
+     [
+      0,
+      0,
+      19,
+      2,
+      1,
+      0
+     ],
+     [
+      0,
+      0,
+      17,
+      7,
+      4,
+      0
+     ],
+     [
+      0,
+      0,
+      18,
+      6,
+      3,
+      1
+     ],
+     [
+      0,
+      0,
+      9,
+      1,
+      4,
+      1
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "4": 69,
+     "5": 16,
+     "6": 12,
+     "7": 3
+    }
+   },
+   "score·stage_ladder_v1[name_en]": {
+    "exact": 0.28,
+    "exact_sd": 0.0,
+    "within1": 0.64,
+    "within1_sd": 0.008,
+    "mae": 1.217,
+    "mae_sd": 0.009,
+    "qwk": 0.062,
+    "qwk_sd": 0.017,
+    "spearman": 0.105,
+    "spearman_sd": 0.008,
+    "confusion_first_pass": [
+     [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      6,
+      0,
+      0,
+      1
+     ],
+     [
+      0,
+      0,
+      20,
+      2,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      22,
+      5,
+      1,
+      0
+     ],
+     [
+      0,
+      0,
+      22,
+      3,
+      2,
+      1
+     ],
+     [
+      0,
+      0,
+      12,
+      0,
+      2,
+      1
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "4": 82,
+     "5": 10,
+     "6": 5,
+     "7": 3
+    }
+   },
+   "score·stage_ladder_v1[union]": {
+    "exact": 0.29,
+    "exact_sd": 0.008,
+    "within1": 0.68,
+    "within1_sd": 0.014,
+    "mae": 1.137,
+    "mae_sd": 0.019,
+    "qwk": 0.126,
+    "qwk_sd": 0.019,
+    "spearman": 0.192,
+    "spearman_sd": 0.008,
+    "confusion_first_pass": [
+     [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      6,
+      0,
+      0,
+      1
+     ],
+     [
+      0,
+      0,
+      19,
+      2,
+      1,
+      0
+     ],
+     [
+      0,
+      0,
+      17,
+      7,
+      4,
+      0
+     ],
+     [
+      0,
+      0,
+      18,
+      6,
+      3,
+      1
+     ],
+     [
+      0,
+      0,
+      9,
+      1,
+      4,
+      1
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "4": 69,
+     "5": 16,
+     "6": 12,
+     "7": 3
+    }
+   },
+   "score·stage_ladder_v1[v3+companies]": {
+    "exact": 0.327,
+    "exact_sd": 0.012,
+    "within1": 0.687,
+    "within1_sd": 0.009,
+    "mae": 1.093,
+    "mae_sd": 0.017,
+    "qwk": 0.129,
+    "qwk_sd": 0.018,
+    "spearman": 0.172,
+    "spearman_sd": 0.016,
+    "confusion_first_pass": [
+     [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      5,
+      1,
+      0,
+      1
+     ],
+     [
+      0,
+      0,
+      19,
+      2,
+      1,
+      0
+     ],
+     [
+      0,
+      0,
+      13,
+      10,
+      4,
+      1
+     ],
+     [
+      0,
+      0,
+      17,
+      6,
+      4,
+      1
+     ],
+     [
+      0,
+      0,
+      9,
+      0,
+      5,
+      1
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "4": 63,
+     "5": 19,
+     "6": 14,
+     "7": 4
+    }
+   },
+   "score·stage_ladder_v1[predict_stage1]": {
+    "exact": 0.28,
+    "exact_sd": 0.008,
+    "within1": 0.68,
+    "within1_sd": 0.014,
+    "mae": 1.217,
+    "mae_sd": 0.019,
+    "qwk": 0.092,
+    "qwk_sd": 0.016,
+    "spearman": 0.12,
+    "spearman_sd": 0.007,
+    "confusion_first_pass": [
+     [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     [
+      0,
+      1,
+      5,
+      0,
+      0,
+      1
+     ],
+     [
+      0,
+      2,
+      17,
+      2,
+      1,
+      0
+     ],
+     [
+      0,
+      0,
+      17,
+      7,
+      4,
+      0
+     ],
+     [
+      0,
+      5,
+      13,
+      6,
+      3,
+      1
+     ],
+     [
+      0,
+      2,
+      7,
+      1,
+      4,
+      1
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "3": 10,
+     "4": 59,
+     "5": 16,
+     "6": 12,
+     "7": 3
+    }
+   },
+   "score·константа": {
+    "exact": 0.28,
+    "exact_sd": 0.0,
+    "within1": 0.78,
+    "within1_sd": 0.0,
+    "mae": 0.94,
+    "mae_sd": 0.0,
+    "qwk": 0.0,
+    "qwk_sd": 0.0,
+    "spearman": null,
+    "confusion_first_pass": [
+     [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      0,
+      7,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      0,
+      22,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      0,
+      28,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      0,
+      28,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      0,
+      15,
+      0,
+      0
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "5": 100
+    }
+   }
+  },
+  "cv_5x3/1se": {
+   "stage[v3]": {
+    "exact": 0.227,
+    "exact_sd": 0.005,
+    "within1": 0.91,
+    "within1_sd": 0.008,
+    "mae": 0.867,
+    "mae_sd": 0.012,
+    "qwk": -0.025,
+    "qwk_sd": 0.018,
+    "spearman": -0.105,
+    "spearman_sd": 0.025,
+    "confusion_first_pass": [
+     [
+      0,
+      0,
+      8,
+      0
+     ],
+     [
+      0,
+      0,
+      30,
+      0
+     ],
+     [
+      0,
+      1,
+      22,
+      0
+     ],
+     [
+      0,
+      2,
+      37,
+      0
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "2": 3,
+     "3": 97
+    }
+   },
+   "stage[name_en]": {
+    "exact": 0.23,
+    "exact_sd": 0.0,
+    "within1": 0.91,
+    "within1_sd": 0.008,
+    "mae": 0.863,
+    "mae_sd": 0.009,
+    "qwk": -0.019,
+    "qwk_sd": 0.014,
+    "spearman": -0.071,
+    "spearman_sd": 0.009,
+    "confusion_first_pass": [
+     [
+      0,
+      0,
+      8,
+      0
+     ],
+     [
+      0,
+      1,
+      29,
+      0
+     ],
+     [
+      0,
+      1,
+      22,
+      0
+     ],
+     [
+      0,
+      2,
+      37,
+      0
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "2": 4,
+     "3": 96
+    }
+   },
+   "stage[union]": {
+    "exact": 0.227,
+    "exact_sd": 0.005,
+    "within1": 0.91,
+    "within1_sd": 0.008,
+    "mae": 0.867,
+    "mae_sd": 0.012,
+    "qwk": -0.025,
+    "qwk_sd": 0.018,
+    "spearman": -0.105,
+    "spearman_sd": 0.025,
+    "confusion_first_pass": [
+     [
+      0,
+      0,
+      8,
+      0
+     ],
+     [
+      0,
+      0,
+      30,
+      0
+     ],
+     [
+      0,
+      1,
+      22,
+      0
+     ],
+     [
+      0,
+      2,
+      37,
+      0
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "2": 3,
+     "3": 97
+    }
+   },
+   "stage[v3+companies]": {
+    "exact": 0.227,
+    "exact_sd": 0.005,
+    "within1": 0.91,
+    "within1_sd": 0.008,
+    "mae": 0.867,
+    "mae_sd": 0.012,
+    "qwk": -0.025,
+    "qwk_sd": 0.018,
+    "spearman": -0.105,
+    "spearman_sd": 0.025,
+    "confusion_first_pass": [
+     [
+      0,
+      0,
+      8,
+      0
+     ],
+     [
+      0,
+      0,
+      30,
+      0
+     ],
+     [
+      0,
+      1,
+      22,
+      0
+     ],
+     [
+      0,
+      2,
+      37,
+      0
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "2": 3,
+     "3": 97
+    }
+   },
+   "stage[predict_stage1]": {
+    "exact": 0.217,
+    "exact_sd": 0.005,
+    "within1": 0.82,
+    "within1_sd": 0.008,
+    "mae": 1.027,
+    "mae_sd": 0.012,
+    "qwk": -0.112,
+    "qwk_sd": 0.012,
+    "spearman": -0.118,
+    "spearman_sd": 0.018,
+    "confusion_first_pass": [
+     [
+      0,
+      1,
+      7,
+      0
+     ],
+     [
+      3,
+      2,
+      25,
+      0
+     ],
+     [
+      1,
+      3,
+      19,
+      0
+     ],
+     [
+      6,
+      5,
+      28,
+      0
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "1": 10,
+     "2": 11,
+     "3": 79
+    }
+   },
+   "stage·константа": {
+    "exact": 0.23,
+    "exact_sd": 0.0,
+    "within1": 0.92,
+    "within1_sd": 0.0,
+    "mae": 0.85,
+    "mae_sd": 0.0,
+    "qwk": 0.0,
+    "qwk_sd": 0.0,
+    "spearman": null,
+    "confusion_first_pass": [
+     [
+      0,
+      0,
+      8,
+      0
+     ],
+     [
+      0,
+      0,
+      30,
+      0
+     ],
+     [
+      0,
+      0,
+      23,
+      0
+     ],
+     [
+      0,
+      0,
+      39,
+      0
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "3": 100
+    }
+   },
+   "stage·выбор": {
+    "chosen": [
+     {
+      "rule": {
+       "base": 3,
+       "up_companies": false,
+       "up_market": null,
+       "down_patents": false,
+       "down_papers": null,
+       "concept": false
+      },
+      "folds": 13
+     },
+     {
+      "rule": {
+       "base": 3,
+       "up_companies": false,
+       "up_market": null,
+       "down_patents": true,
+       "down_papers": null,
+       "concept": false
+      },
+      "folds": 1
+     },
+     {
+      "rule": {
+       "base": 3,
+       "up_companies": true,
+       "up_market": null,
+       "down_patents": false,
+       "down_papers": null,
+       "concept": false
+      },
+      "folds": 1
+     }
+    ],
+    "n_folds": 15
+   },
+   "stage_ladder_v1[v3]": {
+    "exact": 0.33,
+    "exact_sd": 0.0,
+    "within1": 0.68,
+    "within1_sd": 0.0,
+    "mae": 0.99,
+    "mae_sd": 0.0,
+    "qwk": 0.05,
+    "qwk_sd": 0.0,
+    "spearman": 0.097,
+    "spearman_sd": 0.0,
+    "confusion_first_pass": [
+     [
+      0,
+      8,
+      0,
+      0
+     ],
+     [
+      0,
+      26,
+      4,
+      0
+     ],
+     [
+      0,
+      16,
+      7,
+      0
+     ],
+     [
+      0,
+      32,
+      7,
+      0
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "2": 82,
+     "3": 18
+    }
+   },
+   "stage_ladder_v1[name_en]": {
+    "exact": 0.3,
+    "exact_sd": 0.0,
+    "within1": 0.61,
+    "within1_sd": 0.0,
+    "mae": 1.09,
+    "mae_sd": 0.0,
+    "qwk": 0.0,
+    "qwk_sd": 0.0,
+    "spearman": null,
+    "confusion_first_pass": [
+     [
+      0,
+      8,
+      0,
+      0
+     ],
+     [
+      0,
+      30,
+      0,
+      0
+     ],
+     [
+      0,
+      23,
+      0,
+      0
+     ],
+     [
+      0,
+      39,
+      0,
+      0
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "2": 100
+    }
+   },
+   "stage_ladder_v1[union]": {
+    "exact": 0.33,
+    "exact_sd": 0.0,
+    "within1": 0.68,
+    "within1_sd": 0.0,
+    "mae": 0.99,
+    "mae_sd": 0.0,
+    "qwk": 0.05,
+    "qwk_sd": 0.0,
+    "spearman": 0.097,
+    "spearman_sd": 0.0,
+    "confusion_first_pass": [
+     [
+      0,
+      8,
+      0,
+      0
+     ],
+     [
+      0,
+      26,
+      4,
+      0
+     ],
+     [
+      0,
+      16,
+      7,
+      0
+     ],
+     [
+      0,
+      32,
+      7,
+      0
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "2": 82,
+     "3": 18
+    }
+   },
+   "stage_ladder_v1[v3+companies]": {
+    "exact": 0.32,
+    "exact_sd": 0.0,
+    "within1": 0.68,
+    "within1_sd": 0.0,
+    "mae": 1.0,
+    "mae_sd": 0.0,
+    "qwk": 0.009,
+    "qwk_sd": 0.0,
+    "spearman": 0.004,
+    "spearman_sd": 0.0,
+    "confusion_first_pass": [
+     [
+      0,
+      7,
+      1,
+      0
+     ],
+     [
+      0,
+      23,
+      7,
+      0
+     ],
+     [
+      0,
+      14,
+      9,
+      0
+     ],
+     [
+      0,
+      31,
+      8,
+      0
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "2": 75,
+     "3": 25
+    }
+   },
+   "stage_ladder_v1[predict_stage1]": {
+    "exact": 0.3,
+    "exact_sd": 0.0,
+    "within1": 0.67,
+    "within1_sd": 0.0,
+    "mae": 1.09,
+    "mae_sd": 0.0,
+    "qwk": 0.006,
+    "qwk_sd": 0.0,
+    "spearman": 0.007,
+    "spearman_sd": 0.0,
+    "confusion_first_pass": [
+     [
+      0,
+      8,
+      0,
+      0
+     ],
+     [
+      3,
+      23,
+      4,
+      0
+     ],
+     [
+      1,
+      15,
+      7,
+      0
+     ],
+     [
+      6,
+      26,
+      7,
+      0
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "1": 10,
+     "2": 72,
+     "3": 18
+    }
+   },
+   "stage_ladder_v1·константа": {
+    "exact": 0.23,
+    "exact_sd": 0.0,
+    "within1": 0.92,
+    "within1_sd": 0.0,
+    "mae": 0.85,
+    "mae_sd": 0.0,
+    "qwk": 0.0,
+    "qwk_sd": 0.0,
+    "spearman": null,
+    "confusion_first_pass": [
+     [
+      0,
+      0,
+      8,
+      0
+     ],
+     [
+      0,
+      0,
+      30,
+      0
+     ],
+     [
+      0,
+      0,
+      23,
+      0
+     ],
+     [
+      0,
+      0,
+      39,
+      0
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "3": 100
+    }
+   },
+   "stage_ladder_v1·выбор": {
+    "chosen": [
+     {
+      "rule": {
+       "deploy_min": null,
+       "business_min": 1,
+       "funding_is_market": false,
+       "use_features": false,
+       "floor": 2
+      },
+      "folds": 15
+     }
+    ],
+    "n_folds": 15
+   },
+   "trend[v3]": {
+    "exact": 0.627,
+    "exact_sd": 0.012,
+    "within1": 1.0,
+    "within1_sd": 0.0,
+    "mae": 0.373,
+    "mae_sd": 0.012,
+    "qwk": 0.05,
+    "qwk_sd": 0.041,
+    "spearman": 0.069,
+    "spearman_sd": 0.059,
+    "confusion_first_pass": [
+     [
+      0,
+      1,
+      0
+     ],
+     [
+      0,
+      59,
+      4
+     ],
+     [
+      0,
+      32,
+      4
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "2": 92,
+     "3": 8
+    }
+   },
+   "trend[expert]": {
+    "exact": 0.687,
+    "exact_sd": 0.009,
+    "within1": 1.0,
+    "within1_sd": 0.0,
+    "mae": 0.313,
+    "mae_sd": 0.009,
+    "qwk": 0.238,
+    "qwk_sd": 0.021,
+    "spearman": 0.289,
+    "spearman_sd": 0.029,
+    "confusion_first_pass": [
+     [
+      0,
+      1,
+      0
+     ],
+     [
+      0,
+      60,
+      3
+     ],
+     [
+      0,
+      26,
+      10
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "2": 87,
+     "3": 13
+    }
+   },
+   "trend·константа": {
+    "exact": 0.63,
+    "exact_sd": 0.0,
+    "within1": 1.0,
+    "within1_sd": 0.0,
+    "mae": 0.37,
+    "mae_sd": 0.0,
+    "qwk": 0.0,
+    "qwk_sd": 0.0,
+    "spearman": null,
+    "confusion_first_pass": [
+     [
+      0,
+      1,
+      0
+     ],
+     [
+      0,
+      63,
+      0
+     ],
+     [
+      0,
+      36,
+      0
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "2": 100
+    }
+   },
+   "trend·выбор": {
+    "chosen": [
+     {
+      "rule": {
+       "sources": "science",
+       "min_last2": 0,
+       "fast": 1.5,
+       "n_fast": 2,
+       "flat": null
+      },
+      "folds": 11
+     },
+     {
+      "rule": {
+       "sources": "market",
+       "min_last2": 0,
+       "fast": null,
+       "n_fast": 1,
+       "flat": null
+      },
+      "folds": 3
+     },
+     {
+      "rule": {
+       "sources": "science",
+       "min_last2": 10,
+       "fast": 1.5,
+       "n_fast": 2,
+       "flat": null
+      },
+      "folds": 1
+     }
+    ],
+    "n_folds": 15
+   },
+   "score·stage[v3]": {
+    "exact": 0.247,
+    "exact_sd": 0.017,
+    "within1": 0.78,
+    "within1_sd": 0.008,
+    "mae": 0.993,
+    "mae_sd": 0.024,
+    "qwk": -0.042,
+    "qwk_sd": 0.017,
+    "spearman": -0.072,
+    "spearman_sd": 0.024,
+    "confusion_first_pass": [
+     [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      0,
+      6,
+      1,
+      0
+     ],
+     [
+      0,
+      0,
+      0,
+      22,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      1,
+      22,
+      5,
+      0
+     ],
+     [
+      0,
+      0,
+      0,
+      27,
+      1,
+      0
+     ],
+     [
+      0,
+      0,
+      2,
+      12,
+      1,
+      0
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "4": 3,
+     "5": 89,
+     "6": 8
+    }
+   },
+   "score·stage[name_en]": {
+    "exact": 0.243,
+    "exact_sd": 0.021,
+    "within1": 0.78,
+    "within1_sd": 0.008,
+    "mae": 0.997,
+    "mae_sd": 0.026,
+    "qwk": -0.041,
+    "qwk_sd": 0.016,
+    "spearman": -0.069,
+    "spearman_sd": 0.019,
+    "confusion_first_pass": [
+     [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      0,
+      6,
+      1,
+      0
+     ],
+     [
+      0,
+      0,
+      0,
+      22,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      2,
+      21,
+      5,
+      0
+     ],
+     [
+      0,
+      0,
+      0,
+      27,
+      1,
+      0
+     ],
+     [
+      0,
+      0,
+      2,
+      12,
+      1,
+      0
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "4": 4,
+     "5": 88,
+     "6": 8
+    }
+   },
+   "score·stage[union]": {
+    "exact": 0.247,
+    "exact_sd": 0.017,
+    "within1": 0.78,
+    "within1_sd": 0.008,
+    "mae": 0.993,
+    "mae_sd": 0.024,
+    "qwk": -0.042,
+    "qwk_sd": 0.017,
+    "spearman": -0.072,
+    "spearman_sd": 0.024,
+    "confusion_first_pass": [
+     [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      0,
+      6,
+      1,
+      0
+     ],
+     [
+      0,
+      0,
+      0,
+      22,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      1,
+      22,
+      5,
+      0
+     ],
+     [
+      0,
+      0,
+      0,
+      27,
+      1,
+      0
+     ],
+     [
+      0,
+      0,
+      2,
+      12,
+      1,
+      0
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "4": 3,
+     "5": 89,
+     "6": 8
+    }
+   },
+   "score·stage[v3+companies]": {
+    "exact": 0.247,
+    "exact_sd": 0.017,
+    "within1": 0.78,
+    "within1_sd": 0.008,
+    "mae": 0.993,
+    "mae_sd": 0.024,
+    "qwk": -0.042,
+    "qwk_sd": 0.017,
+    "spearman": -0.072,
+    "spearman_sd": 0.024,
+    "confusion_first_pass": [
+     [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      0,
+      6,
+      1,
+      0
+     ],
+     [
+      0,
+      0,
+      0,
+      22,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      1,
+      22,
+      5,
+      0
+     ],
+     [
+      0,
+      0,
+      0,
+      27,
+      1,
+      0
+     ],
+     [
+      0,
+      0,
+      2,
+      12,
+      1,
+      0
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "4": 3,
+     "5": 89,
+     "6": 8
+    }
+   },
+   "score·stage[predict_stage1]": {
+    "exact": 0.237,
+    "exact_sd": 0.017,
+    "within1": 0.72,
+    "within1_sd": 0.008,
+    "mae": 1.153,
+    "mae_sd": 0.024,
+    "qwk": -0.067,
+    "qwk_sd": 0.011,
+    "spearman": -0.071,
+    "spearman_sd": 0.016,
+    "confusion_first_pass": [
+     [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     [
+      0,
+      1,
+      0,
+      5,
+      1,
+      0
+     ],
+     [
+      0,
+      2,
+      2,
+      18,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      5,
+      18,
+      5,
+      0
+     ],
+     [
+      0,
+      5,
+      2,
+      20,
+      1,
+      0
+     ],
+     [
+      0,
+      2,
+      2,
+      10,
+      1,
+      0
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "3": 10,
+     "4": 11,
+     "5": 71,
+     "6": 8
+    }
+   },
+   "score·stage_ladder_v1[v3]": {
+    "exact": 0.293,
+    "exact_sd": 0.017,
+    "within1": 0.63,
+    "within1_sd": 0.0,
+    "mae": 1.177,
+    "mae_sd": 0.017,
+    "qwk": 0.062,
+    "qwk_sd": 0.004,
+    "spearman": 0.154,
+    "spearman_sd": 0.012,
+    "confusion_first_pass": [
+     [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      6,
+      1,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      21,
+      1,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      17,
+      10,
+      1,
+      0
+     ],
+     [
+      0,
+      0,
+      21,
+      7,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      10,
+      5,
+      0,
+      0
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "4": 75,
+     "5": 24,
+     "6": 1
+    }
+   },
+   "score·stage_ladder_v1[name_en]": {
+    "exact": 0.253,
+    "exact_sd": 0.017,
+    "within1": 0.57,
+    "within1_sd": 0.0,
+    "mae": 1.317,
+    "mae_sd": 0.017,
+    "qwk": -0.01,
+    "qwk_sd": 0.004,
+    "spearman": -0.043,
+    "spearman_sd": 0.016,
+    "confusion_first_pass": [
+     [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      6,
+      1,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      22,
+      0,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      23,
+      5,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      27,
+      1,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      14,
+      1,
+      0,
+      0
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "4": 92,
+     "5": 8
+    }
+   },
+   "score·stage_ladder_v1[union]": {
+    "exact": 0.293,
+    "exact_sd": 0.017,
+    "within1": 0.63,
+    "within1_sd": 0.0,
+    "mae": 1.177,
+    "mae_sd": 0.017,
+    "qwk": 0.062,
+    "qwk_sd": 0.004,
+    "spearman": 0.154,
+    "spearman_sd": 0.012,
+    "confusion_first_pass": [
+     [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      6,
+      1,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      21,
+      1,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      17,
+      10,
+      1,
+      0
+     ],
+     [
+      0,
+      0,
+      21,
+      7,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      10,
+      5,
+      0,
+      0
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "4": 75,
+     "5": 24,
+     "6": 1
+    }
+   },
+   "score·stage_ladder_v1[v3+companies]": {
+    "exact": 0.337,
+    "exact_sd": 0.019,
+    "within1": 0.637,
+    "within1_sd": 0.005,
+    "mae": 1.127,
+    "mae_sd": 0.017,
+    "qwk": 0.052,
+    "qwk_sd": 0.004,
+    "spearman": 0.114,
+    "spearman_sd": 0.016,
+    "confusion_first_pass": [
+     [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      5,
+      2,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      21,
+      1,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      13,
+      14,
+      1,
+      0
+     ],
+     [
+      0,
+      0,
+      19,
+      9,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      10,
+      5,
+      0,
+      0
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "4": 68,
+     "5": 31,
+     "6": 1
+    }
+   },
+   "score·stage_ladder_v1[predict_stage1]": {
+    "exact": 0.283,
+    "exact_sd": 0.017,
+    "within1": 0.63,
+    "within1_sd": 0.0,
+    "mae": 1.257,
+    "mae_sd": 0.017,
+    "qwk": 0.035,
+    "qwk_sd": 0.004,
+    "spearman": 0.079,
+    "spearman_sd": 0.009,
+    "confusion_first_pass": [
+     [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     [
+      0,
+      1,
+      5,
+      1,
+      0,
+      0
+     ],
+     [
+      0,
+      2,
+      19,
+      1,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      17,
+      10,
+      1,
+      0
+     ],
+     [
+      0,
+      5,
+      16,
+      7,
+      0,
+      0
+     ],
+     [
+      0,
+      2,
+      8,
+      5,
+      0,
+      0
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "3": 10,
+     "4": 65,
+     "5": 24,
+     "6": 1
+    }
+   },
+   "score·константа": {
+    "exact": 0.28,
+    "exact_sd": 0.0,
+    "within1": 0.78,
+    "within1_sd": 0.0,
+    "mae": 0.94,
+    "mae_sd": 0.0,
+    "qwk": 0.0,
+    "qwk_sd": 0.0,
+    "spearman": null,
+    "confusion_first_pass": [
+     [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      0,
+      7,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      0,
+      22,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      0,
+      28,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      0,
+      28,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      0,
+      15,
+      0,
+      0
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "5": 100
+    }
+   }
+  },
+  "loao/min": {
+   "stage[v3]": {
+    "exact": 0.27,
+    "within1": 0.89,
+    "mae": 0.85,
+    "qwk": 0.162,
+    "spearman": 0.2,
+    "confusion_first_pass": [
+     [
+      0,
+      3,
+      4,
+      1
+     ],
+     [
+      0,
+      5,
+      23,
+      2
+     ],
+     [
+      1,
+      4,
+      15,
+      3
+     ],
+     [
+      0,
+      3,
+      29,
+      7
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "1": 1,
+     "2": 15,
+     "3": 71,
+     "4": 13
+    }
+   },
+   "stage[name_en]": {
+    "exact": 0.3,
+    "within1": 0.9,
+    "mae": 0.81,
+    "qwk": 0.182,
+    "spearman": 0.224,
+    "confusion_first_pass": [
+     [
+      0,
+      3,
+      4,
+      1
+     ],
+     [
+      0,
+      6,
+      22,
+      2
+     ],
+     [
+      0,
+      4,
+      17,
+      2
+     ],
+     [
+      0,
+      3,
+      29,
+      7
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "2": 16,
+     "3": 72,
+     "4": 12
+    }
+   },
+   "stage[union]": {
+    "exact": 0.27,
+    "within1": 0.89,
+    "mae": 0.85,
+    "qwk": 0.162,
+    "spearman": 0.2,
+    "confusion_first_pass": [
+     [
+      0,
+      3,
+      4,
+      1
+     ],
+     [
+      0,
+      5,
+      23,
+      2
+     ],
+     [
+      1,
+      4,
+      15,
+      3
+     ],
+     [
+      0,
+      3,
+      29,
+      7
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "1": 1,
+     "2": 15,
+     "3": 71,
+     "4": 13
+    }
+   },
+   "stage[v3+companies]": {
+    "exact": 0.28,
+    "within1": 0.88,
+    "mae": 0.85,
+    "qwk": 0.149,
+    "spearman": 0.189,
+    "confusion_first_pass": [
+     [
+      0,
+      2,
+      5,
+      1
+     ],
+     [
+      0,
+      5,
+      23,
+      2
+     ],
+     [
+      1,
+      4,
+      15,
+      3
+     ],
+     [
+      0,
+      3,
+      28,
+      8
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "1": 1,
+     "2": 14,
+     "3": 71,
+     "4": 14
+    }
+   },
+   "stage[predict_stage1]": {
+    "exact": 0.25,
+    "within1": 0.8,
+    "mae": 1.02,
+    "qwk": 0.032,
+    "spearman": 0.063,
+    "confusion_first_pass": [
+     [
+      0,
+      4,
+      3,
+      1
+     ],
+     [
+      3,
+      6,
+      19,
+      2
+     ],
+     [
+      2,
+      6,
+      12,
+      3
+     ],
+     [
+      6,
+      6,
+      20,
+      7
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "1": 11,
+     "2": 22,
+     "3": 54,
+     "4": 13
+    }
+   },
+   "stage·константа": {
+    "exact": 0.23,
+    "within1": 0.92,
+    "mae": 0.85,
+    "qwk": 0.0,
+    "spearman": null,
+    "confusion_first_pass": [
+     [
+      0,
+      0,
+      8,
+      0
+     ],
+     [
+      0,
+      0,
+      30,
+      0
+     ],
+     [
+      0,
+      0,
+      23,
+      0
+     ],
+     [
+      0,
+      0,
+      39,
+      0
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "3": 100
+    }
+   },
+   "stage·выбор": {
+    "chosen": [
+     {
+      "rule": {
+       "base": 3,
+       "up_companies": true,
+       "up_market": null,
+       "down_patents": true,
+       "down_papers": null,
+       "concept": false
+      },
+      "folds": 4
+     },
+     {
+      "rule": {
+       "base": 3,
+       "up_companies": true,
+       "up_market": 2,
+       "down_patents": true,
+       "down_papers": null,
+       "concept": false
+      },
+      "folds": 1
+     },
+     {
+      "rule": {
+       "base": 3,
+       "up_companies": true,
+       "up_market": null,
+       "down_patents": true,
+       "down_papers": null,
+       "concept": true
+      },
+      "folds": 1
+     }
+    ],
+    "n_folds": 6
+   },
+   "stage_ladder_v1[v3]": {
+    "exact": 0.32,
+    "within1": 0.7,
+    "mae": 0.98,
+    "qwk": 0.06,
+    "spearman": 0.134,
+    "confusion_first_pass": [
+     [
+      0,
+      7,
+      1,
+      0
+     ],
+     [
+      0,
+      25,
+      3,
+      2
+     ],
+     [
+      0,
+      15,
+      7,
+      1
+     ],
+     [
+      0,
+      27,
+      12,
+      0
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "2": 74,
+     "3": 23,
+     "4": 3
+    }
+   },
+   "stage_ladder_v1[name_en]": {
+    "exact": 0.29,
+    "within1": 0.67,
+    "mae": 1.04,
+    "qwk": 0.044,
+    "spearman": 0.125,
+    "confusion_first_pass": [
+     [
+      0,
+      7,
+      1,
+      0
+     ],
+     [
+      0,
+      28,
+      2,
+      0
+     ],
+     [
+      0,
+      21,
+      1,
+      1
+     ],
+     [
+      0,
+      32,
+      7,
+      0
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "2": 88,
+     "3": 11,
+     "4": 1
+    }
+   },
+   "stage_ladder_v1[union]": {
+    "exact": 0.32,
+    "within1": 0.7,
+    "mae": 0.98,
+    "qwk": 0.06,
+    "spearman": 0.134,
+    "confusion_first_pass": [
+     [
+      0,
+      7,
+      1,
+      0
+     ],
+     [
+      0,
+      25,
+      3,
+      2
+     ],
+     [
+      0,
+      15,
+      7,
+      1
+     ],
+     [
+      0,
+      27,
+      12,
+      0
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "2": 74,
+     "3": 23,
+     "4": 3
+    }
+   },
+   "stage_ladder_v1[v3+companies]": {
+    "exact": 0.29,
+    "within1": 0.7,
+    "mae": 1.01,
+    "qwk": 0.032,
+    "spearman": 0.055,
+    "confusion_first_pass": [
+     [
+      0,
+      6,
+      2,
+      0
+     ],
+     [
+      0,
+      22,
+      6,
+      2
+     ],
+     [
+      0,
+      14,
+      6,
+      3
+     ],
+     [
+      0,
+      26,
+      12,
+      1
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "2": 68,
+     "3": 26,
+     "4": 6
+    }
+   },
+   "stage_ladder_v1[predict_stage1]": {
+    "exact": 0.29,
+    "within1": 0.69,
+    "mae": 1.08,
+    "qwk": 0.014,
+    "spearman": 0.051,
+    "confusion_first_pass": [
+     [
+      0,
+      7,
+      1,
+      0
+     ],
+     [
+      3,
+      22,
+      3,
+      2
+     ],
+     [
+      1,
+      14,
+      7,
+      1
+     ],
+     [
+      6,
+      21,
+      12,
+      0
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "1": 10,
+     "2": 64,
+     "3": 23,
+     "4": 3
+    }
+   },
+   "stage_ladder_v1·константа": {
+    "exact": 0.23,
+    "within1": 0.92,
+    "mae": 0.85,
+    "qwk": 0.0,
+    "spearman": null,
+    "confusion_first_pass": [
+     [
+      0,
+      0,
+      8,
+      0
+     ],
+     [
+      0,
+      0,
+      30,
+      0
+     ],
+     [
+      0,
+      0,
+      23,
+      0
+     ],
+     [
+      0,
+      0,
+      39,
+      0
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "3": 100
+    }
+   },
+   "stage_ladder_v1·выбор": {
+    "chosen": [
+     {
+      "rule": {
+       "deploy_min": 2,
+       "business_min": 1,
+       "funding_is_market": false,
+       "use_features": true,
+       "floor": 2
+      },
+      "folds": 4
+     },
+     {
+      "rule": {
+       "deploy_min": 1,
+       "business_min": 1,
+       "funding_is_market": false,
+       "use_features": true,
+       "floor": 2
+      },
+      "folds": 1
+     },
+     {
+      "rule": {
+       "deploy_min": null,
+       "business_min": 1,
+       "funding_is_market": false,
+       "use_features": true,
+       "floor": 2
+      },
+      "folds": 1
+     }
+    ],
+    "n_folds": 6
+   },
+   "trend[v3]": {
+    "exact": 0.62,
+    "within1": 1.0,
+    "mae": 0.38,
+    "qwk": 0.043,
+    "spearman": 0.058,
+    "confusion_first_pass": [
+     [
+      0,
+      1,
+      0
+     ],
+     [
+      0,
+      58,
+      5
+     ],
+     [
+      0,
+      32,
+      4
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "2": 91,
+     "3": 9
+    }
+   },
+   "trend[expert]": {
+    "exact": 0.7,
+    "within1": 1.0,
+    "mae": 0.3,
+    "qwk": 0.287,
+    "spearman": 0.326,
+    "confusion_first_pass": [
+     [
+      0,
+      1,
+      0
+     ],
+     [
+      0,
+      58,
+      5
+     ],
+     [
+      0,
+      24,
+      12
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "2": 83,
+     "3": 17
+    }
+   },
+   "trend·константа": {
+    "exact": 0.63,
+    "within1": 1.0,
+    "mae": 0.37,
+    "qwk": 0.0,
+    "spearman": null,
+    "confusion_first_pass": [
+     [
+      0,
+      1,
+      0
+     ],
+     [
+      0,
+      63,
+      0
+     ],
+     [
+      0,
+      36,
+      0
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "2": 100
+    }
+   },
+   "trend·выбор": {
+    "chosen": [
+     {
+      "rule": {
+       "sources": "science",
+       "min_last2": 0,
+       "fast": 1.5,
+       "n_fast": 2,
+       "flat": null
+      },
+      "folds": 4
+     },
+     {
+      "rule": {
+       "sources": "science",
+       "min_last2": 0,
+       "fast": 2.0,
+       "n_fast": 2,
+       "flat": null
+      },
+      "folds": 2
+     }
+    ],
+    "n_folds": 6
+   },
+   "score·stage[v3]": {
+    "exact": 0.29,
+    "within1": 0.81,
+    "mae": 0.95,
+    "qwk": 0.143,
+    "spearman": 0.187,
+    "confusion_first_pass": [
+     [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      3,
+      3,
+      0,
+      1
+     ],
+     [
+      0,
+      0,
+      4,
+      16,
+      2,
+      0
+     ],
+     [
+      0,
+      1,
+      4,
+      18,
+      5,
+      0
+     ],
+     [
+      0,
+      0,
+      0,
+      21,
+      6,
+      1
+     ],
+     [
+      0,
+      0,
+      3,
+      9,
+      2,
+      1
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "3": 1,
+     "4": 14,
+     "5": 67,
+     "6": 15,
+     "7": 3
+    }
+   },
+   "score·stage[name_en]": {
+    "exact": 0.28,
+    "within1": 0.82,
+    "mae": 0.95,
+    "qwk": 0.135,
+    "spearman": 0.178,
+    "confusion_first_pass": [
+     [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      3,
+      3,
+      0,
+      1
+     ],
+     [
+      0,
+      0,
+      4,
+      16,
+      2,
+      0
+     ],
+     [
+      0,
+      0,
+      5,
+      18,
+      5,
+      0
+     ],
+     [
+      0,
+      0,
+      0,
+      22,
+      5,
+      1
+     ],
+     [
+      0,
+      0,
+      3,
+      9,
+      2,
+      1
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "4": 15,
+     "5": 68,
+     "6": 14,
+     "7": 3
+    }
+   },
+   "score·stage[union]": {
+    "exact": 0.29,
+    "within1": 0.81,
+    "mae": 0.95,
+    "qwk": 0.143,
+    "spearman": 0.187,
+    "confusion_first_pass": [
+     [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      3,
+      3,
+      0,
+      1
+     ],
+     [
+      0,
+      0,
+      4,
+      16,
+      2,
+      0
+     ],
+     [
+      0,
+      1,
+      4,
+      18,
+      5,
+      0
+     ],
+     [
+      0,
+      0,
+      0,
+      21,
+      6,
+      1
+     ],
+     [
+      0,
+      0,
+      3,
+      9,
+      2,
+      1
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "3": 1,
+     "4": 14,
+     "5": 67,
+     "6": 15,
+     "7": 3
+    }
+   },
+   "score·stage[v3+companies]": {
+    "exact": 0.29,
+    "within1": 0.81,
+    "mae": 0.95,
+    "qwk": 0.139,
+    "spearman": 0.185,
+    "confusion_first_pass": [
+     [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      2,
+      4,
+      0,
+      1
+     ],
+     [
+      0,
+      0,
+      4,
+      16,
+      2,
+      0
+     ],
+     [
+      0,
+      1,
+      4,
+      18,
+      5,
+      0
+     ],
+     [
+      0,
+      0,
+      0,
+      21,
+      6,
+      1
+     ],
+     [
+      0,
+      0,
+      3,
+      8,
+      3,
+      1
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "3": 1,
+     "4": 13,
+     "5": 67,
+     "6": 16,
+     "7": 3
+    }
+   },
+   "score·stage[predict_stage1]": {
+    "exact": 0.29,
+    "within1": 0.75,
+    "mae": 1.1,
+    "qwk": 0.074,
+    "spearman": 0.108,
+    "confusion_first_pass": [
+     [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     [
+      0,
+      1,
+      3,
+      2,
+      0,
+      1
+     ],
+     [
+      0,
+      2,
+      6,
+      12,
+      2,
+      0
+     ],
+     [
+      0,
+      1,
+      7,
+      15,
+      5,
+      0
+     ],
+     [
+      0,
+      5,
+      2,
+      14,
+      6,
+      1
+     ],
+     [
+      0,
+      2,
+      3,
+      7,
+      2,
+      1
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "3": 11,
+     "4": 21,
+     "5": 50,
+     "6": 15,
+     "7": 3
+    }
+   },
+   "score·stage_ladder_v1[v3]": {
+    "exact": 0.3,
+    "within1": 0.66,
+    "mae": 1.14,
+    "qwk": 0.087,
+    "spearman": 0.181,
+    "confusion_first_pass": [
+     [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      6,
+      0,
+      1,
+      0
+     ],
+     [
+      0,
+      0,
+      19,
+      3,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      17,
+      9,
+      1,
+      1
+     ],
+     [
+      0,
+      0,
+      18,
+      8,
+      2,
+      0
+     ],
+     [
+      0,
+      0,
+      9,
+      5,
+      1,
+      0
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "4": 69,
+     "5": 25,
+     "6": 5,
+     "7": 1
+    }
+   },
+   "score·stage_ladder_v1[name_en]": {
+    "exact": 0.28,
+    "within1": 0.63,
+    "mae": 1.22,
+    "qwk": 0.04,
+    "spearman": 0.096,
+    "confusion_first_pass": [
+     [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      6,
+      0,
+      1,
+      0
+     ],
+     [
+      0,
+      0,
+      20,
+      2,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      22,
+      6,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      22,
+      4,
+      2,
+      0
+     ],
+     [
+      0,
+      0,
+      12,
+      2,
+      1,
+      0
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "4": 82,
+     "5": 14,
+     "6": 4
+    }
+   },
+   "score·stage_ladder_v1[union]": {
+    "exact": 0.3,
+    "within1": 0.66,
+    "mae": 1.14,
+    "qwk": 0.087,
+    "spearman": 0.181,
+    "confusion_first_pass": [
+     [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      6,
+      0,
+      1,
+      0
+     ],
+     [
+      0,
+      0,
+      19,
+      3,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      17,
+      9,
+      1,
+      1
+     ],
+     [
+      0,
+      0,
+      18,
+      8,
+      2,
+      0
+     ],
+     [
+      0,
+      0,
+      9,
+      5,
+      1,
+      0
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "4": 69,
+     "5": 25,
+     "6": 5,
+     "7": 1
+    }
+   },
+   "score·stage_ladder_v1[v3+companies]": {
+    "exact": 0.36,
+    "within1": 0.67,
+    "mae": 1.07,
+    "qwk": 0.099,
+    "spearman": 0.155,
+    "confusion_first_pass": [
+     [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      5,
+      1,
+      1,
+      0
+     ],
+     [
+      0,
+      0,
+      19,
+      3,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      13,
+      13,
+      1,
+      1
+     ],
+     [
+      0,
+      0,
+      17,
+      7,
+      4,
+      0
+     ],
+     [
+      0,
+      0,
+      9,
+      4,
+      2,
+      0
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "4": 63,
+     "5": 28,
+     "6": 8,
+     "7": 1
+    }
+   },
+   "score·stage_ladder_v1[predict_stage1]": {
+    "exact": 0.29,
+    "within1": 0.66,
+    "mae": 1.22,
+    "qwk": 0.056,
+    "spearman": 0.111,
+    "confusion_first_pass": [
+     [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     [
+      0,
+      1,
+      5,
+      0,
+      1,
+      0
+     ],
+     [
+      0,
+      2,
+      17,
+      3,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      17,
+      9,
+      1,
+      1
+     ],
+     [
+      0,
+      5,
+      13,
+      8,
+      2,
+      0
+     ],
+     [
+      0,
+      2,
+      7,
+      5,
+      1,
+      0
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "3": 10,
+     "4": 59,
+     "5": 25,
+     "6": 5,
+     "7": 1
+    }
+   },
+   "score·константа": {
+    "exact": 0.28,
+    "within1": 0.78,
+    "mae": 0.94,
+    "qwk": 0.0,
+    "spearman": null,
+    "confusion_first_pass": [
+     [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      0,
+      7,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      0,
+      22,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      0,
+      28,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      0,
+      28,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      0,
+      15,
+      0,
+      0
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "5": 100
+    }
+   }
+  },
+  "loao/1se": {
+   "stage[v3]": {
+    "exact": 0.23,
+    "within1": 0.92,
+    "mae": 0.85,
+    "qwk": 0.0,
+    "spearman": null,
+    "confusion_first_pass": [
+     [
+      0,
+      0,
+      8,
+      0
+     ],
+     [
+      0,
+      0,
+      30,
+      0
+     ],
+     [
+      0,
+      0,
+      23,
+      0
+     ],
+     [
+      0,
+      0,
+      39,
+      0
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "3": 100
+    }
+   },
+   "stage[name_en]": {
+    "exact": 0.23,
+    "within1": 0.92,
+    "mae": 0.85,
+    "qwk": 0.0,
+    "spearman": null,
+    "confusion_first_pass": [
+     [
+      0,
+      0,
+      8,
+      0
+     ],
+     [
+      0,
+      0,
+      30,
+      0
+     ],
+     [
+      0,
+      0,
+      23,
+      0
+     ],
+     [
+      0,
+      0,
+      39,
+      0
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "3": 100
+    }
+   },
+   "stage[union]": {
+    "exact": 0.23,
+    "within1": 0.92,
+    "mae": 0.85,
+    "qwk": 0.0,
+    "spearman": null,
+    "confusion_first_pass": [
+     [
+      0,
+      0,
+      8,
+      0
+     ],
+     [
+      0,
+      0,
+      30,
+      0
+     ],
+     [
+      0,
+      0,
+      23,
+      0
+     ],
+     [
+      0,
+      0,
+      39,
+      0
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "3": 100
+    }
+   },
+   "stage[v3+companies]": {
+    "exact": 0.23,
+    "within1": 0.92,
+    "mae": 0.85,
+    "qwk": 0.0,
+    "spearman": null,
+    "confusion_first_pass": [
+     [
+      0,
+      0,
+      8,
+      0
+     ],
+     [
+      0,
+      0,
+      30,
+      0
+     ],
+     [
+      0,
+      0,
+      23,
+      0
+     ],
+     [
+      0,
+      0,
+      39,
+      0
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "3": 100
+    }
+   },
+   "stage[predict_stage1]": {
+    "exact": 0.22,
+    "within1": 0.83,
+    "mae": 1.01,
+    "qwk": -0.096,
+    "spearman": -0.096,
+    "confusion_first_pass": [
+     [
+      0,
+      1,
+      7,
+      0
+     ],
+     [
+      3,
+      2,
+      25,
+      0
+     ],
+     [
+      1,
+      2,
+      20,
+      0
+     ],
+     [
+      6,
+      3,
+      30,
+      0
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "1": 10,
+     "2": 8,
+     "3": 82
+    }
+   },
+   "stage·константа": {
+    "exact": 0.23,
+    "within1": 0.92,
+    "mae": 0.85,
+    "qwk": 0.0,
+    "spearman": null,
+    "confusion_first_pass": [
+     [
+      0,
+      0,
+      8,
+      0
+     ],
+     [
+      0,
+      0,
+      30,
+      0
+     ],
+     [
+      0,
+      0,
+      23,
+      0
+     ],
+     [
+      0,
+      0,
+      39,
+      0
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "3": 100
+    }
+   },
+   "stage·выбор": {
+    "chosen": [
+     {
+      "rule": {
+       "base": 3,
+       "up_companies": false,
+       "up_market": null,
+       "down_patents": false,
+       "down_papers": null,
+       "concept": false
+      },
+      "folds": 6
+     }
+    ],
+    "n_folds": 6
+   },
+   "stage_ladder_v1[v3]": {
+    "exact": 0.33,
+    "within1": 0.68,
+    "mae": 0.99,
+    "qwk": 0.05,
+    "spearman": 0.097,
+    "confusion_first_pass": [
+     [
+      0,
+      8,
+      0,
+      0
+     ],
+     [
+      0,
+      26,
+      4,
+      0
+     ],
+     [
+      0,
+      16,
+      7,
+      0
+     ],
+     [
+      0,
+      32,
+      7,
+      0
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "2": 82,
+     "3": 18
+    }
+   },
+   "stage_ladder_v1[name_en]": {
+    "exact": 0.3,
+    "within1": 0.61,
+    "mae": 1.09,
+    "qwk": 0.0,
+    "spearman": null,
+    "confusion_first_pass": [
+     [
+      0,
+      8,
+      0,
+      0
+     ],
+     [
+      0,
+      30,
+      0,
+      0
+     ],
+     [
+      0,
+      23,
+      0,
+      0
+     ],
+     [
+      0,
+      39,
+      0,
+      0
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "2": 100
+    }
+   },
+   "stage_ladder_v1[union]": {
+    "exact": 0.33,
+    "within1": 0.68,
+    "mae": 0.99,
+    "qwk": 0.05,
+    "spearman": 0.097,
+    "confusion_first_pass": [
+     [
+      0,
+      8,
+      0,
+      0
+     ],
+     [
+      0,
+      26,
+      4,
+      0
+     ],
+     [
+      0,
+      16,
+      7,
+      0
+     ],
+     [
+      0,
+      32,
+      7,
+      0
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "2": 82,
+     "3": 18
+    }
+   },
+   "stage_ladder_v1[v3+companies]": {
+    "exact": 0.32,
+    "within1": 0.68,
+    "mae": 1.0,
+    "qwk": 0.009,
+    "spearman": 0.004,
+    "confusion_first_pass": [
+     [
+      0,
+      7,
+      1,
+      0
+     ],
+     [
+      0,
+      23,
+      7,
+      0
+     ],
+     [
+      0,
+      14,
+      9,
+      0
+     ],
+     [
+      0,
+      31,
+      8,
+      0
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "2": 75,
+     "3": 25
+    }
+   },
+   "stage_ladder_v1[predict_stage1]": {
+    "exact": 0.3,
+    "within1": 0.67,
+    "mae": 1.09,
+    "qwk": 0.006,
+    "spearman": 0.007,
+    "confusion_first_pass": [
+     [
+      0,
+      8,
+      0,
+      0
+     ],
+     [
+      3,
+      23,
+      4,
+      0
+     ],
+     [
+      1,
+      15,
+      7,
+      0
+     ],
+     [
+      6,
+      26,
+      7,
+      0
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "1": 10,
+     "2": 72,
+     "3": 18
+    }
+   },
+   "stage_ladder_v1·константа": {
+    "exact": 0.23,
+    "within1": 0.92,
+    "mae": 0.85,
+    "qwk": 0.0,
+    "spearman": null,
+    "confusion_first_pass": [
+     [
+      0,
+      0,
+      8,
+      0
+     ],
+     [
+      0,
+      0,
+      30,
+      0
+     ],
+     [
+      0,
+      0,
+      23,
+      0
+     ],
+     [
+      0,
+      0,
+      39,
+      0
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "3": 100
+    }
+   },
+   "stage_ladder_v1·выбор": {
+    "chosen": [
+     {
+      "rule": {
+       "deploy_min": null,
+       "business_min": 1,
+       "funding_is_market": false,
+       "use_features": false,
+       "floor": 2
+      },
+      "folds": 6
+     }
+    ],
+    "n_folds": 6
+   },
+   "trend[v3]": {
+    "exact": 0.64,
+    "within1": 1.0,
+    "mae": 0.36,
+    "qwk": 0.079,
+    "spearman": 0.122,
+    "confusion_first_pass": [
+     [
+      0,
+      1,
+      0
+     ],
+     [
+      0,
+      60,
+      3
+     ],
+     [
+      0,
+      32,
+      4
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "2": 93,
+     "3": 7
+    }
+   },
+   "trend[expert]": {
+    "exact": 0.67,
+    "within1": 1.0,
+    "mae": 0.33,
+    "qwk": 0.187,
+    "spearman": 0.236,
+    "confusion_first_pass": [
+     [
+      0,
+      1,
+      0
+     ],
+     [
+      0,
+      59,
+      4
+     ],
+     [
+      0,
+      28,
+      8
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "2": 88,
+     "3": 12
+    }
+   },
+   "trend·константа": {
+    "exact": 0.63,
+    "within1": 1.0,
+    "mae": 0.37,
+    "qwk": 0.0,
+    "spearman": null,
+    "confusion_first_pass": [
+     [
+      0,
+      1,
+      0
+     ],
+     [
+      0,
+      63,
+      0
+     ],
+     [
+      0,
+      36,
+      0
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "2": 100
+    }
+   },
+   "trend·выбор": {
+    "chosen": [
+     {
+      "rule": {
+       "sources": "science",
+       "min_last2": 0,
+       "fast": 1.5,
+       "n_fast": 2,
+       "flat": null
+      },
+      "folds": 4
+     },
+     {
+      "rule": {
+       "sources": "market",
+       "min_last2": 0,
+       "fast": null,
+       "n_fast": 1,
+       "flat": null
+      },
+      "folds": 1
+     },
+     {
+      "rule": {
+       "sources": "science",
+       "min_last2": 0,
+       "fast": 2.0,
+       "n_fast": 2,
+       "flat": null
+      },
+      "folds": 1
+     }
+    ],
+    "n_folds": 6
+   },
+   "score·stage[v3]": {
+    "exact": 0.26,
+    "within1": 0.78,
+    "mae": 0.97,
+    "qwk": -0.022,
+    "spearman": -0.05,
+    "confusion_first_pass": [
+     [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      0,
+      6,
+      1,
+      0
+     ],
+     [
+      0,
+      0,
+      0,
+      21,
+      1,
+      0
+     ],
+     [
+      0,
+      0,
+      0,
+      25,
+      3,
+      0
+     ],
+     [
+      0,
+      0,
+      0,
+      27,
+      1,
+      0
+     ],
+     [
+      0,
+      0,
+      0,
+      14,
+      1,
+      0
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "5": 93,
+     "6": 7
+    }
+   },
+   "score·stage[name_en]": {
+    "exact": 0.26,
+    "within1": 0.78,
+    "mae": 0.97,
+    "qwk": -0.022,
+    "spearman": -0.05,
+    "confusion_first_pass": [
+     [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      0,
+      6,
+      1,
+      0
+     ],
+     [
+      0,
+      0,
+      0,
+      21,
+      1,
+      0
+     ],
+     [
+      0,
+      0,
+      0,
+      25,
+      3,
+      0
+     ],
+     [
+      0,
+      0,
+      0,
+      27,
+      1,
+      0
+     ],
+     [
+      0,
+      0,
+      0,
+      14,
+      1,
+      0
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "5": 93,
+     "6": 7
+    }
+   },
+   "score·stage[union]": {
+    "exact": 0.26,
+    "within1": 0.78,
+    "mae": 0.97,
+    "qwk": -0.022,
+    "spearman": -0.05,
+    "confusion_first_pass": [
+     [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      0,
+      6,
+      1,
+      0
+     ],
+     [
+      0,
+      0,
+      0,
+      21,
+      1,
+      0
+     ],
+     [
+      0,
+      0,
+      0,
+      25,
+      3,
+      0
+     ],
+     [
+      0,
+      0,
+      0,
+      27,
+      1,
+      0
+     ],
+     [
+      0,
+      0,
+      0,
+      14,
+      1,
+      0
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "5": 93,
+     "6": 7
+    }
+   },
+   "score·stage[v3+companies]": {
+    "exact": 0.26,
+    "within1": 0.78,
+    "mae": 0.97,
+    "qwk": -0.022,
+    "spearman": -0.05,
+    "confusion_first_pass": [
+     [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      0,
+      6,
+      1,
+      0
+     ],
+     [
+      0,
+      0,
+      0,
+      21,
+      1,
+      0
+     ],
+     [
+      0,
+      0,
+      0,
+      25,
+      3,
+      0
+     ],
+     [
+      0,
+      0,
+      0,
+      27,
+      1,
+      0
+     ],
+     [
+      0,
+      0,
+      0,
+      14,
+      1,
+      0
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "5": 93,
+     "6": 7
+    }
+   },
+   "score·stage[predict_stage1]": {
+    "exact": 0.25,
+    "within1": 0.72,
+    "mae": 1.13,
+    "qwk": -0.053,
+    "spearman": -0.056,
+    "confusion_first_pass": [
+     [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     [
+      0,
+      1,
+      0,
+      5,
+      1,
+      0
+     ],
+     [
+      0,
+      2,
+      2,
+      17,
+      1,
+      0
+     ],
+     [
+      0,
+      0,
+      4,
+      21,
+      3,
+      0
+     ],
+     [
+      0,
+      5,
+      2,
+      20,
+      1,
+      0
+     ],
+     [
+      0,
+      2,
+      0,
+      12,
+      1,
+      0
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "3": 10,
+     "4": 8,
+     "5": 75,
+     "6": 7
+    }
+   },
+   "score·stage_ladder_v1[v3]": {
+    "exact": 0.28,
+    "within1": 0.64,
+    "mae": 1.19,
+    "qwk": 0.06,
+    "spearman": 0.126,
+    "confusion_first_pass": [
+     [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      6,
+      1,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      20,
+      2,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      19,
+      8,
+      1,
+      0
+     ],
+     [
+      0,
+      0,
+      21,
+      7,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      11,
+      3,
+      1,
+      0
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "4": 77,
+     "5": 21,
+     "6": 2
+    }
+   },
+   "score·stage_ladder_v1[name_en]": {
+    "exact": 0.24,
+    "within1": 0.57,
+    "mae": 1.33,
+    "qwk": -0.011,
+    "spearman": -0.05,
+    "confusion_first_pass": [
+     [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      6,
+      1,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      21,
+      1,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      25,
+      3,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      27,
+      1,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      14,
+      1,
+      0,
+      0
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "4": 93,
+     "5": 7
+    }
+   },
+   "score·stage_ladder_v1[union]": {
+    "exact": 0.28,
+    "within1": 0.64,
+    "mae": 1.19,
+    "qwk": 0.06,
+    "spearman": 0.126,
+    "confusion_first_pass": [
+     [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      6,
+      1,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      20,
+      2,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      19,
+      8,
+      1,
+      0
+     ],
+     [
+      0,
+      0,
+      21,
+      7,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      11,
+      3,
+      1,
+      0
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "4": 77,
+     "5": 21,
+     "6": 2
+    }
+   },
+   "score·stage_ladder_v1[v3+companies]": {
+    "exact": 0.32,
+    "within1": 0.65,
+    "mae": 1.14,
+    "qwk": 0.05,
+    "spearman": 0.093,
+    "confusion_first_pass": [
+     [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      5,
+      2,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      20,
+      2,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      15,
+      12,
+      1,
+      0
+     ],
+     [
+      0,
+      0,
+      19,
+      9,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      11,
+      3,
+      1,
+      0
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "4": 70,
+     "5": 28,
+     "6": 2
+    }
+   },
+   "score·stage_ladder_v1[predict_stage1]": {
+    "exact": 0.27,
+    "within1": 0.64,
+    "mae": 1.27,
+    "qwk": 0.033,
+    "spearman": 0.055,
+    "confusion_first_pass": [
+     [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     [
+      0,
+      1,
+      5,
+      1,
+      0,
+      0
+     ],
+     [
+      0,
+      2,
+      18,
+      2,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      19,
+      8,
+      1,
+      0
+     ],
+     [
+      0,
+      5,
+      16,
+      7,
+      0,
+      0
+     ],
+     [
+      0,
+      2,
+      9,
+      3,
+      1,
+      0
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "3": 10,
+     "4": 67,
+     "5": 21,
+     "6": 2
+    }
+   },
+   "score·константа": {
+    "exact": 0.28,
+    "within1": 0.78,
+    "mae": 0.94,
+    "qwk": 0.0,
+    "spearman": null,
+    "confusion_first_pass": [
+     [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      0,
+      7,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      0,
+      22,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      0,
+      28,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      0,
+      28,
+      0,
+      0
+     ],
+     [
+      0,
+      0,
+      0,
+      15,
+      0,
+      0
+     ]
+    ],
+    "pred_dist_first_pass": {
+     "5": 100
+    }
+   }
+  }
+ },
+ "bootstrap_cv_1se": {
+  "trend[v3]": {
+   "vs_constant": {
+    "delta_mae": 0.0,
+    "ci95": [
+     -0.06,
+     0.06
+    ]
+   },
+   "vs_before": {
+    "delta_mae": -0.38,
+    "ci95": [
+     -0.54,
+     -0.22
+    ]
+   }
+  },
+  "trend[expert]": {
+   "vs_constant": {
+    "delta_mae": -0.07,
+    "ci95": [
+     -0.14,
+     0.0
+    ]
+   },
+   "vs_before": {
+    "delta_mae": -0.32,
+    "ci95": [
+     -0.48,
+     -0.15
+    ]
+   }
+  },
+  "stage[v3]": {
+   "vs_constant": {
+    "delta_mae": 0.03,
+    "ci95": [
+     0.0,
+     0.07
+    ]
+   },
+   "vs_before": {
+    "delta_mae": -0.74,
+    "ci95": [
+     -0.99,
+     -0.49
+    ]
+   }
+  },
+  "stage[predict_stage1]": {
+   "vs_constant": {
+    "delta_mae": 0.19,
+    "ci95": [
+     0.08,
+     0.31
+    ]
+   },
+   "vs_before": {
+    "delta_mae": -0.52,
+    "ci95": [
+     -0.74,
+     -0.3
+    ]
+   }
+  },
+  "score[v3]": {
+   "vs_constant": {
+    "delta_mae": 0.07,
+    "ci95": [
+     0.01,
+     0.14
+    ]
+   },
+   "vs_before": {
+    "delta_mae": -0.74,
+    "ci95": [
+     -1.0,
+     -0.49
+    ]
+   }
+  },
+  "score[predict_stage1]": {
+   "vs_constant": {
+    "delta_mae": 0.23,
+    "ci95": [
+     0.11,
+     0.37
+    ]
+   },
+   "vs_before": {
+    "delta_mae": -0.52,
+    "ci95": [
+     -0.75,
+     -0.29
+    ]
+   }
+  }
+ },
+ "ml_bound_cv_5x3": {
+  "stage[признаки v3]": {
+   "exact": 0.237,
+   "exact_sd": 0.026,
+   "within1": 0.893,
+   "within1_sd": 0.012,
+   "mae": 0.877,
+   "mae_sd": 0.021,
+   "qwk": 0.005,
+   "qwk_sd": 0.047,
+   "spearman": 0.001,
+   "spearman_sd": 0.087,
+   "confusion_first_pass": [
+    [
+     0,
+     2,
+     5,
+     1
+    ],
+    [
+     0,
+     4,
+     25,
+     1
+    ],
+    [
+     1,
+     1,
+     19,
+     2
+    ],
+    [
+     0,
+     4,
+     33,
+     2
+    ]
+   ],
+   "pred_dist_first_pass": {
+    "1": 1,
+    "2": 11,
+    "3": 82,
+    "4": 6
+   }
+  },
+  "trend[признаки v3]": {
+   "exact": 0.64,
+   "exact_sd": 0.037,
+   "within1": 1.0,
+   "within1_sd": 0.0,
+   "mae": 0.36,
+   "mae_sd": 0.037,
+   "qwk": 0.1,
+   "qwk_sd": 0.073,
+   "spearman": 0.15,
+   "spearman_sd": 0.115,
+   "confusion_first_pass": [
+    [
+     0,
+     1,
+     0
+    ],
+    [
+     0,
+     62,
+     1
+    ],
+    [
+     0,
+     30,
+     6
+    ]
+   ],
+   "pred_dist_first_pass": {
+    "2": 93,
+    "3": 7
+   }
+  },
+  "score[признаки v3]": {
+   "exact": 0.267,
+   "exact_sd": 0.021,
+   "within1": 0.777,
+   "within1_sd": 0.005,
+   "mae": 0.973,
+   "mae_sd": 0.021,
+   "qwk": -0.014,
+   "qwk_sd": 0.033,
+   "spearman": -0.019,
+   "spearman_sd": 0.071,
+   "confusion_first_pass": [
+    [
+     0,
+     0,
+     0,
+     0,
+     0,
+     0
+    ],
+    [
+     0,
+     0,
+     0,
+     5,
+     2,
+     0
+    ],
+    [
+     0,
+     0,
+     0,
+     22,
+     0,
+     0
+    ],
+    [
+     0,
+     0,
+     2,
+     24,
+     2,
+     0
+    ],
+    [
+     0,
+     0,
+     1,
+     27,
+     0,
+     0
+    ],
+    [
+     0,
+     0,
+     0,
+     14,
+     1,
+     0
+    ]
+   ],
+   "pred_dist_first_pass": {
+    "4": 3,
+    "5": 92,
+    "6": 5
+   }
+  },
+  "stage[признаки expert]": {
+   "exact": 0.237,
+   "exact_sd": 0.017,
+   "within1": 0.91,
+   "within1_sd": 0.014,
+   "mae": 0.853,
+   "mae_sd": 0.005,
+   "qwk": 0.025,
+   "qwk_sd": 0.026,
+   "spearman": 0.059,
+   "spearman_sd": 0.042,
+   "confusion_first_pass": [
+    [
+     0,
+     0,
+     8,
+     0
+    ],
+    [
+     0,
+     1,
+     29,
+     0
+    ],
+    [
+     0,
+     1,
+     22,
+     0
+    ],
+    [
+     0,
+     0,
+     39,
+     0
+    ]
+   ],
+   "pred_dist_first_pass": {
+    "2": 2,
+    "3": 98
+   }
+  },
+  "trend[признаки expert]": {
+   "exact": 0.67,
+   "exact_sd": 0.016,
+   "within1": 1.0,
+   "within1_sd": 0.0,
+   "mae": 0.33,
+   "mae_sd": 0.016,
+   "qwk": 0.191,
+   "qwk_sd": 0.04,
+   "spearman": 0.237,
+   "spearman_sd": 0.051,
+   "confusion_first_pass": [
+    [
+     0,
+     1,
+     0
+    ],
+    [
+     0,
+     58,
+     5
+    ],
+    [
+     0,
+     27,
+     9
+    ]
+   ],
+   "pred_dist_first_pass": {
+    "2": 86,
+    "3": 14
+   }
+  },
+  "score[признаки expert]": {
+   "exact": 0.287,
+   "exact_sd": 0.021,
+   "within1": 0.79,
+   "within1_sd": 0.014,
+   "mae": 0.923,
+   "mae_sd": 0.024,
+   "qwk": 0.074,
+   "qwk_sd": 0.038,
+   "spearman": 0.139,
+   "spearman_sd": 0.068,
+   "confusion_first_pass": [
+    [
+     0,
+     0,
+     0,
+     0,
+     0,
+     0
+    ],
+    [
+     0,
+     0,
+     0,
+     7,
+     0,
+     0
+    ],
+    [
+     0,
+     0,
+     1,
+     20,
+     1,
+     0
+    ],
+    [
+     0,
+     0,
+     1,
+     24,
+     3,
+     0
+    ],
+    [
+     0,
+     0,
+     0,
+     27,
+     1,
+     0
+    ],
+    [
+     0,
+     0,
+     0,
+     12,
+     3,
+     0
+    ]
+   ],
+   "pred_dist_first_pass": {
+    "4": 2,
+    "5": 90,
+    "6": 8
+   }
+  }
+ },
+ "final": {
+  "stage/1se": {
+   "base": 3,
+   "up_companies": false,
+   "up_market": null,
+   "down_patents": false,
+   "down_papers": null,
+   "concept": false
+  },
+  "stage/min": {
+   "base": 3,
+   "up_companies": true,
+   "up_market": null,
+   "down_patents": true,
+   "down_papers": null,
+   "concept": false
+  },
+  "trend/1se": {
+   "sources": "science",
+   "min_last2": 0,
+   "fast": 1.5,
+   "n_fast": 2,
+   "flat": null
+  },
+  "trend/min": {
+   "sources": "science",
+   "min_last2": 0,
+   "fast": 1.5,
+   "n_fast": 2,
+   "flat": null
+  }
+ },
+ "final_in_sample": {
+  "stage/1se[v3]": {
+   "n": 100,
+   "exact": 0.23,
+   "within1": 0.92,
+   "mae": 0.85,
+   "qwk": 0.0,
+   "spearman": null,
+   "pred_dist": {
+    "3": 100
+   },
+   "confusion": [
+    [
+     0,
+     0,
+     8,
+     0
+    ],
+    [
+     0,
+     0,
+     30,
+     0
+    ],
+    [
+     0,
+     0,
+     23,
+     0
+    ],
+    [
+     0,
+     0,
+     39,
+     0
+    ]
+   ]
+  },
+  "stage/1se[name_en]": {
+   "n": 100,
+   "exact": 0.23,
+   "within1": 0.92,
+   "mae": 0.85,
+   "qwk": 0.0,
+   "spearman": null,
+   "pred_dist": {
+    "3": 100
+   },
+   "confusion": [
+    [
+     0,
+     0,
+     8,
+     0
+    ],
+    [
+     0,
+     0,
+     30,
+     0
+    ],
+    [
+     0,
+     0,
+     23,
+     0
+    ],
+    [
+     0,
+     0,
+     39,
+     0
+    ]
+   ]
+  },
+  "stage/1se[union]": {
+   "n": 100,
+   "exact": 0.23,
+   "within1": 0.92,
+   "mae": 0.85,
+   "qwk": 0.0,
+   "spearman": null,
+   "pred_dist": {
+    "3": 100
+   },
+   "confusion": [
+    [
+     0,
+     0,
+     8,
+     0
+    ],
+    [
+     0,
+     0,
+     30,
+     0
+    ],
+    [
+     0,
+     0,
+     23,
+     0
+    ],
+    [
+     0,
+     0,
+     39,
+     0
+    ]
+   ]
+  },
+  "stage/1se[v3+companies]": {
+   "n": 100,
+   "exact": 0.23,
+   "within1": 0.92,
+   "mae": 0.85,
+   "qwk": 0.0,
+   "spearman": null,
+   "pred_dist": {
+    "3": 100
+   },
+   "confusion": [
+    [
+     0,
+     0,
+     8,
+     0
+    ],
+    [
+     0,
+     0,
+     30,
+     0
+    ],
+    [
+     0,
+     0,
+     23,
+     0
+    ],
+    [
+     0,
+     0,
+     39,
+     0
+    ]
+   ]
+  },
+  "stage/1se[predict_stage1]": {
+   "n": 100,
+   "exact": 0.22,
+   "within1": 0.83,
+   "mae": 1.01,
+   "qwk": -0.096,
+   "spearman": -0.096,
+   "pred_dist": {
+    "1": 10,
+    "2": 8,
+    "3": 82
+   },
+   "confusion": [
+    [
+     0,
+     1,
+     7,
+     0
+    ],
+    [
+     3,
+     2,
+     25,
+     0
+    ],
+    [
+     1,
+     2,
+     20,
+     0
+    ],
+    [
+     6,
+     3,
+     30,
+     0
+    ]
+   ]
+  },
+  "stage/min[v3]": {
+   "n": 100,
+   "exact": 0.29,
+   "within1": 0.9,
+   "mae": 0.82,
+   "qwk": 0.169,
+   "spearman": 0.209,
+   "pred_dist": {
+    "2": 15,
+    "3": 73,
+    "4": 12
+   },
+   "confusion": [
+    [
+     0,
+     3,
+     4,
+     1
+    ],
+    [
+     0,
+     5,
+     23,
+     2
+    ],
+    [
+     0,
+     4,
+     17,
+     2
+    ],
+    [
+     0,
+     3,
+     29,
+     7
+    ]
+   ]
+  },
+  "stage/min[name_en]": {
+   "n": 100,
+   "exact": 0.3,
+   "within1": 0.9,
+   "mae": 0.81,
+   "qwk": 0.182,
+   "spearman": 0.224,
+   "pred_dist": {
+    "2": 16,
+    "3": 72,
+    "4": 12
+   },
+   "confusion": [
+    [
+     0,
+     3,
+     4,
+     1
+    ],
+    [
+     0,
+     6,
+     22,
+     2
+    ],
+    [
+     0,
+     4,
+     17,
+     2
+    ],
+    [
+     0,
+     3,
+     29,
+     7
+    ]
+   ]
+  },
+  "stage/min[union]": {
+   "n": 100,
+   "exact": 0.29,
+   "within1": 0.9,
+   "mae": 0.82,
+   "qwk": 0.169,
+   "spearman": 0.209,
+   "pred_dist": {
+    "2": 15,
+    "3": 73,
+    "4": 12
+   },
+   "confusion": [
+    [
+     0,
+     3,
+     4,
+     1
+    ],
+    [
+     0,
+     5,
+     23,
+     2
+    ],
+    [
+     0,
+     4,
+     17,
+     2
+    ],
+    [
+     0,
+     3,
+     29,
+     7
+    ]
+   ]
+  },
+  "stage/min[v3+companies]": {
+   "n": 100,
+   "exact": 0.29,
+   "within1": 0.89,
+   "mae": 0.83,
+   "qwk": 0.14,
+   "spearman": 0.179,
+   "pred_dist": {
+    "2": 14,
+    "3": 74,
+    "4": 12
+   },
+   "confusion": [
+    [
+     0,
+     2,
+     5,
+     1
+    ],
+    [
+     0,
+     5,
+     23,
+     2
+    ],
+    [
+     0,
+     4,
+     17,
+     2
+    ],
+    [
+     0,
+     3,
+     29,
+     7
+    ]
+   ]
+  },
+  "stage/min[predict_stage1]": {
+   "n": 100,
+   "exact": 0.27,
+   "within1": 0.81,
+   "mae": 0.99,
+   "qwk": 0.034,
+   "spearman": 0.066,
+   "pred_dist": {
+    "1": 10,
+    "2": 22,
+    "3": 56,
+    "4": 12
+   },
+   "confusion": [
+    [
+     0,
+     4,
+     3,
+     1
+    ],
+    [
+     3,
+     6,
+     19,
+     2
+    ],
+    [
+     1,
+     6,
+     14,
+     2
+    ],
+    [
+     6,
+     6,
+     20,
+     7
+    ]
+   ]
+  },
+  "trend/1se[v3]": {
+   "n": 100,
+   "exact": 0.64,
+   "within1": 1.0,
+   "mae": 0.36,
+   "qwk": 0.107,
+   "spearman": 0.138,
+   "pred_dist": {
+    "2": 89,
+    "3": 11
+   },
+   "confusion": [
+    [
+     0,
+     1,
+     0
+    ],
+    [
+     0,
+     58,
+     5
+    ],
+    [
+     0,
+     30,
+     6
+    ]
+   ]
+  },
+  "trend/1se[expert]": {
+   "n": 100,
+   "exact": 0.74,
+   "within1": 1.0,
+   "mae": 0.26,
+   "qwk": 0.4,
+   "spearman": 0.431,
+   "pred_dist": {
+    "2": 79,
+    "3": 21
+   },
+   "confusion": [
+    [
+     0,
+     1,
+     0
+    ],
+    [
+     0,
+     58,
+     5
+    ],
+    [
+     0,
+     20,
+     16
+    ]
+   ]
+  },
+  "trend/min[v3]": {
+   "n": 100,
+   "exact": 0.64,
+   "within1": 1.0,
+   "mae": 0.36,
+   "qwk": 0.107,
+   "spearman": 0.138,
+   "pred_dist": {
+    "2": 89,
+    "3": 11
+   },
+   "confusion": [
+    [
+     0,
+     1,
+     0
+    ],
+    [
+     0,
+     58,
+     5
+    ],
+    [
+     0,
+     30,
+     6
+    ]
+   ]
+  },
+  "trend/min[expert]": {
+   "n": 100,
+   "exact": 0.74,
+   "within1": 1.0,
+   "mae": 0.26,
+   "qwk": 0.4,
+   "spearman": 0.431,
+   "pred_dist": {
+    "2": 79,
+    "3": 21
+   },
+   "confusion": [
+    [
+     0,
+     1,
+     0
+    ],
+    [
+     0,
+     58,
+     5
+    ],
+    [
+     0,
+     20,
+     16
+    ]
+   ]
+  }
+ },
+ "stage2_constants_match_1se": {
+  "stage": true,
+  "trend": true
+ },
+ "after_stage2": {
+  "trend[v3]": {
+   "n": 100,
+   "exact": 0.64,
+   "within1": 1.0,
+   "mae": 0.36,
+   "qwk": 0.107,
+   "spearman": 0.138,
+   "pred_dist": {
+    "2": 89,
+    "3": 11
+   },
+   "confusion": [
+    [
+     0,
+     1,
+     0
+    ],
+    [
+     0,
+     58,
+     5
+    ],
+    [
+     0,
+     30,
+     6
+    ]
+   ]
+  },
+  "trend[expert]": {
+   "n": 100,
+   "exact": 0.74,
+   "within1": 1.0,
+   "mae": 0.26,
+   "qwk": 0.4,
+   "spearman": 0.431,
+   "pred_dist": {
+    "2": 79,
+    "3": 21
+   },
+   "confusion": [
+    [
+     0,
+     1,
+     0
+    ],
+    [
+     0,
+     58,
+     5
+    ],
+    [
+     0,
+     20,
+     16
+    ]
+   ]
+  },
+  "stage[v3]": {
+   "n": 100,
+   "exact": 0.23,
+   "within1": 0.92,
+   "mae": 0.85,
+   "qwk": 0.0,
+   "spearman": null,
+   "pred_dist": {
+    "3": 100
+   },
+   "confusion": [
+    [
+     0,
+     0,
+     8,
+     0
+    ],
+    [
+     0,
+     0,
+     30,
+     0
+    ],
+    [
+     0,
+     0,
+     23,
+     0
+    ],
+    [
+     0,
+     0,
+     39,
+     0
+    ]
+   ]
+  },
+  "score[v3]": {
+   "n": 100,
+   "exact": 0.25,
+   "within1": 0.79,
+   "mae": 0.97,
+   "qwk": 0.008,
+   "spearman": 0.015,
+   "pred_dist": {
+    "5": 89,
+    "6": 11
+   },
+   "confusion": [
+    [
+     0,
+     0,
+     0,
+     0,
+     0,
+     0
+    ],
+    [
+     0,
+     0,
+     0,
+     6,
+     1,
+     0
+    ],
+    [
+     0,
+     0,
+     0,
+     21,
+     1,
+     0
+    ],
+    [
+     0,
+     0,
+     0,
+     23,
+     5,
+     0
+    ],
+    [
+     0,
+     0,
+     0,
+     26,
+     2,
+     0
+    ],
+    [
+     0,
+     0,
+     0,
+     13,
+     2,
+     0
+    ]
+   ]
+  },
+  "stage[name_en]": {
+   "n": 100,
+   "exact": 0.23,
+   "within1": 0.92,
+   "mae": 0.85,
+   "qwk": 0.0,
+   "spearman": null,
+   "pred_dist": {
+    "3": 100
+   },
+   "confusion": [
+    [
+     0,
+     0,
+     8,
+     0
+    ],
+    [
+     0,
+     0,
+     30,
+     0
+    ],
+    [
+     0,
+     0,
+     23,
+     0
+    ],
+    [
+     0,
+     0,
+     39,
+     0
+    ]
+   ]
+  },
+  "score[name_en]": {
+   "n": 100,
+   "exact": 0.25,
+   "within1": 0.79,
+   "mae": 0.97,
+   "qwk": 0.008,
+   "spearman": 0.015,
+   "pred_dist": {
+    "5": 89,
+    "6": 11
+   },
+   "confusion": [
+    [
+     0,
+     0,
+     0,
+     0,
+     0,
+     0
+    ],
+    [
+     0,
+     0,
+     0,
+     6,
+     1,
+     0
+    ],
+    [
+     0,
+     0,
+     0,
+     21,
+     1,
+     0
+    ],
+    [
+     0,
+     0,
+     0,
+     23,
+     5,
+     0
+    ],
+    [
+     0,
+     0,
+     0,
+     26,
+     2,
+     0
+    ],
+    [
+     0,
+     0,
+     0,
+     13,
+     2,
+     0
+    ]
+   ]
+  },
+  "stage[union]": {
+   "n": 100,
+   "exact": 0.23,
+   "within1": 0.92,
+   "mae": 0.85,
+   "qwk": 0.0,
+   "spearman": null,
+   "pred_dist": {
+    "3": 100
+   },
+   "confusion": [
+    [
+     0,
+     0,
+     8,
+     0
+    ],
+    [
+     0,
+     0,
+     30,
+     0
+    ],
+    [
+     0,
+     0,
+     23,
+     0
+    ],
+    [
+     0,
+     0,
+     39,
+     0
+    ]
+   ]
+  },
+  "score[union]": {
+   "n": 100,
+   "exact": 0.25,
+   "within1": 0.79,
+   "mae": 0.97,
+   "qwk": 0.008,
+   "spearman": 0.015,
+   "pred_dist": {
+    "5": 89,
+    "6": 11
+   },
+   "confusion": [
+    [
+     0,
+     0,
+     0,
+     0,
+     0,
+     0
+    ],
+    [
+     0,
+     0,
+     0,
+     6,
+     1,
+     0
+    ],
+    [
+     0,
+     0,
+     0,
+     21,
+     1,
+     0
+    ],
+    [
+     0,
+     0,
+     0,
+     23,
+     5,
+     0
+    ],
+    [
+     0,
+     0,
+     0,
+     26,
+     2,
+     0
+    ],
+    [
+     0,
+     0,
+     0,
+     13,
+     2,
+     0
+    ]
+   ]
+  },
+  "stage[v3+companies]": {
+   "n": 100,
+   "exact": 0.23,
+   "within1": 0.92,
+   "mae": 0.85,
+   "qwk": 0.0,
+   "spearman": null,
+   "pred_dist": {
+    "3": 100
+   },
+   "confusion": [
+    [
+     0,
+     0,
+     8,
+     0
+    ],
+    [
+     0,
+     0,
+     30,
+     0
+    ],
+    [
+     0,
+     0,
+     23,
+     0
+    ],
+    [
+     0,
+     0,
+     39,
+     0
+    ]
+   ]
+  },
+  "score[v3+companies]": {
+   "n": 100,
+   "exact": 0.25,
+   "within1": 0.79,
+   "mae": 0.97,
+   "qwk": 0.008,
+   "spearman": 0.015,
+   "pred_dist": {
+    "5": 89,
+    "6": 11
+   },
+   "confusion": [
+    [
+     0,
+     0,
+     0,
+     0,
+     0,
+     0
+    ],
+    [
+     0,
+     0,
+     0,
+     6,
+     1,
+     0
+    ],
+    [
+     0,
+     0,
+     0,
+     21,
+     1,
+     0
+    ],
+    [
+     0,
+     0,
+     0,
+     23,
+     5,
+     0
+    ],
+    [
+     0,
+     0,
+     0,
+     26,
+     2,
+     0
+    ],
+    [
+     0,
+     0,
+     0,
+     13,
+     2,
+     0
+    ]
+   ]
+  },
+  "stage[predict_stage1]": {
+   "n": 100,
+   "exact": 0.22,
+   "within1": 0.83,
+   "mae": 1.01,
+   "qwk": -0.096,
+   "spearman": -0.096,
+   "pred_dist": {
+    "1": 10,
+    "2": 8,
+    "3": 82
+   },
+   "confusion": [
+    [
+     0,
+     1,
+     7,
+     0
+    ],
+    [
+     3,
+     2,
+     25,
+     0
+    ],
+    [
+     1,
+     2,
+     20,
+     0
+    ],
+    [
+     6,
+     3,
+     30,
+     0
+    ]
+   ]
+  },
+  "score[predict_stage1]": {
+   "n": 100,
+   "exact": 0.24,
+   "within1": 0.73,
+   "mae": 1.13,
+   "qwk": -0.032,
+   "spearman": -0.021,
+   "pred_dist": {
+    "3": 10,
+    "4": 8,
+    "5": 71,
+    "6": 11
+   },
+   "confusion": [
+    [
+     0,
+     0,
+     0,
+     0,
+     0,
+     0
+    ],
+    [
+     0,
+     1,
+     0,
+     5,
+     1,
+     0
+    ],
+    [
+     0,
+     2,
+     2,
+     17,
+     1,
+     0
+    ],
+    [
+     0,
+     0,
+     4,
+     19,
+     5,
+     0
+    ],
+    [
+     0,
+     5,
+     2,
+     19,
+     2,
+     0
+    ],
+    [
+     0,
+     2,
+     0,
+     11,
+     2,
+     0
+    ]
+   ]
+  },
+  "score[--no-evidence]": {
+   "n": 100,
+   "exact": 0.2,
+   "within1": 0.58,
+   "mae": 1.47,
+   "qwk": 0.062,
+   "spearman": 0.113,
+   "pred_dist": {
+    "3": 29,
+    "4": 53,
+    "5": 12,
+    "6": 6
+   },
+   "confusion": [
+    [
+     0,
+     0,
+     0,
+     0,
+     0,
+     0
+    ],
+    [
+     0,
+     2,
+     4,
+     0,
+     1,
+     0
+    ],
+    [
+     0,
+     9,
+     11,
+     2,
+     0,
+     0
+    ],
+    [
+     0,
+     6,
+     16,
+     5,
+     1,
+     0
+    ],
+    [
+     0,
+     9,
+     13,
+     4,
+     2,
+     0
+    ],
+    [
+     0,
+     3,
+     9,
+     1,
+     2,
+     0
+    ]
+   ]
+  }
+ },
+ "rows": [
+  {
+   "id": "pos-001",
+   "term_v3": "quantum-inspired model compression",
+   "stage": 4,
+   "trend": 3,
+   "score": 7,
+   "docs_v3": 1,
+   "docs_name_en": 0,
+   "stage_old_predict_stage1": 3,
+   "stage_now_predict_stage1": 3,
+   "trend_old": 1,
+   "trend_now": 2,
+   "trend_now_expert": 2,
+   "signals_v3": {
+    "news": 1,
+    "funding": 0,
+    "pilot": 0,
+    "deploy": 1,
+    "deploy_or_funding": 1,
+    "business": 1,
+    "papers": 0,
+    "patents": 0,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 0,
+    "f_code": 1,
+    "f_patents": 0
+   }
+  },
+  {
+   "id": "pos-002",
+   "term_v3": "IAM for AI agents",
+   "stage": 4,
+   "trend": 3,
+   "score": 7,
+   "docs_v3": 4,
+   "docs_name_en": 3,
+   "stage_old_predict_stage1": 1,
+   "stage_now_predict_stage1": 3,
+   "trend_old": 3,
+   "trend_now": 2,
+   "trend_now_expert": 3,
+   "signals_v3": {
+    "news": 2,
+    "funding": 0,
+    "pilot": 0,
+    "deploy": 0,
+    "deploy_or_funding": 0,
+    "business": 0,
+    "papers": 0,
+    "patents": 0,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 0,
+    "f_code": 1,
+    "f_patents": 0
+   }
+  },
+  {
+   "id": "pos-003",
+   "term_v3": "AI red teaming",
+   "stage": 4,
+   "trend": 3,
+   "score": 7,
+   "docs_v3": 5,
+   "docs_name_en": 2,
+   "stage_old_predict_stage1": 1,
+   "stage_now_predict_stage1": 3,
+   "trend_old": 3,
+   "trend_now": 3,
+   "trend_now_expert": 3,
+   "signals_v3": {
+    "news": 2,
+    "funding": 0,
+    "pilot": 0,
+    "deploy": 0,
+    "deploy_or_funding": 0,
+    "business": 0,
+    "papers": 1,
+    "patents": 0,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 1,
+    "f_code": 1,
+    "f_patents": 0
+   }
+  },
+  {
+   "id": "pos-004",
+   "term_v3": "MCP server security",
+   "stage": 4,
+   "trend": 3,
+   "score": 7,
+   "docs_v3": 3,
+   "docs_name_en": 1,
+   "stage_old_predict_stage1": 1,
+   "stage_now_predict_stage1": 3,
+   "trend_old": 3,
+   "trend_now": 2,
+   "trend_now_expert": 3,
+   "signals_v3": {
+    "news": 0,
+    "funding": 0,
+    "pilot": 0,
+    "deploy": 0,
+    "deploy_or_funding": 0,
+    "business": 0,
+    "papers": 1,
+    "patents": 0,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 0,
+    "f_code": 1,
+    "f_patents": 0
+   }
+  },
+  {
+   "id": "pos-005",
+   "term_v3": "engineering intelligence",
+   "stage": 4,
+   "trend": 3,
+   "score": 7,
+   "docs_v3": 6,
+   "docs_name_en": 0,
+   "stage_old_predict_stage1": 1,
+   "stage_now_predict_stage1": 3,
+   "trend_old": 3,
+   "trend_now": 2,
+   "trend_now_expert": 3,
+   "signals_v3": {
+    "news": 3,
+    "funding": 0,
+    "pilot": 0,
+    "deploy": 0,
+    "deploy_or_funding": 0,
+    "business": 0,
+    "papers": 1,
+    "patents": 0,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 1,
+    "f_code": 1,
+    "f_patents": 0
+   }
+  },
+  {
+   "id": "pos-006",
+   "term_v3": "autonomous procurement agents",
+   "stage": 4,
+   "trend": 3,
+   "score": 7,
+   "docs_v3": 3,
+   "docs_name_en": 0,
+   "stage_old_predict_stage1": 3,
+   "stage_now_predict_stage1": 3,
+   "trend_old": 3,
+   "trend_now": 2,
+   "trend_now_expert": 2,
+   "signals_v3": {
+    "news": 1,
+    "funding": 0,
+    "pilot": 0,
+    "deploy": 1,
+    "deploy_or_funding": 1,
+    "business": 1,
+    "papers": 0,
+    "patents": 0,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 0,
+    "f_code": 1,
+    "f_patents": 0
+   }
+  },
+  {
+   "id": "pos-007",
+   "term_v3": "proactive thermal management",
+   "stage": 4,
+   "trend": 3,
+   "score": 7,
+   "docs_v3": 5,
+   "docs_name_en": 1,
+   "stage_old_predict_stage1": 2,
+   "stage_now_predict_stage1": 3,
+   "trend_old": 3,
+   "trend_now": 2,
+   "trend_now_expert": 2,
+   "signals_v3": {
+    "news": 0,
+    "funding": 0,
+    "pilot": 0,
+    "deploy": 0,
+    "deploy_or_funding": 0,
+    "business": 0,
+    "papers": 2,
+    "patents": 1,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 0,
+    "f_code": 1,
+    "f_patents": 1
+   }
+  },
+  {
+   "id": "pos-008",
+   "term_v3": "neuromorphic chips",
+   "stage": 4,
+   "trend": 3,
+   "score": 7,
+   "docs_v3": 5,
+   "docs_name_en": 0,
+   "stage_old_predict_stage1": 2,
+   "stage_now_predict_stage1": 3,
+   "trend_old": 3,
+   "trend_now": 2,
+   "trend_now_expert": 2,
+   "signals_v3": {
+    "news": 4,
+    "funding": 0,
+    "pilot": 0,
+    "deploy": 0,
+    "deploy_or_funding": 0,
+    "business": 0,
+    "papers": 0,
+    "patents": 1,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 0,
+    "f_code": 1,
+    "f_patents": 1
+   }
+  },
+  {
+   "id": "pos-009",
+   "term_v3": "optical channel switching",
+   "stage": 4,
+   "trend": 3,
+   "score": 7,
+   "docs_v3": 5,
+   "docs_name_en": 0,
+   "stage_old_predict_stage1": 2,
+   "stage_now_predict_stage1": 3,
+   "trend_old": 1,
+   "trend_now": 2,
+   "trend_now_expert": 2,
+   "signals_v3": {
+    "news": 0,
+    "funding": 0,
+    "pilot": 0,
+    "deploy": 0,
+    "deploy_or_funding": 0,
+    "business": 0,
+    "papers": 4,
+    "patents": 1,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 0,
+    "f_code": 0,
+    "f_patents": 1
+   }
+  },
+  {
+   "id": "pos-010",
+   "term_v3": "KV cache tiring",
+   "stage": 4,
+   "trend": 3,
+   "score": 7,
+   "docs_v3": 0,
+   "docs_name_en": 0,
+   "stage_old_predict_stage1": 1,
+   "stage_now_predict_stage1": 1,
+   "trend_old": 1,
+   "trend_now": 2,
+   "trend_now_expert": 3,
+   "signals_v3": {
+    "news": 0,
+    "funding": 0,
+    "pilot": 0,
+    "deploy": 0,
+    "deploy_or_funding": 0,
+    "business": 0,
+    "papers": 0,
+    "patents": 0,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 0,
+    "f_code": 0,
+    "f_patents": 0
+   }
+  },
+  {
+   "id": "pos-011",
+   "term_v3": "robot app store",
+   "stage": 4,
+   "trend": 3,
+   "score": 7,
+   "docs_v3": 3,
+   "docs_name_en": 0,
+   "stage_old_predict_stage1": 3,
+   "stage_now_predict_stage1": 3,
+   "trend_old": 1,
+   "trend_now": 2,
+   "trend_now_expert": 2,
+   "signals_v3": {
+    "news": 3,
+    "funding": 0,
+    "pilot": 0,
+    "deploy": 2,
+    "deploy_or_funding": 2,
+    "business": 2,
+    "papers": 0,
+    "patents": 0,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 0,
+    "f_code": 1,
+    "f_patents": 0
+   }
+  },
+  {
+   "id": "pos-012",
+   "term_v3": "quadruped inspectors",
+   "stage": 4,
+   "trend": 3,
+   "score": 7,
+   "docs_v3": 0,
+   "docs_name_en": 0,
+   "stage_old_predict_stage1": 1,
+   "stage_now_predict_stage1": 1,
+   "trend_old": 1,
+   "trend_now": 2,
+   "trend_now_expert": 2,
+   "signals_v3": {
+    "news": 0,
+    "funding": 0,
+    "pilot": 0,
+    "deploy": 0,
+    "deploy_or_funding": 0,
+    "business": 0,
+    "papers": 0,
+    "patents": 0,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 0,
+    "f_code": 0,
+    "f_patents": 0
+   }
+  },
+  {
+   "id": "pos-013",
+   "term_v3": "physical AI security certification",
+   "stage": 4,
+   "trend": 3,
+   "score": 7,
+   "docs_v3": 2,
+   "docs_name_en": 0,
+   "stage_old_predict_stage1": 1,
+   "stage_now_predict_stage1": 3,
+   "trend_old": 1,
+   "trend_now": 2,
+   "trend_now_expert": 2,
+   "signals_v3": {
+    "news": 0,
+    "funding": 0,
+    "pilot": 0,
+    "deploy": 0,
+    "deploy_or_funding": 0,
+    "business": 0,
+    "papers": 0,
+    "patents": 0,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 0,
+    "f_code": 0,
+    "f_patents": 0
+   }
+  },
+  {
+   "id": "pos-014",
+   "term_v3": "teleoperation data",
+   "stage": 4,
+   "trend": 3,
+   "score": 7,
+   "docs_v3": 5,
+   "docs_name_en": 0,
+   "stage_old_predict_stage1": 1,
+   "stage_now_predict_stage1": 3,
+   "trend_old": 3,
+   "trend_now": 3,
+   "trend_now_expert": 3,
+   "signals_v3": {
+    "news": 1,
+    "funding": 0,
+    "pilot": 1,
+    "deploy": 0,
+    "deploy_or_funding": 0,
+    "business": 1,
+    "papers": 3,
+    "patents": 0,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 1,
+    "f_code": 1,
+    "f_patents": 0
+   }
+  },
+  {
+   "id": "pos-015",
+   "term_v3": "onboarding protection",
+   "stage": 4,
+   "trend": 3,
+   "score": 7,
+   "docs_v3": 2,
+   "docs_name_en": 0,
+   "stage_old_predict_stage1": 1,
+   "stage_now_predict_stage1": 3,
+   "trend_old": 3,
+   "trend_now": 2,
+   "trend_now_expert": 2,
+   "signals_v3": {
+    "news": 0,
+    "funding": 0,
+    "pilot": 0,
+    "deploy": 0,
+    "deploy_or_funding": 0,
+    "business": 0,
+    "papers": 2,
+    "patents": 0,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 0,
+    "f_code": 1,
+    "f_patents": 0
+   }
+  },
+  {
+   "id": "pos-016",
+   "term_v3": "NPU in MCU/SoC",
+   "stage": 4,
+   "trend": 2,
+   "score": 6,
+   "docs_v3": 0,
+   "docs_name_en": 0,
+   "stage_old_predict_stage1": 1,
+   "stage_now_predict_stage1": 1,
+   "trend_old": 1,
+   "trend_now": 2,
+   "trend_now_expert": 2,
+   "signals_v3": {
+    "news": 0,
+    "funding": 0,
+    "pilot": 0,
+    "deploy": 0,
+    "deploy_or_funding": 0,
+    "business": 0,
+    "papers": 0,
+    "patents": 0,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 0,
+    "f_code": 0,
+    "f_patents": 0
+   }
+  },
+  {
+   "id": "pos-017",
+   "term_v3": "hybrid event-based vision sensors",
+   "stage": 4,
+   "trend": 2,
+   "score": 6,
+   "docs_v3": 1,
+   "docs_name_en": 0,
+   "stage_old_predict_stage1": 1,
+   "stage_now_predict_stage1": 3,
+   "trend_old": 3,
+   "trend_now": 2,
+   "trend_now_expert": 2,
+   "signals_v3": {
+    "news": 0,
+    "funding": 0,
+    "pilot": 0,
+    "deploy": 0,
+    "deploy_or_funding": 0,
+    "business": 0,
+    "papers": 1,
+    "patents": 0,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 0,
+    "f_code": 0,
+    "f_patents": 0
+   }
+  },
+  {
+   "id": "pos-018",
+   "term_v3": "orbital edge computing",
+   "stage": 3,
+   "trend": 3,
+   "score": 6,
+   "docs_v3": 8,
+   "docs_name_en": 0,
+   "stage_old_predict_stage1": 3,
+   "stage_now_predict_stage1": 3,
+   "trend_old": 3,
+   "trend_now": 2,
+   "trend_now_expert": 2,
+   "signals_v3": {
+    "news": 2,
+    "funding": 1,
+    "pilot": 0,
+    "deploy": 1,
+    "deploy_or_funding": 2,
+    "business": 2,
+    "papers": 4,
+    "patents": 0,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 0,
+    "f_code": 1,
+    "f_patents": 0
+   }
+  },
+  {
+   "id": "pos-019",
+   "term_v3": "federated learning",
+   "stage": 4,
+   "trend": 2,
+   "score": 6,
+   "docs_v3": 8,
+   "docs_name_en": 2,
+   "stage_old_predict_stage1": 2,
+   "stage_now_predict_stage1": 3,
+   "trend_old": 2,
+   "trend_now": 2,
+   "trend_now_expert": 2,
+   "signals_v3": {
+    "news": 1,
+    "funding": 0,
+    "pilot": 0,
+    "deploy": 0,
+    "deploy_or_funding": 0,
+    "business": 0,
+    "papers": 3,
+    "patents": 4,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 1,
+    "f_code": 1,
+    "f_patents": 1
+   }
+  },
+  {
+   "id": "pos-020",
+   "term_v3": "LLM firewall",
+   "stage": 4,
+   "trend": 2,
+   "score": 6,
+   "docs_v3": 5,
+   "docs_name_en": 0,
+   "stage_old_predict_stage1": 1,
+   "stage_now_predict_stage1": 3,
+   "trend_old": 3,
+   "trend_now": 2,
+   "trend_now_expert": 2,
+   "signals_v3": {
+    "news": 3,
+    "funding": 0,
+    "pilot": 0,
+    "deploy": 0,
+    "deploy_or_funding": 0,
+    "business": 0,
+    "papers": 1,
+    "patents": 0,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 0,
+    "f_code": 1,
+    "f_patents": 0
+   }
+  },
+  {
+   "id": "pos-021",
+   "term_v3": "self-healing prompt injection protection",
+   "stage": 3,
+   "trend": 3,
+   "score": 6,
+   "docs_v3": 0,
+   "docs_name_en": 0,
+   "stage_old_predict_stage1": 1,
+   "stage_now_predict_stage1": 1,
+   "trend_old": 1,
+   "trend_now": 2,
+   "trend_now_expert": 3,
+   "signals_v3": {
+    "news": 0,
+    "funding": 0,
+    "pilot": 0,
+    "deploy": 0,
+    "deploy_or_funding": 0,
+    "business": 0,
+    "papers": 0,
+    "patents": 0,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 0,
+    "f_code": 0,
+    "f_patents": 0
+   }
+  },
+  {
+   "id": "pos-022",
+   "term_v3": "AI governance automation",
+   "stage": 4,
+   "trend": 2,
+   "score": 6,
+   "docs_v3": 2,
+   "docs_name_en": 0,
+   "stage_old_predict_stage1": 1,
+   "stage_now_predict_stage1": 3,
+   "trend_old": 3,
+   "trend_now": 2,
+   "trend_now_expert": 2,
+   "signals_v3": {
+    "news": 1,
+    "funding": 0,
+    "pilot": 0,
+    "deploy": 1,
+    "deploy_or_funding": 1,
+    "business": 1,
+    "papers": 0,
+    "patents": 0,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 0,
+    "f_code": 1,
+    "f_patents": 0
+   }
+  },
+  {
+   "id": "pos-023",
+   "term_v3": "differentially private synthetic data",
+   "stage": 4,
+   "trend": 2,
+   "score": 6,
+   "docs_v3": 6,
+   "docs_name_en": 0,
+   "stage_old_predict_stage1": 1,
+   "stage_now_predict_stage1": 3,
+   "trend_old": 3,
+   "trend_now": 2,
+   "trend_now_expert": 2,
+   "signals_v3": {
+    "news": 3,
+    "funding": 0,
+    "pilot": 0,
+    "deploy": 0,
+    "deploy_or_funding": 0,
+    "business": 0,
+    "papers": 3,
+    "patents": 0,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 0,
+    "f_code": 1,
+    "f_patents": 0
+   }
+  },
+  {
+   "id": "pos-024",
+   "term_v3": "confidential inference",
+   "stage": 4,
+   "trend": 2,
+   "score": 6,
+   "docs_v3": 3,
+   "docs_name_en": 0,
+   "stage_old_predict_stage1": 1,
+   "stage_now_predict_stage1": 3,
+   "trend_old": 3,
+   "trend_now": 2,
+   "trend_now_expert": 2,
+   "signals_v3": {
+    "news": 0,
+    "funding": 0,
+    "pilot": 0,
+    "deploy": 0,
+    "deploy_or_funding": 0,
+    "business": 0,
+    "papers": 1,
+    "patents": 0,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 0,
+    "f_code": 1,
+    "f_patents": 0
+   }
+  },
+  {
+   "id": "pos-025",
+   "term_v3": "statistical watermarking",
+   "stage": 3,
+   "trend": 3,
+   "score": 6,
+   "docs_v3": 2,
+   "docs_name_en": 0,
+   "stage_old_predict_stage1": 1,
+   "stage_now_predict_stage1": 3,
+   "trend_old": 3,
+   "trend_now": 2,
+   "trend_now_expert": 2,
+   "signals_v3": {
+    "news": 0,
+    "funding": 0,
+    "pilot": 0,
+    "deploy": 0,
+    "deploy_or_funding": 0,
+    "business": 0,
+    "papers": 2,
+    "patents": 0,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 0,
+    "f_code": 1,
+    "f_patents": 0
+   }
+  },
+  {
+   "id": "pos-026",
+   "term_v3": "robotics foundation models",
+   "stage": 3,
+   "trend": 3,
+   "score": 6,
+   "docs_v3": 8,
+   "docs_name_en": 0,
+   "stage_old_predict_stage1": 1,
+   "stage_now_predict_stage1": 3,
+   "trend_old": 3,
+   "trend_now": 3,
+   "trend_now_expert": 3,
+   "signals_v3": {
+    "news": 3,
+    "funding": 0,
+    "pilot": 0,
+    "deploy": 0,
+    "deploy_or_funding": 0,
+    "business": 0,
+    "papers": 3,
+    "patents": 0,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 1,
+    "f_code": 1,
+    "f_patents": 0
+   }
+  },
+  {
+   "id": "pos-027",
+   "term_v3": "vision foundation models",
+   "stage": 4,
+   "trend": 2,
+   "score": 6,
+   "docs_v3": 8,
+   "docs_name_en": 2,
+   "stage_old_predict_stage1": 1,
+   "stage_now_predict_stage1": 3,
+   "trend_old": 3,
+   "trend_now": 2,
+   "trend_now_expert": 2,
+   "signals_v3": {
+    "news": 3,
+    "funding": 0,
+    "pilot": 0,
+    "deploy": 0,
+    "deploy_or_funding": 0,
+    "business": 0,
+    "papers": 5,
+    "patents": 0,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 1,
+    "f_code": 1,
+    "f_patents": 0
+   }
+  },
+  {
+   "id": "pos-028",
+   "term_v3": "robotic geologist",
+   "stage": 4,
+   "trend": 2,
+   "score": 6,
+   "docs_v3": 1,
+   "docs_name_en": 0,
+   "stage_old_predict_stage1": 1,
+   "stage_now_predict_stage1": 3,
+   "trend_old": 3,
+   "trend_now": 2,
+   "trend_now_expert": 2,
+   "signals_v3": {
+    "news": 1,
+    "funding": 0,
+    "pilot": 0,
+    "deploy": 0,
+    "deploy_or_funding": 0,
+    "business": 0,
+    "papers": 0,
+    "patents": 0,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 0,
+    "f_code": 0,
+    "f_patents": 0
+   }
+  },
+  {
+   "id": "pos-029",
+   "term_v3": "agent AI OT",
+   "stage": 3,
+   "trend": 3,
+   "score": 6,
+   "docs_v3": 2,
+   "docs_name_en": 0,
+   "stage_old_predict_stage1": 1,
+   "stage_now_predict_stage1": 3,
+   "trend_old": 2,
+   "trend_now": 2,
+   "trend_now_expert": 2,
+   "signals_v3": {
+    "news": 0,
+    "funding": 0,
+    "pilot": 0,
+    "deploy": 0,
+    "deploy_or_funding": 0,
+    "business": 0,
+    "papers": 0,
+    "patents": 0,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 0,
+    "f_code": 1,
+    "f_patents": 0
+   }
+  },
+  {
+   "id": "pos-030",
+   "term_v3": "adaptive autonomous welding",
+   "stage": 4,
+   "trend": 2,
+   "score": 6,
+   "docs_v3": 2,
+   "docs_name_en": 0,
+   "stage_old_predict_stage1": 1,
+   "stage_now_predict_stage1": 3,
+   "trend_old": 1,
+   "trend_now": 2,
+   "trend_now_expert": 2,
+   "signals_v3": {
+    "news": 0,
+    "funding": 0,
+    "pilot": 0,
+    "deploy": 0,
+    "deploy_or_funding": 0,
+    "business": 0,
+    "papers": 0,
+    "patents": 0,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 0,
+    "f_code": 0,
+    "f_patents": 0
+   }
+  },
+  {
+   "id": "pos-031",
+   "term_v3": "AI virtual power plant",
+   "stage": 4,
+   "trend": 2,
+   "score": 6,
+   "docs_v3": 4,
+   "docs_name_en": 0,
+   "stage_old_predict_stage1": 3,
+   "stage_now_predict_stage1": 3,
+   "trend_old": 3,
+   "trend_now": 2,
+   "trend_now_expert": 2,
+   "signals_v3": {
+    "news": 2,
+    "funding": 1,
+    "pilot": 0,
+    "deploy": 0,
+    "deploy_or_funding": 1,
+    "business": 1,
+    "papers": 0,
+    "patents": 0,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 0,
+    "f_code": 1,
+    "f_patents": 0
+   }
+  },
+  {
+   "id": "pos-032",
+   "term_v3": "wafer-scale 3D stack",
+   "stage": 4,
+   "trend": 2,
+   "score": 6,
+   "docs_v3": 0,
+   "docs_name_en": 0,
+   "stage_old_predict_stage1": 1,
+   "stage_now_predict_stage1": 1,
+   "trend_old": 1,
+   "trend_now": 2,
+   "trend_now_expert": 2,
+   "signals_v3": {
+    "news": 0,
+    "funding": 0,
+    "pilot": 0,
+    "deploy": 0,
+    "deploy_or_funding": 0,
+    "business": 0,
+    "papers": 0,
+    "patents": 0,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 0,
+    "f_code": 0,
+    "f_patents": 0
+   }
+  },
+  {
+   "id": "pos-033",
+   "term_v3": "AI compilers",
+   "stage": 4,
+   "trend": 2,
+   "score": 6,
+   "docs_v3": 8,
+   "docs_name_en": 0,
+   "stage_old_predict_stage1": 1,
+   "stage_now_predict_stage1": 3,
+   "trend_old": 3,
+   "trend_now": 2,
+   "trend_now_expert": 2,
+   "signals_v3": {
+    "news": 4,
+    "funding": 0,
+    "pilot": 0,
+    "deploy": 0,
+    "deploy_or_funding": 0,
+    "business": 0,
+    "papers": 4,
+    "patents": 0,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 0,
+    "f_code": 1,
+    "f_patents": 0
+   }
+  },
+  {
+   "id": "pos-034",
+   "term_v3": "small modular reactors",
+   "stage": 3,
+   "trend": 3,
+   "score": 6,
+   "docs_v3": 8,
+   "docs_name_en": 2,
+   "stage_old_predict_stage1": 3,
+   "stage_now_predict_stage1": 3,
+   "trend_old": 3,
+   "trend_now": 2,
+   "trend_now_expert": 2,
+   "signals_v3": {
+    "news": 4,
+    "funding": 1,
+    "pilot": 0,
+    "deploy": 0,
+    "deploy_or_funding": 1,
+    "business": 1,
+    "papers": 4,
+    "patents": 0,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 1,
+    "f_code": 1,
+    "f_patents": 1
+   }
+  },
+  {
+   "id": "pos-035",
+   "term_v3": "sovereign AI clouds",
+   "stage": 4,
+   "trend": 2,
+   "score": 6,
+   "docs_v3": 0,
+   "docs_name_en": 0,
+   "stage_old_predict_stage1": 2,
+   "stage_now_predict_stage1": 2,
+   "trend_old": 2,
+   "trend_now": 2,
+   "trend_now_expert": 2,
+   "signals_v3": {
+    "news": 0,
+    "funding": 0,
+    "pilot": 0,
+    "deploy": 0,
+    "deploy_or_funding": 0,
+    "business": 0,
+    "papers": 0,
+    "patents": 0,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 0,
+    "f_code": 1,
+    "f_patents": 0
+   }
+  },
+  {
+   "id": "pos-036",
+   "term_v3": "dexterity grippers",
+   "stage": 4,
+   "trend": 2,
+   "score": 6,
+   "docs_v3": 0,
+   "docs_name_en": 0,
+   "stage_old_predict_stage1": 1,
+   "stage_now_predict_stage1": 1,
+   "trend_old": 2,
+   "trend_now": 2,
+   "trend_now_expert": 2,
+   "signals_v3": {
+    "news": 0,
+    "funding": 0,
+    "pilot": 0,
+    "deploy": 0,
+    "deploy_or_funding": 0,
+    "business": 0,
+    "papers": 0,
+    "patents": 0,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 0,
+    "f_code": 0,
+    "f_patents": 0
+   }
+  },
+  {
+   "id": "pos-037",
+   "term_v3": "swarm robotics",
+   "stage": 4,
+   "trend": 2,
+   "score": 6,
+   "docs_v3": 5,
+   "docs_name_en": 0,
+   "stage_old_predict_stage1": 3,
+   "stage_now_predict_stage1": 3,
+   "trend_old": 2,
+   "trend_now": 2,
+   "trend_now_expert": 2,
+   "signals_v3": {
+    "news": 3,
+    "funding": 0,
+    "pilot": 0,
+    "deploy": 1,
+    "deploy_or_funding": 1,
+    "business": 1,
+    "papers": 2,
+    "patents": 0,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 1,
+    "f_code": 1,
+    "f_patents": 0
+   }
+  },
+  {
+   "id": "pos-038",
+   "term_v3": "edge silicon VLA",
+   "stage": 4,
+   "trend": 2,
+   "score": 6,
+   "docs_v3": 0,
+   "docs_name_en": 0,
+   "stage_old_predict_stage1": 1,
+   "stage_now_predict_stage1": 1,
+   "trend_old": 1,
+   "trend_now": 2,
+   "trend_now_expert": 3,
+   "signals_v3": {
+    "news": 0,
+    "funding": 0,
+    "pilot": 0,
+    "deploy": 0,
+    "deploy_or_funding": 0,
+    "business": 0,
+    "papers": 0,
+    "patents": 0,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 0,
+    "f_code": 0,
+    "f_patents": 0
+   }
+  },
+  {
+   "id": "pos-039",
+   "term_v3": "voice AI agents",
+   "stage": 4,
+   "trend": 2,
+   "score": 6,
+   "docs_v3": 4,
+   "docs_name_en": 0,
+   "stage_old_predict_stage1": 1,
+   "stage_now_predict_stage1": 3,
+   "trend_old": 3,
+   "trend_now": 3,
+   "trend_now_expert": 2,
+   "signals_v3": {
+    "news": 2,
+    "funding": 0,
+    "pilot": 0,
+    "deploy": 0,
+    "deploy_or_funding": 0,
+    "business": 0,
+    "papers": 0,
+    "patents": 0,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 1,
+    "f_code": 1,
+    "f_patents": 0
+   }
+  },
+  {
+   "id": "pos-040",
+   "term_v3": "AI native banking",
+   "stage": 3,
+   "trend": 3,
+   "score": 6,
+   "docs_v3": 4,
+   "docs_name_en": 0,
+   "stage_old_predict_stage1": 1,
+   "stage_now_predict_stage1": 3,
+   "trend_old": 3,
+   "trend_now": 2,
+   "trend_now_expert": 2,
+   "signals_v3": {
+    "news": 2,
+    "funding": 1,
+    "pilot": 0,
+    "deploy": 0,
+    "deploy_or_funding": 1,
+    "business": 1,
+    "papers": 0,
+    "patents": 0,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 0,
+    "f_code": 1,
+    "f_patents": 0
+   }
+  },
+  {
+   "id": "pos-041",
+   "term_v3": "onchain scoring",
+   "stage": 4,
+   "trend": 2,
+   "score": 6,
+   "docs_v3": 0,
+   "docs_name_en": 0,
+   "stage_old_predict_stage1": 2,
+   "stage_now_predict_stage1": 2,
+   "trend_old": 3,
+   "trend_now": 2,
+   "trend_now_expert": 2,
+   "signals_v3": {
+    "news": 0,
+    "funding": 0,
+    "pilot": 0,
+    "deploy": 0,
+    "deploy_or_funding": 0,
+    "business": 0,
+    "papers": 0,
+    "patents": 0,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 0,
+    "f_code": 1,
+    "f_patents": 0
+   }
+  },
+  {
+   "id": "pos-042",
+   "term_v3": "stablecoins local currencies",
+   "stage": 4,
+   "trend": 2,
+   "score": 6,
+   "docs_v3": 2,
+   "docs_name_en": 0,
+   "stage_old_predict_stage1": 1,
+   "stage_now_predict_stage1": 3,
+   "trend_old": 1,
+   "trend_now": 2,
+   "trend_now_expert": 2,
+   "signals_v3": {
+    "news": 0,
+    "funding": 0,
+    "pilot": 0,
+    "deploy": 0,
+    "deploy_or_funding": 0,
+    "business": 0,
+    "papers": 0,
+    "patents": 0,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 0,
+    "f_code": 0,
+    "f_patents": 0
+   }
+  },
+  {
+   "id": "pos-043",
+   "term_v3": "federated learning AML",
+   "stage": 4,
+   "trend": 2,
+   "score": 6,
+   "docs_v3": 3,
+   "docs_name_en": 0,
+   "stage_old_predict_stage1": 1,
+   "stage_now_predict_stage1": 3,
+   "trend_old": 1,
+   "trend_now": 2,
+   "trend_now_expert": 3,
+   "signals_v3": {
+    "news": 1,
+    "funding": 0,
+    "pilot": 0,
+    "deploy": 0,
+    "deploy_or_funding": 0,
+    "business": 0,
+    "papers": 0,
+    "patents": 0,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 0,
+    "f_code": 1,
+    "f_patents": 0
+   }
+  },
+  {
+   "id": "pos-044",
+   "term_v3": "analog compute memory",
+   "stage": 2,
+   "trend": 3,
+   "score": 5,
+   "docs_v3": 2,
+   "docs_name_en": 0,
+   "stage_old_predict_stage1": 1,
+   "stage_now_predict_stage1": 3,
+   "trend_old": 1,
+   "trend_now": 2,
+   "trend_now_expert": 2,
+   "signals_v3": {
+    "news": 0,
+    "funding": 0,
+    "pilot": 0,
+    "deploy": 0,
+    "deploy_or_funding": 0,
+    "business": 0,
+    "papers": 0,
+    "patents": 0,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 0,
+    "f_code": 0,
+    "f_patents": 0
+   }
+  },
+  {
+   "id": "pos-045",
+   "term_v3": "neuromorphic edge processors",
+   "stage": 3,
+   "trend": 2,
+   "score": 5,
+   "docs_v3": 6,
+   "docs_name_en": 0,
+   "stage_old_predict_stage1": 1,
+   "stage_now_predict_stage1": 3,
+   "trend_old": 2,
+   "trend_now": 2,
+   "trend_now_expert": 2,
+   "signals_v3": {
+    "news": 1,
+    "funding": 0,
+    "pilot": 0,
+    "deploy": 0,
+    "deploy_or_funding": 0,
+    "business": 0,
+    "papers": 3,
+    "patents": 0,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 0,
+    "f_code": 0,
+    "f_patents": 0
+   }
+  },
+  {
+   "id": "pos-046",
+   "term_v3": "edge AI orchestration",
+   "stage": 3,
+   "trend": 2,
+   "score": 5,
+   "docs_v3": 4,
+   "docs_name_en": 0,
+   "stage_old_predict_stage1": 1,
+   "stage_now_predict_stage1": 3,
+   "trend_old": 3,
+   "trend_now": 2,
+   "trend_now_expert": 2,
+   "signals_v3": {
+    "news": 0,
+    "funding": 0,
+    "pilot": 0,
+    "deploy": 0,
+    "deploy_or_funding": 0,
+    "business": 0,
+    "papers": 4,
+    "patents": 0,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 0,
+    "f_code": 1,
+    "f_patents": 0
+   }
+  },
+  {
+   "id": "pos-047",
+   "term_v3": "photonic inference processors",
+   "stage": 2,
+   "trend": 3,
+   "score": 5,
+   "docs_v3": 2,
+   "docs_name_en": 0,
+   "stage_old_predict_stage1": 1,
+   "stage_now_predict_stage1": 3,
+   "trend_old": 1,
+   "trend_now": 2,
+   "trend_now_expert": 2,
+   "signals_v3": {
+    "news": 0,
+    "funding": 0,
+    "pilot": 0,
+    "deploy": 0,
+    "deploy_or_funding": 0,
+    "business": 0,
+    "papers": 0,
+    "patents": 0,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 0,
+    "f_code": 0,
+    "f_patents": 0
+   }
+  },
+  {
+   "id": "pos-048",
+   "term_v3": "machine unlearning",
+   "stage": 3,
+   "trend": 2,
+   "score": 5,
+   "docs_v3": 8,
+   "docs_name_en": 0,
+   "stage_old_predict_stage1": 2,
+   "stage_now_predict_stage1": 3,
+   "trend_old": 3,
+   "trend_now": 2,
+   "trend_now_expert": 2,
+   "signals_v3": {
+    "news": 3,
+    "funding": 0,
+    "pilot": 0,
+    "deploy": 0,
+    "deploy_or_funding": 0,
+    "business": 0,
+    "papers": 2,
+    "patents": 3,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 0,
+    "f_code": 1,
+    "f_patents": 1
+   }
+  },
+  {
+   "id": "pos-049",
+   "term_v3": "interpretability safeguards",
+   "stage": 2,
+   "trend": 3,
+   "score": 5,
+   "docs_v3": 2,
+   "docs_name_en": 2,
+   "stage_old_predict_stage1": 1,
+   "stage_now_predict_stage1": 3,
+   "trend_old": 3,
+   "trend_now": 2,
+   "trend_now_expert": 3,
+   "signals_v3": {
+    "news": 0,
+    "funding": 0,
+    "pilot": 0,
+    "deploy": 0,
+    "deploy_or_funding": 0,
+    "business": 0,
+    "papers": 1,
+    "patents": 0,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 0,
+    "f_code": 0,
+    "f_patents": 0
+   }
+  },
+  {
+   "id": "pos-050",
+   "term_v3": "cryptographic agent verification",
+   "stage": 3,
+   "trend": 2,
+   "score": 5,
+   "docs_v3": 2,
+   "docs_name_en": 0,
+   "stage_old_predict_stage1": 1,
+   "stage_now_predict_stage1": 3,
+   "trend_old": 2,
+   "trend_now": 2,
+   "trend_now_expert": 2,
+   "signals_v3": {
+    "news": 0,
+    "funding": 0,
+    "pilot": 0,
+    "deploy": 0,
+    "deploy_or_funding": 0,
+    "business": 0,
+    "papers": 0,
+    "patents": 0,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 0,
+    "f_code": 1,
+    "f_patents": 0
+   }
+  },
+  {
+   "id": "pos-051",
+   "term_v3": "model provenance",
+   "stage": 3,
+   "trend": 2,
+   "score": 5,
+   "docs_v3": 5,
+   "docs_name_en": 1,
+   "stage_old_predict_stage1": 2,
+   "stage_now_predict_stage1": 3,
+   "trend_old": 3,
+   "trend_now": 3,
+   "trend_now_expert": 2,
+   "signals_v3": {
+    "news": 0,
+    "funding": 0,
+    "pilot": 0,
+    "deploy": 0,
+    "deploy_or_funding": 0,
+    "business": 0,
+    "papers": 2,
+    "patents": 1,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 0,
+    "f_code": 1,
+    "f_patents": 1
+   }
+  },
+  {
+   "id": "pos-052",
+   "term_v3": "chain-of-thought monitoring",
+   "stage": 3,
+   "trend": 2,
+   "score": 5,
+   "docs_v3": 1,
+   "docs_name_en": 0,
+   "stage_old_predict_stage1": 1,
+   "stage_now_predict_stage1": 3,
+   "trend_old": 3,
+   "trend_now": 3,
+   "trend_now_expert": 3,
+   "signals_v3": {
+    "news": 0,
+    "funding": 0,
+    "pilot": 0,
+    "deploy": 0,
+    "deploy_or_funding": 0,
+    "business": 0,
+    "papers": 1,
+    "patents": 0,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 0,
+    "f_code": 1,
+    "f_patents": 0
+   }
+  },
+  {
+   "id": "pos-053",
+   "term_v3": "foundation model",
+   "stage": 2,
+   "trend": 3,
+   "score": 5,
+   "docs_v3": 5,
+   "docs_name_en": 0,
+   "stage_old_predict_stage1": 2,
+   "stage_now_predict_stage1": 3,
+   "trend_old": 3,
+   "trend_now": 2,
+   "trend_now_expert": 3,
+   "signals_v3": {
+    "news": 2,
+    "funding": 0,
+    "pilot": 1,
+    "deploy": 1,
+    "deploy_or_funding": 1,
+    "business": 2,
+    "papers": 0,
+    "patents": 1,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 1,
+    "f_code": 1,
+    "f_patents": 1
+   }
+  },
+  {
+   "id": "pos-054",
+   "term_v3": "edge acoustics",
+   "stage": 3,
+   "trend": 2,
+   "score": 5,
+   "docs_v3": 2,
+   "docs_name_en": 0,
+   "stage_old_predict_stage1": 1,
+   "stage_now_predict_stage1": 3,
+   "trend_old": 1,
+   "trend_now": 2,
+   "trend_now_expert": 2,
+   "signals_v3": {
+    "news": 0,
+    "funding": 0,
+    "pilot": 0,
+    "deploy": 0,
+    "deploy_or_funding": 0,
+    "business": 0,
+    "papers": 2,
+    "patents": 0,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 0,
+    "f_code": 0,
+    "f_patents": 0
+   }
+  },
+  {
+   "id": "pos-055",
+   "term_v3": "AI process control",
+   "stage": 3,
+   "trend": 2,
+   "score": 5,
+   "docs_v3": 5,
+   "docs_name_en": 0,
+   "stage_old_predict_stage1": 3,
+   "stage_now_predict_stage1": 3,
+   "trend_old": 3,
+   "trend_now": 2,
+   "trend_now_expert": 2,
+   "signals_v3": {
+    "news": 3,
+    "funding": 0,
+    "pilot": 0,
+    "deploy": 1,
+    "deploy_or_funding": 1,
+    "business": 1,
+    "papers": 0,
+    "patents": 0,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 0,
+    "f_code": 1,
+    "f_patents": 0
+   }
+  },
+  {
+   "id": "pos-056",
+   "term_v3": "edge-to-cloud orchestration",
+   "stage": 3,
+   "trend": 2,
+   "score": 5,
+   "docs_v3": 0,
+   "docs_name_en": 0,
+   "stage_old_predict_stage1": 2,
+   "stage_now_predict_stage1": 2,
+   "trend_old": 3,
+   "trend_now": 2,
+   "trend_now_expert": 2,
+   "signals_v3": {
+    "news": 0,
+    "funding": 0,
+    "pilot": 0,
+    "deploy": 0,
+    "deploy_or_funding": 0,
+    "business": 0,
+    "papers": 0,
+    "patents": 0,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 0,
+    "f_code": 1,
+    "f_patents": 0
+   }
+  },
+  {
+   "id": "pos-057",
+   "term_v3": "CXL memory pools",
+   "stage": 3,
+   "trend": 2,
+   "score": 5,
+   "docs_v3": 3,
+   "docs_name_en": 0,
+   "stage_old_predict_stage1": 1,
+   "stage_now_predict_stage1": 3,
+   "trend_old": 3,
+   "trend_now": 2,
+   "trend_now_expert": 2,
+   "signals_v3": {
+    "news": 0,
+    "funding": 0,
+    "pilot": 0,
+    "deploy": 0,
+    "deploy_or_funding": 0,
+    "business": 0,
+    "papers": 3,
+    "patents": 0,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 0,
+    "f_code": 1,
+    "f_patents": 0
+   }
+  },
+  {
+   "id": "pos-058",
+   "term_v3": "distributed inference",
+   "stage": 3,
+   "trend": 2,
+   "score": 5,
+   "docs_v3": 6,
+   "docs_name_en": 2,
+   "stage_old_predict_stage1": 2,
+   "stage_now_predict_stage1": 3,
+   "trend_old": 3,
+   "trend_now": 2,
+   "trend_now_expert": 2,
+   "signals_v3": {
+    "news": 1,
+    "funding": 0,
+    "pilot": 0,
+    "deploy": 0,
+    "deploy_or_funding": 0,
+    "business": 0,
+    "papers": 2,
+    "patents": 1,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 0,
+    "f_code": 1,
+    "f_patents": 1
+   }
+  },
+  {
+   "id": "pos-059",
+   "term_v3": "orbital data centers",
+   "stage": 2,
+   "trend": 3,
+   "score": 5,
+   "docs_v3": 8,
+   "docs_name_en": 0,
+   "stage_old_predict_stage1": 3,
+   "stage_now_predict_stage1": 3,
+   "trend_old": 3,
+   "trend_now": 3,
+   "trend_now_expert": 3,
+   "signals_v3": {
+    "news": 5,
+    "funding": 1,
+    "pilot": 0,
+    "deploy": 1,
+    "deploy_or_funding": 1,
+    "business": 1,
+    "papers": 3,
+    "patents": 0,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 0,
+    "f_code": 1,
+    "f_patents": 0
+   }
+  },
+  {
+   "id": "pos-060",
+   "term_v3": "photonic processors",
+   "stage": 2,
+   "trend": 3,
+   "score": 5,
+   "docs_v3": 8,
+   "docs_name_en": 0,
+   "stage_old_predict_stage1": 2,
+   "stage_now_predict_stage1": 3,
+   "trend_old": 3,
+   "trend_now": 2,
+   "trend_now_expert": 2,
+   "signals_v3": {
+    "news": 2,
+    "funding": 1,
+    "pilot": 0,
+    "deploy": 0,
+    "deploy_or_funding": 1,
+    "business": 1,
+    "papers": 5,
+    "patents": 1,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 0,
+    "f_code": 1,
+    "f_patents": 1
+   }
+  },
+  {
+   "id": "pos-061",
+   "term_v3": "autonomous underwater vehicles",
+   "stage": 3,
+   "trend": 2,
+   "score": 5,
+   "docs_v3": 8,
+   "docs_name_en": 0,
+   "stage_old_predict_stage1": 2,
+   "stage_now_predict_stage1": 3,
+   "trend_old": 2,
+   "trend_now": 2,
+   "trend_now_expert": 2,
+   "signals_v3": {
+    "news": 0,
+    "funding": 0,
+    "pilot": 0,
+    "deploy": 0,
+    "deploy_or_funding": 0,
+    "business": 0,
+    "papers": 5,
+    "patents": 3,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 0,
+    "f_code": 1,
+    "f_patents": 1
+   }
+  },
+  {
+   "id": "pos-062",
+   "term_v3": "robot insurance",
+   "stage": 3,
+   "trend": 2,
+   "score": 5,
+   "docs_v3": 5,
+   "docs_name_en": 0,
+   "stage_old_predict_stage1": 3,
+   "stage_now_predict_stage1": 3,
+   "trend_old": 3,
+   "trend_now": 2,
+   "trend_now_expert": 2,
+   "signals_v3": {
+    "news": 4,
+    "funding": 0,
+    "pilot": 1,
+    "deploy": 1,
+    "deploy_or_funding": 1,
+    "business": 2,
+    "papers": 0,
+    "patents": 0,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 0,
+    "f_code": 1,
+    "f_patents": 0
+   }
+  },
+  {
+   "id": "pos-063",
+   "term_v3": "touch-in-the-loop",
+   "stage": 2,
+   "trend": 3,
+   "score": 5,
+   "docs_v3": 0,
+   "docs_name_en": 0,
+   "stage_old_predict_stage1": 2,
+   "stage_now_predict_stage1": 2,
+   "trend_old": 2,
+   "trend_now": 2,
+   "trend_now_expert": 2,
+   "signals_v3": {
+    "news": 0,
+    "funding": 0,
+    "pilot": 0,
+    "deploy": 0,
+    "deploy_or_funding": 0,
+    "business": 0,
+    "papers": 0,
+    "patents": 0,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 0,
+    "f_code": 0,
+    "f_patents": 1
+   }
+  },
+  {
+   "id": "pos-064",
+   "term_v3": "egocentric human video",
+   "stage": 2,
+   "trend": 3,
+   "score": 5,
+   "docs_v3": 7,
+   "docs_name_en": 0,
+   "stage_old_predict_stage1": 1,
+   "stage_now_predict_stage1": 3,
+   "trend_old": 3,
+   "trend_now": 3,
+   "trend_now_expert": 3,
+   "signals_v3": {
+    "news": 2,
+    "funding": 0,
+    "pilot": 0,
+    "deploy": 0,
+    "deploy_or_funding": 0,
+    "business": 0,
+    "papers": 3,
+    "patents": 0,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 0,
+    "f_code": 1,
+    "f_patents": 0
+   }
+  },
+  {
+   "id": "pos-065",
+   "term_v3": "purpose-bound money",
+   "stage": 3,
+   "trend": 2,
+   "score": 5,
+   "docs_v3": 6,
+   "docs_name_en": 1,
+   "stage_old_predict_stage1": 1,
+   "stage_now_predict_stage1": 3,
+   "trend_old": 3,
+   "trend_now": 2,
+   "trend_now_expert": 2,
+   "signals_v3": {
+    "news": 4,
+    "funding": 0,
+    "pilot": 1,
+    "deploy": 0,
+    "deploy_or_funding": 0,
+    "business": 1,
+    "papers": 1,
+    "patents": 0,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 0,
+    "f_code": 1,
+    "f_patents": 0
+   }
+  },
+  {
+   "id": "pos-066",
+   "term_v3": "browser-native AI agents",
+   "stage": 4,
+   "trend": 3,
+   "score": 5,
+   "docs_v3": 0,
+   "docs_name_en": 0,
+   "stage_old_predict_stage1": 2,
+   "stage_now_predict_stage1": 2,
+   "trend_old": 3,
+   "trend_now": 2,
+   "trend_now_expert": 2,
+   "signals_v3": {
+    "news": 0,
+    "funding": 0,
+    "pilot": 0,
+    "deploy": 0,
+    "deploy_or_funding": 0,
+    "business": 0,
+    "papers": 0,
+    "patents": 0,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 0,
+    "f_code": 1,
+    "f_patents": 0
+   }
+  },
+  {
+   "id": "pos-067",
+   "term_v3": "HTTP 402 payments",
+   "stage": 2,
+   "trend": 3,
+   "score": 5,
+   "docs_v3": 4,
+   "docs_name_en": 0,
+   "stage_old_predict_stage1": 1,
+   "stage_now_predict_stage1": 3,
+   "trend_old": 3,
+   "trend_now": 3,
+   "trend_now_expert": 3,
+   "signals_v3": {
+    "news": 1,
+    "funding": 0,
+    "pilot": 0,
+    "deploy": 0,
+    "deploy_or_funding": 0,
+    "business": 0,
+    "papers": 3,
+    "patents": 0,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 0,
+    "f_code": 1,
+    "f_patents": 0
+   }
+  },
+  {
+   "id": "pos-068",
+   "term_v3": "zk-KYC",
+   "stage": 3,
+   "trend": 2,
+   "score": 5,
+   "docs_v3": 0,
+   "docs_name_en": 0,
+   "stage_old_predict_stage1": 2,
+   "stage_now_predict_stage1": 2,
+   "trend_old": 3,
+   "trend_now": 2,
+   "trend_now_expert": 2,
+   "signals_v3": {
+    "news": 0,
+    "funding": 0,
+    "pilot": 0,
+    "deploy": 0,
+    "deploy_or_funding": 0,
+    "business": 0,
+    "papers": 0,
+    "patents": 0,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 0,
+    "f_code": 1,
+    "f_patents": 0
+   }
+  },
+  {
+   "id": "pos-069",
+   "term_v3": "AI agent payment protocols",
+   "stage": 4,
+   "trend": 3,
+   "score": 5,
+   "docs_v3": 3,
+   "docs_name_en": 0,
+   "stage_old_predict_stage1": 1,
+   "stage_now_predict_stage1": 3,
+   "trend_old": 3,
+   "trend_now": 2,
+   "trend_now_expert": 3,
+   "signals_v3": {
+    "news": 1,
+    "funding": 0,
+    "pilot": 0,
+    "deploy": 0,
+    "deploy_or_funding": 0,
+    "business": 0,
+    "papers": 0,
+    "patents": 0,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 0,
+    "f_code": 1,
+    "f_patents": 0
+   }
+  },
+  {
+   "id": "pos-070",
+   "term_v3": "AI agent liability insurance",
+   "stage": 2,
+   "trend": 3,
+   "score": 5,
+   "docs_v3": 3,
+   "docs_name_en": 1,
+   "stage_old_predict_stage1": 1,
+   "stage_now_predict_stage1": 3,
+   "trend_old": 2,
+   "trend_now": 2,
+   "trend_now_expert": 2,
+   "signals_v3": {
+    "news": 1,
+    "funding": 0,
+    "pilot": 0,
+    "deploy": 0,
+    "deploy_or_funding": 0,
+    "business": 0,
+    "papers": 0,
+    "patents": 0,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 0,
+    "f_code": 0,
+    "f_patents": 0
+   }
+  },
+  {
+   "id": "pos-071",
+   "term_v3": "tokenized MMF",
+   "stage": 3,
+   "trend": 2,
+   "score": 5,
+   "docs_v3": 5,
+   "docs_name_en": 0,
+   "stage_old_predict_stage1": 3,
+   "stage_now_predict_stage1": 3,
+   "trend_old": 3,
+   "trend_now": 2,
+   "trend_now_expert": 2,
+   "signals_v3": {
+    "news": 3,
+    "funding": 0,
+    "pilot": 0,
+    "deploy": 1,
+    "deploy_or_funding": 1,
+    "business": 1,
+    "papers": 0,
+    "patents": 0,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 0,
+    "f_code": 1,
+    "f_patents": 0
+   }
+  },
+  {
+   "id": "pos-072",
+   "term_v3": "agent AI workflow",
+   "stage": 2,
+   "trend": 2,
+   "score": 4,
+   "docs_v3": 6,
+   "docs_name_en": 0,
+   "stage_old_predict_stage1": 1,
+   "stage_now_predict_stage1": 3,
+   "trend_old": 3,
+   "trend_now": 3,
+   "trend_now_expert": 3,
+   "signals_v3": {
+    "news": 2,
+    "funding": 0,
+    "pilot": 0,
+    "deploy": 0,
+    "deploy_or_funding": 0,
+    "business": 0,
+    "papers": 2,
+    "patents": 0,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 0,
+    "f_code": 1,
+    "f_patents": 0
+   }
+  },
+  {
+   "id": "pos-073",
+   "term_v3": "LoRA personalization",
+   "stage": 2,
+   "trend": 2,
+   "score": 4,
+   "docs_v3": 1,
+   "docs_name_en": 0,
+   "stage_old_predict_stage1": 1,
+   "stage_now_predict_stage1": 3,
+   "trend_old": 3,
+   "trend_now": 2,
+   "trend_now_expert": 2,
+   "signals_v3": {
+    "news": 0,
+    "funding": 0,
+    "pilot": 0,
+    "deploy": 0,
+    "deploy_or_funding": 0,
+    "business": 0,
+    "papers": 1,
+    "patents": 0,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 0,
+    "f_code": 1,
+    "f_patents": 0
+   }
+  },
+  {
+   "id": "pos-074",
+   "term_v3": "local SLM runtime",
+   "stage": 2,
+   "trend": 2,
+   "score": 4,
+   "docs_v3": 0,
+   "docs_name_en": 0,
+   "stage_old_predict_stage1": 1,
+   "stage_now_predict_stage1": 1,
+   "trend_old": 1,
+   "trend_now": 2,
+   "trend_now_expert": 2,
+   "signals_v3": {
+    "news": 0,
+    "funding": 0,
+    "pilot": 0,
+    "deploy": 0,
+    "deploy_or_funding": 0,
+    "business": 0,
+    "papers": 0,
+    "patents": 0,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 0,
+    "f_code": 0,
+    "f_patents": 0
+   }
+  },
+  {
+   "id": "pos-075",
+   "term_v3": "hybrid inference routing",
+   "stage": 2,
+   "trend": 2,
+   "score": 4,
+   "docs_v3": 0,
+   "docs_name_en": 0,
+   "stage_old_predict_stage1": 2,
+   "stage_now_predict_stage1": 2,
+   "trend_old": 3,
+   "trend_now": 2,
+   "trend_now_expert": 2,
+   "signals_v3": {
+    "news": 0,
+    "funding": 0,
+    "pilot": 0,
+    "deploy": 0,
+    "deploy_or_funding": 0,
+    "business": 0,
+    "papers": 0,
+    "patents": 0,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 0,
+    "f_code": 1,
+    "f_patents": 0
+   }
+  },
+  {
+   "id": "pos-076",
+   "term_v3": "memory poisoning defense",
+   "stage": 1,
+   "trend": 3,
+   "score": 4,
+   "docs_v3": 1,
+   "docs_name_en": 0,
+   "stage_old_predict_stage1": 1,
+   "stage_now_predict_stage1": 3,
+   "trend_old": 3,
+   "trend_now": 2,
+   "trend_now_expert": 3,
+   "signals_v3": {
+    "news": 0,
+    "funding": 0,
+    "pilot": 0,
+    "deploy": 0,
+    "deploy_or_funding": 0,
+    "business": 0,
+    "papers": 0,
+    "patents": 0,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 0,
+    "f_code": 1,
+    "f_patents": 0
+   }
+  },
+  {
+   "id": "pos-077",
+   "term_v3": "backdoored model detection",
+   "stage": 2,
+   "trend": 2,
+   "score": 4,
+   "docs_v3": 3,
+   "docs_name_en": 0,
+   "stage_old_predict_stage1": 1,
+   "stage_now_predict_stage1": 3,
+   "trend_old": 2,
+   "trend_now": 2,
+   "trend_now_expert": 2,
+   "signals_v3": {
+    "news": 0,
+    "funding": 0,
+    "pilot": 0,
+    "deploy": 0,
+    "deploy_or_funding": 0,
+    "business": 0,
+    "papers": 1,
+    "patents": 0,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 0,
+    "f_code": 1,
+    "f_patents": 0
+   }
+  },
+  {
+   "id": "pos-078",
+   "term_v3": "LLM code generation",
+   "stage": 2,
+   "trend": 2,
+   "score": 4,
+   "docs_v3": 8,
+   "docs_name_en": 0,
+   "stage_old_predict_stage1": 1,
+   "stage_now_predict_stage1": 3,
+   "trend_old": 3,
+   "trend_now": 2,
+   "trend_now_expert": 2,
+   "signals_v3": {
+    "news": 3,
+    "funding": 0,
+    "pilot": 0,
+    "deploy": 0,
+    "deploy_or_funding": 0,
+    "business": 0,
+    "papers": 4,
+    "patents": 0,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 0,
+    "f_code": 1,
+    "f_patents": 0
+   }
+  },
+  {
+   "id": "pos-079",
+   "term_v3": "agent-based documentation generation",
+   "stage": 2,
+   "trend": 2,
+   "score": 4,
+   "docs_v3": 1,
+   "docs_name_en": 0,
+   "stage_old_predict_stage1": 1,
+   "stage_now_predict_stage1": 3,
+   "trend_old": 1,
+   "trend_now": 2,
+   "trend_now_expert": 2,
+   "signals_v3": {
+    "news": 0,
+    "funding": 0,
+    "pilot": 0,
+    "deploy": 0,
+    "deploy_or_funding": 0,
+    "business": 0,
+    "papers": 0,
+    "patents": 0,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 0,
+    "f_code": 0,
+    "f_patents": 0
+   }
+  },
+  {
+   "id": "pos-080",
+   "term_v3": "neuromorphic edge chips",
+   "stage": 2,
+   "trend": 2,
+   "score": 4,
+   "docs_v3": 1,
+   "docs_name_en": 0,
+   "stage_old_predict_stage1": 1,
+   "stage_now_predict_stage1": 3,
+   "trend_old": 1,
+   "trend_now": 2,
+   "trend_now_expert": 2,
+   "signals_v3": {
+    "news": 0,
+    "funding": 0,
+    "pilot": 0,
+    "deploy": 0,
+    "deploy_or_funding": 0,
+    "business": 0,
+    "papers": 0,
+    "patents": 0,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 0,
+    "f_code": 0,
+    "f_patents": 0
+   }
+  },
+  {
+   "id": "pos-081",
+   "term_v3": "reinforcement learning control",
+   "stage": 2,
+   "trend": 2,
+   "score": 4,
+   "docs_v3": 8,
+   "docs_name_en": 0,
+   "stage_old_predict_stage1": 2,
+   "stage_now_predict_stage1": 3,
+   "trend_old": 3,
+   "trend_now": 2,
+   "trend_now_expert": 2,
+   "signals_v3": {
+    "news": 2,
+    "funding": 0,
+    "pilot": 0,
+    "deploy": 0,
+    "deploy_or_funding": 0,
+    "business": 0,
+    "papers": 5,
+    "patents": 1,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 0,
+    "f_code": 1,
+    "f_patents": 1
+   }
+  },
+  {
+   "id": "pos-082",
+   "term_v3": "federated learning",
+   "stage": 2,
+   "trend": 2,
+   "score": 4,
+   "docs_v3": 8,
+   "docs_name_en": 0,
+   "stage_old_predict_stage1": 2,
+   "stage_now_predict_stage1": 3,
+   "trend_old": 2,
+   "trend_now": 2,
+   "trend_now_expert": 2,
+   "signals_v3": {
+    "news": 1,
+    "funding": 0,
+    "pilot": 0,
+    "deploy": 0,
+    "deploy_or_funding": 0,
+    "business": 0,
+    "papers": 3,
+    "patents": 4,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 1,
+    "f_code": 1,
+    "f_patents": 1
+   }
+  },
+  {
+   "id": "pos-083",
+   "term_v3": "3D stacked memory",
+   "stage": 2,
+   "trend": 2,
+   "score": 4,
+   "docs_v3": 6,
+   "docs_name_en": 0,
+   "stage_old_predict_stage1": 2,
+   "stage_now_predict_stage1": 3,
+   "trend_old": 1,
+   "trend_now": 2,
+   "trend_now_expert": 2,
+   "signals_v3": {
+    "news": 2,
+    "funding": 0,
+    "pilot": 0,
+    "deploy": 0,
+    "deploy_or_funding": 0,
+    "business": 0,
+    "papers": 1,
+    "patents": 3,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 0,
+    "f_code": 1,
+    "f_patents": 1
+   }
+  },
+  {
+   "id": "pos-084",
+   "term_v3": "analog in-memory computing",
+   "stage": 2,
+   "trend": 2,
+   "score": 4,
+   "docs_v3": 8,
+   "docs_name_en": 7,
+   "stage_old_predict_stage1": 2,
+   "stage_now_predict_stage1": 3,
+   "trend_old": 3,
+   "trend_now": 2,
+   "trend_now_expert": 2,
+   "signals_v3": {
+    "news": 1,
+    "funding": 0,
+    "pilot": 0,
+    "deploy": 0,
+    "deploy_or_funding": 0,
+    "business": 0,
+    "papers": 4,
+    "patents": 3,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 0,
+    "f_code": 1,
+    "f_patents": 1
+   }
+  },
+  {
+   "id": "pos-085",
+   "term_v3": "on-chip microfluidic cooling",
+   "stage": 2,
+   "trend": 2,
+   "score": 4,
+   "docs_v3": 4,
+   "docs_name_en": 0,
+   "stage_old_predict_stage1": 1,
+   "stage_now_predict_stage1": 3,
+   "trend_old": 1,
+   "trend_now": 2,
+   "trend_now_expert": 2,
+   "signals_v3": {
+    "news": 0,
+    "funding": 0,
+    "pilot": 0,
+    "deploy": 0,
+    "deploy_or_funding": 0,
+    "business": 0,
+    "papers": 4,
+    "patents": 0,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 0,
+    "f_code": 0,
+    "f_patents": 0
+   }
+  },
+  {
+   "id": "pos-086",
+   "term_v3": "AI optimized silicon",
+   "stage": 2,
+   "trend": 2,
+   "score": 4,
+   "docs_v3": 2,
+   "docs_name_en": 0,
+   "stage_old_predict_stage1": 1,
+   "stage_now_predict_stage1": 3,
+   "trend_old": 3,
+   "trend_now": 2,
+   "trend_now_expert": 2,
+   "signals_v3": {
+    "news": 1,
+    "funding": 0,
+    "pilot": 0,
+    "deploy": 0,
+    "deploy_or_funding": 0,
+    "business": 0,
+    "papers": 0,
+    "patents": 0,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 0,
+    "f_code": 0,
+    "f_patents": 0
+   }
+  },
+  {
+   "id": "pos-087",
+   "term_v3": "superconducting computing",
+   "stage": 2,
+   "trend": 2,
+   "score": 4,
+   "docs_v3": 4,
+   "docs_name_en": 0,
+   "stage_old_predict_stage1": 2,
+   "stage_now_predict_stage1": 3,
+   "trend_old": 3,
+   "trend_now": 2,
+   "trend_now_expert": 2,
+   "signals_v3": {
+    "news": 1,
+    "funding": 0,
+    "pilot": 0,
+    "deploy": 0,
+    "deploy_or_funding": 0,
+    "business": 0,
+    "papers": 2,
+    "patents": 1,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 0,
+    "f_code": 1,
+    "f_patents": 1
+   }
+  },
+  {
+   "id": "pos-088",
+   "term_v3": "simulation-first learning",
+   "stage": 2,
+   "trend": 2,
+   "score": 4,
+   "docs_v3": 2,
+   "docs_name_en": 0,
+   "stage_old_predict_stage1": 1,
+   "stage_now_predict_stage1": 3,
+   "trend_old": 2,
+   "trend_now": 2,
+   "trend_now_expert": 2,
+   "signals_v3": {
+    "news": 0,
+    "funding": 0,
+    "pilot": 0,
+    "deploy": 0,
+    "deploy_or_funding": 0,
+    "business": 0,
+    "papers": 0,
+    "patents": 0,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 0,
+    "f_code": 0,
+    "f_patents": 0
+   }
+  },
+  {
+   "id": "pos-089",
+   "term_v3": "soft robotic cells",
+   "stage": 2,
+   "trend": 2,
+   "score": 4,
+   "docs_v3": 8,
+   "docs_name_en": 0,
+   "stage_old_predict_stage1": 1,
+   "stage_now_predict_stage1": 3,
+   "trend_old": 3,
+   "trend_now": 2,
+   "trend_now_expert": 2,
+   "signals_v3": {
+    "news": 5,
+    "funding": 0,
+    "pilot": 0,
+    "deploy": 1,
+    "deploy_or_funding": 1,
+    "business": 1,
+    "papers": 1,
+    "patents": 0,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 0,
+    "f_code": 0,
+    "f_patents": 0
+   }
+  },
+  {
+   "id": "pos-090",
+   "term_v3": "medical microrobots",
+   "stage": 2,
+   "trend": 2,
+   "score": 4,
+   "docs_v3": 5,
+   "docs_name_en": 0,
+   "stage_old_predict_stage1": 1,
+   "stage_now_predict_stage1": 3,
+   "trend_old": 3,
+   "trend_now": 2,
+   "trend_now_expert": 2,
+   "signals_v3": {
+    "news": 1,
+    "funding": 0,
+    "pilot": 0,
+    "deploy": 0,
+    "deploy_or_funding": 0,
+    "business": 0,
+    "papers": 4,
+    "patents": 0,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 0,
+    "f_code": 1,
+    "f_patents": 0
+   }
+  },
+  {
+   "id": "pos-091",
+   "term_v3": "KYA agent verification",
+   "stage": 2,
+   "trend": 2,
+   "score": 4,
+   "docs_v3": 0,
+   "docs_name_en": 0,
+   "stage_old_predict_stage1": 1,
+   "stage_now_predict_stage1": 1,
+   "trend_old": 1,
+   "trend_now": 2,
+   "trend_now_expert": 3,
+   "signals_v3": {
+    "news": 0,
+    "funding": 0,
+    "pilot": 0,
+    "deploy": 0,
+    "deploy_or_funding": 0,
+    "business": 0,
+    "papers": 0,
+    "patents": 0,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 0,
+    "f_code": 0,
+    "f_patents": 0
+   }
+  },
+  {
+   "id": "pos-092",
+   "term_v3": "LLM trading benchmarks",
+   "stage": 1,
+   "trend": 3,
+   "score": 4,
+   "docs_v3": 0,
+   "docs_name_en": 0,
+   "stage_old_predict_stage1": 2,
+   "stage_now_predict_stage1": 2,
+   "trend_old": 2,
+   "trend_now": 2,
+   "trend_now_expert": 3,
+   "signals_v3": {
+    "news": 0,
+    "funding": 0,
+    "pilot": 0,
+    "deploy": 0,
+    "deploy_or_funding": 0,
+    "business": 0,
+    "papers": 0,
+    "patents": 0,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 0,
+    "f_code": 1,
+    "f_patents": 0
+   }
+  },
+  {
+   "id": "pos-093",
+   "term_v3": "bank deposit tokens",
+   "stage": 4,
+   "trend": 2,
+   "score": 4,
+   "docs_v3": 3,
+   "docs_name_en": 1,
+   "stage_old_predict_stage1": 1,
+   "stage_now_predict_stage1": 3,
+   "trend_old": 1,
+   "trend_now": 2,
+   "trend_now_expert": 2,
+   "signals_v3": {
+    "news": 2,
+    "funding": 0,
+    "pilot": 0,
+    "deploy": 0,
+    "deploy_or_funding": 0,
+    "business": 0,
+    "papers": 0,
+    "patents": 0,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 0,
+    "f_code": 0,
+    "f_patents": 0
+   }
+  },
+  {
+   "id": "pos-094",
+   "term_v3": "confidential edge computing",
+   "stage": 1,
+   "trend": 2,
+   "score": 3,
+   "docs_v3": 8,
+   "docs_name_en": 0,
+   "stage_old_predict_stage1": 1,
+   "stage_now_predict_stage1": 3,
+   "trend_old": 3,
+   "trend_now": 2,
+   "trend_now_expert": 2,
+   "signals_v3": {
+    "news": 2,
+    "funding": 0,
+    "pilot": 0,
+    "deploy": 0,
+    "deploy_or_funding": 0,
+    "business": 0,
+    "papers": 4,
+    "patents": 0,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 0,
+    "f_code": 1,
+    "f_patents": 0
+   }
+  },
+  {
+   "id": "pos-095",
+   "term_v3": "processing in pixel",
+   "stage": 1,
+   "trend": 2,
+   "score": 3,
+   "docs_v3": 3,
+   "docs_name_en": 2,
+   "stage_old_predict_stage1": 2,
+   "stage_now_predict_stage1": 3,
+   "trend_old": 1,
+   "trend_now": 2,
+   "trend_now_expert": 2,
+   "signals_v3": {
+    "news": 0,
+    "funding": 0,
+    "pilot": 0,
+    "deploy": 0,
+    "deploy_or_funding": 0,
+    "business": 0,
+    "papers": 2,
+    "patents": 1,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 0,
+    "f_code": 0,
+    "f_patents": 1
+   }
+  },
+  {
+   "id": "pos-096",
+   "term_v3": "speculative decoding",
+   "stage": 1,
+   "trend": 2,
+   "score": 3,
+   "docs_v3": 6,
+   "docs_name_en": 0,
+   "stage_old_predict_stage1": 2,
+   "stage_now_predict_stage1": 3,
+   "trend_old": 3,
+   "trend_now": 3,
+   "trend_now_expert": 2,
+   "signals_v3": {
+    "news": 2,
+    "funding": 0,
+    "pilot": 0,
+    "deploy": 0,
+    "deploy_or_funding": 0,
+    "business": 0,
+    "papers": 3,
+    "patents": 1,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 1,
+    "f_code": 1,
+    "f_patents": 1
+   }
+  },
+  {
+   "id": "pos-097",
+   "term_v3": "biohybrid actuators",
+   "stage": 1,
+   "trend": 2,
+   "score": 3,
+   "docs_v3": 4,
+   "docs_name_en": 0,
+   "stage_old_predict_stage1": 1,
+   "stage_now_predict_stage1": 3,
+   "trend_old": 1,
+   "trend_now": 2,
+   "trend_now_expert": 2,
+   "signals_v3": {
+    "news": 0,
+    "funding": 0,
+    "pilot": 0,
+    "deploy": 0,
+    "deploy_or_funding": 0,
+    "business": 0,
+    "papers": 4,
+    "patents": 0,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 0,
+    "f_code": 0,
+    "f_patents": 0
+   }
+  },
+  {
+   "id": "pos-098",
+   "term_v3": "self-healing materials",
+   "stage": 1,
+   "trend": 2,
+   "score": 3,
+   "docs_v3": 8,
+   "docs_name_en": 0,
+   "stage_old_predict_stage1": 2,
+   "stage_now_predict_stage1": 3,
+   "trend_old": 3,
+   "trend_now": 2,
+   "trend_now_expert": 2,
+   "signals_v3": {
+    "news": 1,
+    "funding": 0,
+    "pilot": 0,
+    "deploy": 0,
+    "deploy_or_funding": 0,
+    "business": 0,
+    "papers": 3,
+    "patents": 4,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 0,
+    "f_code": 1,
+    "f_patents": 1
+   }
+  },
+  {
+   "id": "pos-099",
+   "term_v3": "electrohydraulic muscles",
+   "stage": 2,
+   "trend": 1,
+   "score": 3,
+   "docs_v3": 0,
+   "docs_name_en": 0,
+   "stage_old_predict_stage1": 1,
+   "stage_now_predict_stage1": 1,
+   "trend_old": 1,
+   "trend_now": 2,
+   "trend_now_expert": 2,
+   "signals_v3": {
+    "news": 0,
+    "funding": 0,
+    "pilot": 0,
+    "deploy": 0,
+    "deploy_or_funding": 0,
+    "business": 0,
+    "papers": 0,
+    "patents": 0,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 0,
+    "f_code": 0,
+    "f_patents": 0
+   }
+  },
+  {
+   "id": "pos-100",
+   "term_v3": "post-quantum cryptography",
+   "stage": 1,
+   "trend": 2,
+   "score": 3,
+   "docs_v3": 8,
+   "docs_name_en": 1,
+   "stage_old_predict_stage1": 2,
+   "stage_now_predict_stage1": 3,
+   "trend_old": 3,
+   "trend_now": 2,
+   "trend_now_expert": 2,
+   "signals_v3": {
+    "news": 3,
+    "funding": 0,
+    "pilot": 0,
+    "deploy": 0,
+    "deploy_or_funding": 0,
+    "business": 0,
+    "papers": 2,
+    "patents": 3,
+    "code": 0,
+    "companies": 0,
+    "f_companies": 0,
+    "f_code": 1,
+    "f_patents": 1
+   }
+  }
+ ]
+}

@@ -11,8 +11,7 @@ from __future__ import annotations
 import pytest
 
 from ws import stage2
-from ws.sources.base import (CODE, COMPANY, PATENT, PREPRINT, PUBLICATION,
-                             REPORT, SourceDoc)
+from ws.sources.base import PREPRINT, PUBLICATION, REPORT, SourceDoc
 
 # --------------------------------------------------------------------------
 # 1. Имя кандидата: общее понятие и класс серийных изделий
@@ -231,34 +230,9 @@ def test_borderline_candidate_stays(doc, prediction, market_docs):
 # --------------------------------------------------------------------------
 # 6. Стадия и тренд (балл по методике организаторов = стадия + тренд)
 # --------------------------------------------------------------------------
-
-
-def test_estimate_stage(doc):
-    paper = doc("Статья", source_type=PUBLICATION, trust_level=1)
-    code = doc("Репозиторий", source_type=CODE, trust_level=3)
-    patent = doc("Заявка", source_type=PATENT, trust_level=1)
-    company = doc("Стартап YC", source_type=COMPANY, trust_level=3)
-    deploy = doc("Startup raises $20M", snippet="raises Series A")
-    rollout = doc("Bank launches pilot", snippet="pilot rollout with customers")
-
-    assert stage2.estimate_stage([paper], {}) == 1                    # концепция
-    assert stage2.estimate_stage([paper, code], {}) == 2              # прототип
-    assert stage2.estimate_stage([paper, patent], {}) == 2
-    assert stage2.estimate_stage([deploy], {}) == 3                   # пилот
-    assert stage2.estimate_stage([company, paper], {}) == 3
-    assert stage2.estimate_stage([deploy, rollout], {}) == 4          # раннее внедрение
-    assert stage2.estimate_stage([company, deploy], {}) == 4
-
-
-@pytest.mark.parametrize("feats, trend", [
-    ({}, 1),                                   # данных о росте нет
-    ({"github_growth": 0.5}, 2),
-    ({"news_accel": 0.4}, 2),
-    ({"arxiv_growth": 1.2}, 3),
-    ({"news_accel": 1.0}, 3),
-])
-def test_estimate_trend(feats, trend):
-    assert stage2.estimate_trend(feats) == trend
+# Правила откалиброваны на разметке организаторов 17.09.2026 (прежняя лестница
+# давала MAE стадии 1,6 против 0,85 у константы); их граничные случаи —
+# в tests/test_stage_trend.py.
 
 
 # --------------------------------------------------------------------------

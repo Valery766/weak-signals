@@ -8,7 +8,9 @@ feedparser>=6.0
 numpy>=1.26
 pandas>=2.2
 scipy>=1.13
-scikit-learn>=1.5
+# Модели data/model/*.joblib записаны scikit-learn 1.9.1; на более старой ветке
+# распаковка pickle не гарантируется (InconsistentVersionWarning и хуже).
+scikit-learn>=1.9,<2
 joblib>=1.4
 SQLAlchemy>=2.0
 psycopg[binary]>=3.1

@@ -1,8 +1,10 @@
 """Дымовой тест для CI SourceCraft и локального запуска — без сети и без .env.
 
-Проверяет три вещи: пакет импортируется, модель этапа 1 загружается и
-воспроизводит качество на признаках обучающей выборки (порог из модели,
-точность не ниже 0,75 по ТЗ), API отвечает на служебные эндпоинты.
+Проверяет три вещи: пакет импортируется, обе модели (stage1 — рабочая, на
+обоих этапах; stage2 — вариант expert, альтернатива) загружаются и
+воспроизводят качество на признаках своей обучающей выборки (порог из модели,
+точность не ниже 0,75 по ТЗ), API отвечает на служебные эндпоинты и
+раскрывает обе модели, а кандидатов этапа 2 классифицирует stage1.
 
     WS_DATA_DIR=/tmp/ws-ci python tools/ci/smoke_test.py
 """
@@ -36,26 +38,53 @@ from ws.sources import registry  # noqa: E402,F401
 
 print(f"   ok, {time.time() - t0:.1f} с")
 
-step("модель этапа 1 на признаках обучающей выборки")
-m = Stage1Model.load(ROOT / "data/model/stage1.joblib")
-X, y, areas, rows = load_matrix(ROOT / "data/features/stage1.jsonl")
-assert X.shape[1] == len(m.names), f"признаков в файле {X.shape[1]}, в модели {len(m.names)} — переобучите модель"
-proba = m.pipeline.predict_proba(X)[:, 1]
-yhat = (proba >= m.threshold).astype(int)
-acc = float((yhat == y).mean())
-tp = int(((yhat == 1) & (y == 1)).sum())
-fp = int(((yhat == 1) & (y == 0)).sum())
-fn = int(((yhat == 0) & (y == 1)).sum())
-prec = tp / max(tp + fp, 1)
-rec = tp / max(tp + fn, 1)
-f1 = 2 * prec * rec / max(prec + rec, 1e-9)
-print(f"   строк {len(y)}, признаков {X.shape[1]}, порог {m.threshold}: "
-      f"accuracy {acc:.3f}, precision {prec:.3f}, recall {rec:.3f}, F1 {f1:.3f}")
-assert acc >= 0.75, f"точность на обучающей выборке {acc:.3f} ниже 0,75"
-pred = m.predict(rows[0]["features"])
-assert 0.0 <= pred.probability <= 1.0 and pred.predictors, "predict() не вернул объяснение"
-print(f"   пример: {rows[0]['name_en']!r} → P={pred.probability:.2f}, "
-      f"главный предиктор {pred.predictors[0]['feature']}")
+for key, model_file, features_file in (("stage1", "data/model/stage1.joblib", "data/features/stage1.jsonl"),
+                                       ("stage2", "data/model/stage2.joblib", "data/features/stage2.jsonl")):
+    step(f"модель {key} на признаках своей обучающей выборки")
+    m = Stage1Model.load(ROOT / model_file)
+    X, y, areas, rows = load_matrix(ROOT / features_file)
+    assert X.shape[1] == len(m.names), (f"{key}: признаков в файле {X.shape[1]}, в модели {len(m.names)} — "
+                                        "переобучите модель")
+    proba = m.pipeline.predict_proba(X)[:, 1]
+    yhat = (proba >= m.threshold).astype(int)
+    acc = float((yhat == y).mean())
+    tp = int(((yhat == 1) & (y == 1)).sum())
+    fp = int(((yhat == 1) & (y == 0)).sum())
+    fn = int(((yhat == 0) & (y == 1)).sum())
+    prec = tp / max(tp + fp, 1)
+    rec = tp / max(tp + fn, 1)
+    f1 = 2 * prec * rec / max(prec + rec, 1e-9)
+    print(f"   {model_file}: строк {len(y)}, признаков {X.shape[1]}, порог {m.threshold:.2f}: "
+          f"accuracy {acc:.3f}, precision {prec:.3f}, recall {rec:.3f}, F1 {f1:.3f}")
+    assert acc >= 0.75, f"{key}: точность на обучающей выборке {acc:.3f} ниже 0,75"
+    pred = m.predict(rows[0]["features"])
+    assert 0.0 <= pred.probability <= 1.0 and pred.predictors, "predict() не вернул объяснение"
+    print(f"   пример: {rows[0]['name_en']!r} → P={pred.probability:.2f}, "
+          f"главный предиктор {pred.predictors[0]['feature']}")
+
+step("комплектность поставки")
+# Эти файлы нужны организаторам, чтобы повторить проверку, и их легко забыть
+# зафиксировать: они появились последними. Свежий клон должен падать здесь,
+# а не на первом запуске predict_stage1.py.
+REQUIRED = [
+    "data/model/stage1.joblib", "data/model/stage2.joblib",
+    "data/model/stage1-metrics.json", "data/model/stage2-metrics.json",
+    "data/model/translate_prompt.txt", "data/dataset/query_terms.json",
+    "data/dataset/positives.jsonl", "data/dataset/negatives.jsonl",
+    "data/features/stage1.jsonl", "data/features/stage2.jsonl",
+]
+missing = [f for f in REQUIRED if not (ROOT / f).exists()]
+assert not missing, f"нет файлов поставки: {', '.join(missing)}"
+import hashlib  # noqa: E402
+
+import json as _json  # noqa: E402
+
+prompt = (ROOT / "data" / "model" / "translate_prompt.txt").read_text(encoding="utf-8").strip()
+meta = _json.loads((ROOT / "data" / "dataset" / "query_terms.json").read_text())
+sha = hashlib.sha256(prompt.encode()).hexdigest()
+assert meta.get("prompt_sha256") == sha, ("словарь терминов построен другим промптом перевода: "
+                                          f"{meta.get('prompt_sha256')} против {sha}")
+print(f"   {len(REQUIRED)} файлов на месте; словарь терминов и промпт — одна пара (sha256 {sha[:12]})")
 
 step("API без сети")
 from fastapi.testclient import TestClient  # noqa: E402
@@ -67,6 +96,22 @@ for path in ("/api/model", "/api/sources", "/"):
     r = client.get(path)
     assert r.status_code == 200, f"{path}: HTTP {r.status_code}"
     print(f"   {path}: 200, {len(r.content)} байт")
+mi = client.get("/api/model").json()
+for key in ("threshold", "coefficients", "models", "query_model"):
+    assert key in mi, f"/api/model: нет поля {key}"
+for key in ("stage1", "stage2"):
+    card = mi["models"][key]
+    assert card["загружена"] and card["threshold"] is not None, f"/api/model: модель {key} не загружена"
+    assert card["metrics"].get("вложенная_точность"), f"/api/model: у {key} нет вложенной точности"
+assert mi["query_model"] == "stage1", f"/api/query классифицирует не stage1: {mi['query_model']}"
+for key in ("stage1", "stage2"):
+    card = mi["models"][key]
+    assert card["metrics"]["вариант_подтверждён"], (
+        f"/api/model: в {card['file']} лежит не вариант «{card['variant']}» "
+        f"(отпечаток дал «{card['actual_variant']}»)")
+print(f"   модели: stage1 порог {mi['models']['stage1']['threshold']}, "
+      f"stage2 порог {mi['models']['stage2']['threshold']}, этап 2 → {mi['query_model']} "
+      f"({mi['models'][mi['query_model']]['role']})")
 
 step("здоровье сервиса")
 # В CI нет ключа Yandex AI Studio и не поднят пул воркеров (lifespan не запускается),
@@ -78,6 +123,10 @@ for key in ("status", "версия", "база", "модель", "llm", "зад
     assert key in h, f"/api/health: нет поля {key}"
 assert h["база"]["доступна"], f"база недоступна: {h['база']['ошибка']}"
 assert h["модель"]["файл_есть"], "файла модели этапа 1 нет"
+assert h["модель"]["этап2"]["файл_есть"], "файла модели-альтернативы (stage2.joblib) нет"
+assert h["модель"]["для_запросов"] == "stage1", f"этап 2 классифицирует {h['модель']['для_запросов']}"
+for w in h["модель"]["предупреждения"]:
+    print(f"   предупреждение: {w}")
 print(f"   /api/health: {r.status_code}, статус {h['status']}, версия {h['версия']}, "
       f"база {h['база']['движок']}, воркеров {h['задания']['воркеров']}")
 

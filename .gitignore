@@ -23,3 +23,6 @@ web/dist/
 .DS_Store
 tools/screenshots/node_modules/
 tools/screenshots/out/
+# служебные каталоги редакторов
+.claude/
+**/.claude/

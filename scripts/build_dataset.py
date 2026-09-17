@@ -7,6 +7,17 @@
 Выход: data/dataset/positives.jsonl  (100 строк, label=1)
        data/dataset/README.md        (сводка по областям/стадиям/трендам/доменам)
 
+Поисковые термины (query_en). С 17.09.2026 query_en — не ручной перевод, а
+термин, который YandexGPT строит из русского названия по промпту
+data/model/translate_prompt.txt (вариант inference_v3; ровно так термин
+получает scripts/predict_stage1.py на проверке организаторов). Термины лежат
+в data/dataset/terms_inference_v3.json ({id: термин}) — построены
+scripts/build_terms_inference.py и приняты его режимом --adopt (он же пишет
+словарь data/dataset/query_terms.json и query_en у негативов). При пересборке
+query_en берётся из этого файла, ручной термин из таблицы EN ниже сохраняется
+в query_en_v1, а query_source = «inference_v3». Если id нет в файле терминов,
+сборка падает: вернуть ручные термины молча нельзя, на них модель не обучена.
+
 Запуск: .venv/bin/python scripts/build_dataset.py
 """
 from __future__ import annotations
@@ -33,10 +44,14 @@ XLSX = Path(
 OUT_DIR = ROOT / "data" / "dataset"
 OUT_POS = OUT_DIR / "positives.jsonl"
 OUT_README = OUT_DIR / "README.md"
+# Принятый набор терминов (см. докстринг): query_en ← термин, query_source ← имя набора.
+TERMS_FILE = OUT_DIR / "terms_inference_v3.json"
+QUERY_SOURCE = TERMS_FILE.stem.removeprefix("terms_")
 
 # ---------------------------------------------------------------------------
 # Английские названия: name_en — точный термин, которым технологию называют
-# в TechCrunch/arXiv/отраслевой прессе; query_en — короткий поисковый запрос (<=4 слов).
+# в TechCrunch/arXiv/отраслевой прессе; второй элемент — прежний ручной поисковый
+# запрос (<=4 слов), сейчас он пишется в query_en_v1, а query_en берётся из TERMS_FILE.
 # ---------------------------------------------------------------------------
 EN: dict[int, tuple[str, str]] = {
     1: ("Quantum-inspired LLM compression for edge hardware", "quantum-inspired model compression"),
@@ -249,6 +264,7 @@ def split_companies(raw: str) -> list[str]:
 def build() -> list[dict]:
     wb = openpyxl.load_workbook(XLSX, data_only=True)
     ws = wb[wb.sheetnames[0]]
+    terms = json.loads(TERMS_FILE.read_text(encoding="utf-8"))
     rows = []
     for r in range(3, ws.max_row + 1):
         num = ws.cell(r, 2).value
@@ -260,13 +276,19 @@ def build() -> list[dict]:
         trend_raw = str(ws.cell(r, 8).value or "").strip()
         stage, s_pts, s_avg, s_all = norm_stage(stage_raw)
         trend, t_pts = norm_trend(trend_raw)
-        name_en, query_en = EN.get(sid, (name, name))
+        name_en, query_en_v1 = EN.get(sid, (name, name))
+        rid = f"pos-{sid:03d}"
+        if not str(terms.get(rid, "")).strip():
+            sys.exit(f"ОШИБКА: в {TERMS_FILE.name} нет термина для {rid} — постройте термины "
+                     f"scripts/build_terms_inference.py и примите их (--adopt)")
         rows.append(
             {
-                "id": f"pos-{sid:03d}",
+                "id": rid,
                 "name": name,
                 "name_en": name_en,
-                "query_en": query_en,
+                "query_en": str(terms[rid]).strip(),
+                "query_en_v1": query_en_v1,
+                "query_source": QUERY_SOURCE,
                 "name_ru": name,
                 "area": str(ws.cell(r, 4).value or "").strip(),
                 "companies": split_companies(ws.cell(r, 5).value),

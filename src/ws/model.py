@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from dataclasses import dataclass
 from pathlib import Path
@@ -23,6 +24,112 @@ from sklearn.preprocessing import StandardScaler
 from .features import FEATURE_RU, feature_names, to_vector
 
 MODEL_DIR = Path(__file__).resolve().parents[2] / "data" / "model"
+FEATURES_DIR = MODEL_DIR.parent / "features"
+
+# Рабочая модель одна — stage1.joblib: оба этапа получают на вход термины
+# одного стиля (короткое английское название, которое выписала LLM), поэтому
+# и модель у них одна (docs/methodology.md, §4):
+#   этап 1 — проверка организаторов: русское описание → YandexGPT
+#            (промпт v3) → короткий термин → признаки → модель;
+#   этап 2 — свободный запрос: LLM выписывает из документов короткие
+#            английские названия кандидатов → признаки → та же модель.
+# stage2.joblib — вариант expert (ручные канонические термины). 17.09.2026
+# он был моделью этапа 2; сравнение на одних кандидатах и признаках показало,
+# что stage1 не хуже (см. checks у карточки), поэтому файл оставлен только
+# как воспроизводимая альтернатива: WS_QUERY_MODEL=stage2 или
+# scripts/demo_query.py --model data/model/stage2.joblib.
+STAGE1_MODEL_PATH = MODEL_DIR / "stage1.joblib"
+STAGE2_MODEL_PATH = MODEL_DIR / "stage2.joblib"
+STAGE1_FEATURES_PATH = FEATURES_DIR / "stage1.jsonl"
+STAGE2_FEATURES_PATH = FEATURES_DIR / "stage2.jsonl"
+
+# Паспорта моделей для /api/model, /api/health, model_log и отчётов.
+# variant — какой из вариантов переобучения 17.09.2026 должен лежать в файле;
+# проверяется отпечатком коэффициентов (FINGERPRINTS ниже), метрики берутся
+# из data/model/stage1-metrics.json и stage2-metrics.json, вложенная точность —
+# из NESTED_ACCURACY. checks — проверки из отчётов 17.09.2026, которые нельзя
+# пересчитать без сети.
+MODEL_CARDS = {
+    "stage1": {
+        "key": "stage1",
+        "name": "LogReg stage1 (короткие англ. термины LLM, промпт v3)",
+        "file": "data/model/stage1.joblib",
+        "features": "data/features/stage1.jsonl",
+        "variant": "inference_v3",
+        "role": "рабочая: оба этапа",
+        "terms_style": "короткие английские термины, которые выписывает LLM: на обучении — YandexGPT "
+                       "из русского описания по промпту data/model/translate_prompt.txt (паре к этой "
+                       "модели; копия — data/model/checks/translate_prompt_v3.txt), на этапе 2 — имена "
+                       "кандидатов, извлечённые из документов",
+        "used_for": "этап 1 (проверка организаторов scripts/predict_stage1.py, /api/classify) и "
+                    "этап 2 (/api/query, scripts/demo_query.py)",
+        "report": "docs/model-report.md",
+        "train_cmd": ".venv/bin/python scripts/train_stage1.py",
+        "live_terms": "8 из 10",
+        "checks": {
+            "recall_на_100_сигналах_организаторов": 0.99,
+            "recall_без_кэша_LLM": 0.97,
+            "доля_ложных_сигналов_на_156_негативах": 0.083,
+            "доля_ложных_сигналов_OOF": 0.122,
+            "этап2_против_stage2": "на одних кандидатах и признаках (прогоны 17.09.2026): AUC «ранние "
+                                   "против общих и зрелых» 0,858 и 0,893 против 0,796 и 0,750 у stage2; "
+                                   "состав ТОП при равной длине совпадает",
+            "источник": "docs/agent-reports/2026-09-17-terms-retrain.md, §3.2 (inference_v3 · prompt3); "
+                        "docs/agent-reports/2026-09-17-dual-model-final.md",
+            "оговорка": "пара «модель + промпт v3» хрупкая: с прежним промптом доля ложных сигналов 0,41",
+        },
+    },
+    "stage2": {
+        "key": "stage2",
+        "name": "LogReg stage2 (ручные канонические термины, вариант expert)",
+        "file": "data/model/stage2.joblib",
+        "features": "data/features/stage2.jsonl",
+        "variant": "expert",
+        "role": "альтернатива: по умолчанию не используется",
+        "terms_style": "короткие канонические английские термины 2–4 слова, выписанные вручную по "
+                       "единым правилам для обоих классов (data/dataset/terms_expert.json)",
+        "used_for": "воспроизведение сравнения моделей: WS_QUERY_MODEL=stage2 или "
+                    "scripts/demo_query.py --model data/model/stage2.joblib",
+        "report": "data/model/stage2-report.md",
+        "train_cmd": ".venv/bin/python scripts/train_stage1.py --features data/features/stage2.jsonl "
+                     "--model-out data/model/stage2.joblib --report-out data/model/stage2-report.md "
+                     "--metrics-out data/model/stage2-metrics.json",
+        "live_terms": "10 из 10",
+        "checks": {
+            "живые_термины": "agentic payments 0,93, vision language action model 0,79; "
+                             "federated learning 0,001, blockchain 0,003",
+            "почему_не_рабочая": "на одних кандидатах и признаках хуже разделяет ранние сигналы и "
+                                 "общие понятия (AUC 0,485 и 0,250 против 0,606 и 0,625 у stage1), "
+                                 "сводная AUC «ранние против общих и зрелых» ниже в обоих направлениях",
+            "источник": "docs/agent-reports/2026-09-17-stage2-model.md (прогоны), "
+                        "docs/agent-reports/2026-09-17-dual-model-final.md (решение)",
+            "оговорка": "через перевод русских описаний YandexGPT непригодна: с прежним промптом "
+                        "доля ложных сигналов 0,48 — длинные термины дают пустые ряды",
+        },
+    },
+}
+
+# Точность при вложенном подборе порога (порог выбирается внутри каждого
+# внешнего фолда CV, а не на тех же out-of-fold вероятностях) — замер
+# проверяющего методологии 17.09.2026 по вариантам терминов. Точность из
+# *-metrics.json («cv_at_threshold») этим способом не считалась и завышена.
+NESTED_ACCURACY = {
+    "current": 0.824,
+    "inference": 0.827,
+    "inference_v3": 0.840,
+    "expert": 0.844,
+}
+
+# Отпечатки обученных вариантов (Stage1Model.fingerprint). По ним /api/model и
+# /api/health отвечают, какой вариант реально лежит в файле модели, не храня
+# рядом вторую копию joblib. Отпечатки вариантов current и inference оставлены,
+# чтобы старая модель, случайно вернувшаяся в файл, была названа по имени.
+FINGERPRINTS = {
+    "a6bf9066d8d695a7": "inference_v3",   # data/model/stage1.joblib, порог 0,48
+    "9f2216aa945bf681": "expert",         # data/model/stage2.joblib, порог 0,36
+    "53bd3e5a6a83c414": "current",        # ручные query_en, порог 0,51 (до 17.09.2026)
+    "0a05e96d2acd6343": "inference",      # термины по прежнему промпту, порог 0,59
+}
 
 
 def make_logreg(C: float = 0.15) -> Pipeline:
@@ -118,6 +225,22 @@ class Stage1Model:
         rows = [{"feature": n, "ru": FEATURE_RU.get(n, n), "coef": round(float(c), 4)}
                 for n, c in zip(self.names, clf.coef_[0])]
         return sorted(rows, key=lambda r: -abs(r["coef"]))
+
+    def fingerprint(self) -> str:
+        """Отпечаток обученной модели: порог, коэффициенты, сдвиг и среднее
+        стандартизации, округлённые до 6 знаков. По нему /api/model и
+        /api/health проверяют, что в файле лежит та самая модель, метрики
+        которой показаны (FINGERPRINTS), — без второй копии файла рядом."""
+        clf: LogisticRegression = self.pipeline.named_steps["clf"]
+        scaler: StandardScaler = self.pipeline.named_steps["scale"]
+        payload = json.dumps({
+            "threshold": round(float(self.threshold), 6),
+            "names": list(self.names),
+            "coef": [round(float(c), 6) for c in clf.coef_[0]],
+            "intercept": round(float(clf.intercept_[0]), 6),
+            "mean": [round(float(m), 6) for m in scaler.mean_],
+        }, ensure_ascii=False, sort_keys=True)
+        return hashlib.sha256(payload.encode()).hexdigest()[:16]
 
 
 def load_matrix(path: Path) -> tuple[np.ndarray, np.ndarray, list[str], list[dict]]:

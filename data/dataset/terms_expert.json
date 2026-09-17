@@ -1,0 +1,1026 @@
+{
+  "pos-001": {
+    "term": "quantum-inspired compression",
+    "why": "так Multiverse/пресса называют сжатие LLM тензорными сетями; альтернатива «tensor network compression»"
+  },
+  "pos-002": {
+    "term": "AI agent identity",
+    "why": "устойчивое имя категории agent IAM (Keycard, Cyata)"
+  },
+  "pos-003": {
+    "term": "AI red teaming",
+    "why": "каноническое название практики; «continuous» — маркетинговый модификатор"
+  },
+  "pos-004": {
+    "term": "MCP security",
+    "why": "имя сегмента (mcp-scan, Cisco mcp-scanner); альтернатива «tool poisoning»"
+  },
+  "pos-005": {
+    "term": "AI surrogate model",
+    "why": "ядро категории — ИИ-суррогаты физики (Neural Concept); альтернатива «text-to-CAD»"
+  },
+  "pos-006": {
+    "term": "agentic procurement",
+    "why": "термин 2025–2026 для агентов закупок"
+  },
+  "pos-007": {
+    "term": "predictive cooling",
+    "why": "упреждающее охлаждение ЦОД по прогнозу нагрузки"
+  },
+  "pos-008": {
+    "term": "neuromorphic chip",
+    "why": "каноническое название класса"
+  },
+  "pos-009": {
+    "term": "optical circuit switching",
+    "why": "каноническое название (OCS)"
+  },
+  "pos-010": {
+    "term": "KV cache offloading",
+    "why": "так пишут NVIDIA, LMCache, SiliconANGLE"
+  },
+  "pos-011": {
+    "term": "robot app store",
+    "why": "так называют UniStore и OpenMind"
+  },
+  "pos-012": {
+    "term": "quadruped inspection robot",
+    "why": "класс инспекционных квадропедов"
+  },
+  "pos-013": {
+    "term": "physical AI safety",
+    "why": "формулировка NVIDIA Halos и отраслевых медиа"
+  },
+  "pos-014": {
+    "term": "teleoperation data",
+    "why": "так называют рынок данных телеопераций в TechCrunch и препринтах"
+  },
+  "pos-015": {
+    "term": "injection attack detection",
+    "why": "термин IDV-индустрии и CEN TS 18099"
+  },
+  "pos-016": {
+    "term": "AI microcontroller",
+    "why": "так вендоры называют MCU со встроенным NPU"
+  },
+  "pos-017": {
+    "term": "event-based vision",
+    "why": "каноническое название направления событийных сенсоров"
+  },
+  "pos-018": {
+    "term": "orbital edge computing",
+    "why": "устоявшийся термин (с препринта 2020 г.)"
+  },
+  "pos-019": {
+    "term": "federated AI",
+    "why": "так Flower Labs называет продуктовое федеративное обучение"
+  },
+  "pos-020": {
+    "term": "LLM firewall",
+    "why": "название категории, использованное в ТЗ-описании"
+  },
+  "pos-021": {
+    "term": "prompt injection defense",
+    "why": "класс решений; «self-healing» — слоган одного стартапа"
+  },
+  "pos-022": {
+    "term": "AI Act compliance",
+    "why": "так называют автоматизацию соответствия EU AI Act"
+  },
+  "pos-023": {
+    "term": "differentially private synthetic data",
+    "why": "канонический научный термин (NIST)"
+  },
+  "pos-024": {
+    "term": "confidential inference",
+    "why": "термин Anthropic, Tinfoil, Phala"
+  },
+  "pos-025": {
+    "term": "LLM watermarking",
+    "why": "основное название в arXiv и прессе"
+  },
+  "pos-026": {
+    "term": "robotics foundation model",
+    "why": "каноническое название класса моделей"
+  },
+  "pos-027": {
+    "term": "zero-shot anomaly detection",
+    "why": "инспекция без разметки дефектов по текстовому промпту (WinCLIP, AnomalyCLIP)"
+  },
+  "pos-028": {
+    "term": "AI mineral exploration",
+    "why": "так пресса называет ИИ-поиск руды (GeologicAI, Earth AI, KoBold)"
+  },
+  "pos-029": {
+    "term": "industrial AI agent",
+    "why": "термин Siemens и отраслевых медиа для агентов в OT"
+  },
+  "pos-030": {
+    "term": "autonomous welding",
+    "why": "так называют сварку без программирования (Path, Novarc)"
+  },
+  "pos-031": {
+    "term": "BESS trading",
+    "why": "автоматическая торговля накопителями на рынках энергии"
+  },
+  "pos-032": {
+    "term": "wafer-scale chip",
+    "why": "класс Cerebras; 3D-стек — его продолжение"
+  },
+  "pos-033": {
+    "term": "AI compiler",
+    "why": "название категории (Luminal, Brium, Modular)"
+  },
+  "pos-034": {
+    "term": "nuclear-powered data center",
+    "why": "так пресса называет ЦОД на SMR"
+  },
+  "pos-035": {
+    "term": "air-gapped AI",
+    "why": "запуск ИИ в полностью отключённом контуре"
+  },
+  "pos-036": {
+    "term": "dexterous robotic hand",
+    "why": "каноническое название компонента"
+  },
+  "pos-037": {
+    "term": "swarm robotics",
+    "why": "каноническое название направления"
+  },
+  "pos-038": {
+    "term": "VLA inference",
+    "why": "инференс VLA-моделей на борту; альтернатива «robotics AI chip»"
+  },
+  "pos-039": {
+    "term": "AI debt collection",
+    "why": "так пишут TechCrunch и YC о голосовых агентах взыскания"
+  },
+  "pos-040": {
+    "term": "AI-native core banking",
+    "why": "формулировка Maximum, Rekord и финтех-прессы"
+  },
+  "pos-041": {
+    "term": "on-chain credit scoring",
+    "why": "устоявшийся термин DeFi-кредита"
+  },
+  "pos-042": {
+    "term": "local currency stablecoin",
+    "why": "формулировка CGAP и крипто-медиа"
+  },
+  "pos-043": {
+    "term": "federated fraud detection",
+    "why": "федеративные модели антифрода/AML между банками"
+  },
+  "pos-044": {
+    "term": "analog AI chip",
+    "why": "так пресса называет Mythic и EnCharge"
+  },
+  "pos-045": {
+    "term": "neuromorphic IP",
+    "why": "лицензируемые нейроморфные IP-ядра в EDA-потоках"
+  },
+  "pos-046": {
+    "term": "edge AI orchestration",
+    "why": "название категории (ZEDEDA, Kamiwaza)"
+  },
+  "pos-047": {
+    "term": "optical processing unit",
+    "why": "класс OPU/OTPU (Neurophos, OLIX)"
+  },
+  "pos-048": {
+    "term": "machine unlearning",
+    "why": "каноническое название"
+  },
+  "pos-049": {
+    "term": "mechanistic interpretability",
+    "why": "дисциплина, на которой строятся такие защиты (Goodfire, Anthropic)"
+  },
+  "pos-050": {
+    "term": "Web Bot Auth",
+    "why": "имя самого протокола IETF/Cloudflare"
+  },
+  "pos-051": {
+    "term": "model signing",
+    "why": "OpenSSF/Sigstore model signing; альтернатива «AI-BOM»"
+  },
+  "pos-052": {
+    "term": "chain-of-thought monitoring",
+    "why": "термин Apollo Research, OpenAI, UK AISI"
+  },
+  "pos-053": {
+    "term": "time series foundation model",
+    "why": "каноническое название класса (TimeGPT, Chronos)"
+  },
+  "pos-054": {
+    "term": "acoustic condition monitoring",
+    "why": "отраслевое название акустической диагностики"
+  },
+  "pos-055": {
+    "term": "AI process control",
+    "why": "формулировка Tignis и полупроводниковых медиа"
+  },
+  "pos-056": {
+    "term": "collaborative inference",
+    "why": "термин arXiv для разделения инференса между устройством, edge и облаком"
+  },
+  "pos-057": {
+    "term": "CXL memory pooling",
+    "why": "так называют пулы памяти CXL"
+  },
+  "pos-058": {
+    "term": "decentralized inference",
+    "why": "так называют сети распределённого инференса"
+  },
+  "pos-059": {
+    "term": "orbital data center",
+    "why": "название класса (Starcloud, Suncatcher)"
+  },
+  "pos-060": {
+    "term": "photonic computing",
+    "why": "название направления (Lightmatter, OLIX)"
+  },
+  "pos-061": {
+    "term": "low-cost AUV",
+    "why": "сдвиг к дешёвым массовым подводным аппаратам"
+  },
+  "pos-062": {
+    "term": "robot insurance",
+    "why": "так называют страхование роботов"
+  },
+  "pos-063": {
+    "term": "tactile VLA",
+    "why": "препринты Tactile-VLA / VTLA 2025–2026"
+  },
+  "pos-064": {
+    "term": "egocentric human video",
+    "why": "формулировка препринтов human-to-robot (EgoMimic, EgoVLA)"
+  },
+  "pos-065": {
+    "term": "purpose-bound money",
+    "why": "официальный термин MAS"
+  },
+  "pos-066": {
+    "term": "AI compliance agent",
+    "why": "так называют агентов KYC/AML (Sphinx)"
+  },
+  "pos-067": {
+    "term": "x402 protocol",
+    "why": "протокол HTTP 402 для машинных платежей; альтернатива «machine payments»"
+  },
+  "pos-068": {
+    "term": "zero-knowledge KYC",
+    "why": "так называют zk-KYC"
+  },
+  "pos-069": {
+    "term": "agentic payments",
+    "why": "название категории протоколов AP2/ACP/x402"
+  },
+  "pos-070": {
+    "term": "AI liability insurance",
+    "why": "так называют полисы AIUC, Armilla"
+  },
+  "pos-071": {
+    "term": "tokenized collateral",
+    "why": "термин пилота CFTC и Kinexys"
+  },
+  "pos-072": {
+    "term": "on-device agent",
+    "why": "агенты, исполняемые локально на NPU"
+  },
+  "pos-073": {
+    "term": "on-device fine-tuning",
+    "why": "устоявшийся термин arXiv"
+  },
+  "pos-074": {
+    "term": "local-first AI",
+    "why": "так называют локальные рантаймы как альтернативу облаку"
+  },
+  "pos-075": {
+    "term": "hybrid inference",
+    "why": "маршрутизация между устройством и облаком"
+  },
+  "pos-076": {
+    "term": "memory poisoning",
+    "why": "термин OWASP Agentic и препринтов"
+  },
+  "pos-077": {
+    "term": "LLM backdoor detection",
+    "why": "формулировка Microsoft и arXiv"
+  },
+  "pos-078": {
+    "term": "PLC code generation",
+    "why": "формулировка препринтов LLM4PLC, Agents4PLC"
+  },
+  "pos-079": {
+    "term": "P&ID generation",
+    "why": "генерация схем P&ID (DEXPI)"
+  },
+  "pos-080": {
+    "term": "neuromorphic microcontroller",
+    "why": "так Innatera называет свой класс чипов"
+  },
+  "pos-081": {
+    "term": "industrial reinforcement learning",
+    "why": "RL на реальных контроллерах"
+  },
+  "pos-082": {
+    "term": "cross-silo federated learning",
+    "why": "канонический термин для FL между организациями"
+  },
+  "pos-083": {
+    "term": "3D compute-in-memory",
+    "why": "3DIMC d-Matrix и препринты"
+  },
+  "pos-084": {
+    "term": "analog in-memory computing",
+    "why": "каноническое название"
+  },
+  "pos-085": {
+    "term": "microfluidic cooling",
+    "why": "так называют охлаждение каналами в кремнии"
+  },
+  "pos-086": {
+    "term": "agentic AI chip",
+    "why": "так позиционируют SN50 и Euclyd"
+  },
+  "pos-087": {
+    "term": "superconducting computing",
+    "why": "каноническое название направления"
+  },
+  "pos-088": {
+    "term": "zero-shot sim-to-real",
+    "why": "формулировка arXiv и Ai2"
+  },
+  "pos-089": {
+    "term": "shape-shifting robot",
+    "why": "класс, к которому пресса относит soft robotic cells morph"
+  },
+  "pos-090": {
+    "term": "medical microrobot",
+    "why": "каноническое название"
+  },
+  "pos-091": {
+    "term": "know your agent",
+    "why": "название концепции KYA"
+  },
+  "pos-092": {
+    "term": "LLM trading agent",
+    "why": "формулировка TraderBench, StockBench"
+  },
+  "pos-093": {
+    "term": "deposit token",
+    "why": "термин банков и BIS"
+  },
+  "pos-094": {
+    "term": "confidential edge AI",
+    "why": "конфиденциальные вычисления на слабых edge-устройствах (Phala)"
+  },
+  "pos-095": {
+    "term": "in-sensor computing",
+    "why": "устоявшийся термин Nature Electronics"
+  },
+  "pos-096": {
+    "term": "on-device speculative decoding",
+    "why": "спекулятивный декодинг на смартфоне"
+  },
+  "pos-097": {
+    "term": "biohybrid actuator",
+    "why": "каноническое название"
+  },
+  "pos-098": {
+    "term": "self-healing electronic skin",
+    "why": "устоявшийся термин материаловедения"
+  },
+  "pos-099": {
+    "term": "HASEL actuator",
+    "why": "каноническое название электрогидравлических мышц"
+  },
+  "pos-100": {
+    "term": "PQC migration",
+    "why": "так называют переход на постквантовую криптографию (Europol QSFF)"
+  },
+  "neg-edge-001": {
+    "term": "Wi-Fi 6",
+    "why": "каноническое название стандарта"
+  },
+  "neg-edge-002": {
+    "term": "Bluetooth Low Energy",
+    "why": "каноническое название"
+  },
+  "neg-edge-003": {
+    "term": "Raspberry Pi",
+    "why": "строка о самой платформе"
+  },
+  "neg-edge-004": {
+    "term": "NVIDIA Jetson",
+    "why": "строка о самой линейке модулей"
+  },
+  "neg-edge-005": {
+    "term": "TensorFlow Lite",
+    "why": "строка о самом рантайме"
+  },
+  "neg-edge-006": {
+    "term": "ONNX Runtime",
+    "why": "строка о самом рантайме"
+  },
+  "neg-edge-007": {
+    "term": "5G NR",
+    "why": "каноническое название"
+  },
+  "neg-edge-008": {
+    "term": "MQTT protocol",
+    "why": "устойчивое словосочетание"
+  },
+  "neg-edge-009": {
+    "term": "edge computing",
+    "why": "общий термин"
+  },
+  "neg-edge-010": {
+    "term": "tiny machine learning",
+    "why": "полная форма TinyML (одно слово запрещено правилом 2–4)"
+  },
+  "neg-edge-011": {
+    "term": "post-training quantization",
+    "why": "каноническое название класса (INT8 PTQ)"
+  },
+  "neg-edge-012": {
+    "term": "knowledge distillation",
+    "why": "каноническое название"
+  },
+  "neg-edge-013": {
+    "term": "Apple Neural Engine",
+    "why": "строка о самом продукте"
+  },
+  "neg-edge-014": {
+    "term": "Hexagon NPU",
+    "why": "строка о самой линейке NPU"
+  },
+  "neg-edge-015": {
+    "term": "AI PC",
+    "why": "каноническое название"
+  },
+  "neg-edge-016": {
+    "term": "smart speaker",
+    "why": "каноническое название устройства"
+  },
+  "neg-edge-017": {
+    "term": "industrial IoT gateway",
+    "why": "каноническое название"
+  },
+  "neg-edge-018": {
+    "term": "edge Kubernetes",
+    "why": "так называют K3s/KubeEdge-развёртывания"
+  },
+  "neg-edge-019": {
+    "term": "over-the-air update",
+    "why": "каноническое название"
+  },
+  "neg-edge-020": {
+    "term": "RISC-V processor",
+    "why": "устойчивое словосочетание"
+  },
+  "neg-edge-021": {
+    "term": "digital twin",
+    "why": "общий термин"
+  },
+  "neg-edge-022": {
+    "term": "federated learning",
+    "why": "каноническое название метода"
+  },
+  "neg-edge-023": {
+    "term": "FPGA acceleration",
+    "why": "устойчивое словосочетание"
+  },
+  "neg-edge-024": {
+    "term": "MEMS sensor",
+    "why": "каноническое название"
+  },
+  "neg-edge-025": {
+    "term": "LoRaWAN network",
+    "why": "устойчивое словосочетание"
+  },
+  "neg-edge-026": {
+    "term": "intelligent edge",
+    "why": "маркетинговый термин"
+  },
+  "neg-ai-sec-001": {
+    "term": "web application firewall",
+    "why": "каноническое название"
+  },
+  "neg-ai-sec-002": {
+    "term": "SIEM platform",
+    "why": "устойчивое словосочетание"
+  },
+  "neg-ai-sec-003": {
+    "term": "endpoint detection and response",
+    "why": "каноническое название EDR"
+  },
+  "neg-ai-sec-004": {
+    "term": "TLS 1.3",
+    "why": "каноническое название"
+  },
+  "neg-ai-sec-005": {
+    "term": "ISO 27001",
+    "why": "каноническое название"
+  },
+  "neg-ai-sec-006": {
+    "term": "NIST AI RMF",
+    "why": "каноническое сокращение"
+  },
+  "neg-ai-sec-007": {
+    "term": "OWASP LLM Top 10",
+    "why": "так называют список в прессе"
+  },
+  "neg-ai-sec-008": {
+    "term": "adversarial examples",
+    "why": "каноническое название"
+  },
+  "neg-ai-sec-009": {
+    "term": "differential privacy",
+    "why": "каноническое название"
+  },
+  "neg-ai-sec-010": {
+    "term": "homomorphic encryption",
+    "why": "каноническое название"
+  },
+  "neg-ai-sec-011": {
+    "term": "learning from human feedback",
+    "why": "ядро названия RLHF, ловит полную форму"
+  },
+  "neg-ai-sec-012": {
+    "term": "content moderation",
+    "why": "каноническое название"
+  },
+  "neg-ai-sec-013": {
+    "term": "deepfake detection",
+    "why": "каноническое название"
+  },
+  "neg-ai-sec-014": {
+    "term": "zero trust architecture",
+    "why": "каноническое название"
+  },
+  "neg-ai-sec-015": {
+    "term": "responsible AI",
+    "why": "общий термин"
+  },
+  "neg-ai-sec-016": {
+    "term": "prompt engineering",
+    "why": "каноническое название"
+  },
+  "neg-ai-sec-017": {
+    "term": "multi-factor authentication",
+    "why": "каноническое название"
+  },
+  "neg-ai-sec-018": {
+    "term": "penetration testing",
+    "why": "каноническое название"
+  },
+  "neg-ai-sec-019": {
+    "term": "bug bounty program",
+    "why": "устойчивое словосочетание"
+  },
+  "neg-ai-sec-020": {
+    "term": "model card",
+    "why": "каноническое название"
+  },
+  "neg-ai-sec-021": {
+    "term": "data loss prevention",
+    "why": "каноническое название"
+  },
+  "neg-ai-sec-022": {
+    "term": "AI security",
+    "why": "общий термин"
+  },
+  "neg-ai-sec-023": {
+    "term": "GDPR compliance",
+    "why": "устойчивое словосочетание"
+  },
+  "neg-ai-sec-024": {
+    "term": "Intel SGX",
+    "why": "строка о самой технологии Intel"
+  },
+  "neg-ai-sec-025": {
+    "term": "LLM guardrails",
+    "why": "название класса библиотек"
+  },
+  "neg-ai-sec-026": {
+    "term": "AI ethics board",
+    "why": "каноническое название"
+  },
+  "neg-ind-001": {
+    "term": "predictive maintenance",
+    "why": "каноническое название"
+  },
+  "neg-ind-002": {
+    "term": "automated visual inspection",
+    "why": "каноническое название класса"
+  },
+  "neg-ind-003": {
+    "term": "manufacturing execution system",
+    "why": "каноническое название MES"
+  },
+  "neg-ind-004": {
+    "term": "SCADA system",
+    "why": "устойчивое словосочетание"
+  },
+  "neg-ind-005": {
+    "term": "programmable logic controller",
+    "why": "каноническое название ПЛК"
+  },
+  "neg-ind-006": {
+    "term": "OPC UA",
+    "why": "каноническое название"
+  },
+  "neg-ind-007": {
+    "term": "ISA-95 standard",
+    "why": "устойчивое словосочетание"
+  },
+  "neg-ind-008": {
+    "term": "robotic process automation",
+    "why": "каноническое название RPA"
+  },
+  "neg-ind-009": {
+    "term": "manufacturing digital twin",
+    "why": "устойчивое словосочетание"
+  },
+  "neg-ind-010": {
+    "term": "Industry 4.0",
+    "why": "каноническое название"
+  },
+  "neg-ind-011": {
+    "term": "AR remote assistance",
+    "why": "название класса решений"
+  },
+  "neg-ind-012": {
+    "term": "industrial internet of things",
+    "why": "полное название IIoT"
+  },
+  "neg-ind-013": {
+    "term": "overall equipment effectiveness",
+    "why": "каноническое название OEE"
+  },
+  "neg-ind-014": {
+    "term": "model predictive control",
+    "why": "каноническое название MPC"
+  },
+  "neg-ind-015": {
+    "term": "machine learning",
+    "why": "общий термин"
+  },
+  "neg-ind-016": {
+    "term": "energy monitoring system",
+    "why": "устойчивое словосочетание"
+  },
+  "neg-ind-017": {
+    "term": "enterprise resource planning",
+    "why": "полное название ERP"
+  },
+  "neg-ind-018": {
+    "term": "hyperautomation platform",
+    "why": "устойчивое словосочетание (одно слово запрещено правилом 2–4)"
+  },
+  "neg-ind-019": {
+    "term": "PPE detection",
+    "why": "каноническое название задачи"
+  },
+  "neg-ind-020": {
+    "term": "demand forecasting",
+    "why": "каноническое название"
+  },
+  "neg-ind-021": {
+    "term": "ARIMA model",
+    "why": "устойчивое словосочетание"
+  },
+  "neg-ind-022": {
+    "term": "expert system",
+    "why": "каноническое название"
+  },
+  "neg-ind-023": {
+    "term": "documentation generation",
+    "why": "генерация техдокументации"
+  },
+  "neg-ind-024": {
+    "term": "industrial IoT platform",
+    "why": "класс MindSphere/Predix"
+  },
+  "neg-ind-025": {
+    "term": "edge analytics",
+    "why": "каноническое название"
+  },
+  "neg-ind-026": {
+    "term": "laboratory information management system",
+    "why": "каноническое название LIMS"
+  },
+  "neg-inf-001": {
+    "term": "Kubernetes cluster",
+    "why": "устойчивое словосочетание (одно слово запрещено правилом 2–4)"
+  },
+  "neg-inf-002": {
+    "term": "Docker container",
+    "why": "каноническое название"
+  },
+  "neg-inf-003": {
+    "term": "NVIDIA H100",
+    "why": "строка о самом GPU"
+  },
+  "neg-inf-004": {
+    "term": "high bandwidth memory",
+    "why": "каноническое название HBM"
+  },
+  "neg-inf-005": {
+    "term": "InfiniBand network",
+    "why": "устойчивое словосочетание"
+  },
+  "neg-inf-006": {
+    "term": "NVLink interconnect",
+    "why": "устойчивое словосочетание"
+  },
+  "neg-inf-007": {
+    "term": "Open Neural Network Exchange",
+    "why": "полное название формата ONNX"
+  },
+  "neg-inf-008": {
+    "term": "MLflow Tracking",
+    "why": "официальное имя компонента"
+  },
+  "neg-inf-009": {
+    "term": "Kubeflow Pipelines",
+    "why": "основной компонент Kubeflow"
+  },
+  "neg-inf-010": {
+    "term": "vector database",
+    "why": "каноническое название"
+  },
+  "neg-inf-011": {
+    "term": "retrieval-augmented generation",
+    "why": "каноническое название RAG"
+  },
+  "neg-inf-012": {
+    "term": "transformer model",
+    "why": "каноническое название"
+  },
+  "neg-inf-013": {
+    "term": "mixture of experts",
+    "why": "каноническое название MoE"
+  },
+  "neg-inf-014": {
+    "term": "direct liquid cooling",
+    "why": "каноническое название"
+  },
+  "neg-inf-015": {
+    "term": "serverless computing",
+    "why": "каноническое название"
+  },
+  "neg-inf-016": {
+    "term": "machine learning operations",
+    "why": "полная форма MLOps"
+  },
+  "neg-inf-017": {
+    "term": "quantum computing",
+    "why": "общий термин"
+  },
+  "neg-inf-018": {
+    "term": "Web3 infrastructure",
+    "why": "устойчивое словосочетание"
+  },
+  "neg-inf-019": {
+    "term": "AI factory",
+    "why": "маркетинговый термин"
+  },
+  "neg-inf-020": {
+    "term": "tensor processing unit",
+    "why": "полное название TPU"
+  },
+  "neg-inf-021": {
+    "term": "GPU cloud provider",
+    "why": "название класса провайдеров (neoclouds)"
+  },
+  "neg-inf-022": {
+    "term": "model sharding",
+    "why": "название класса техник (ZeRO, FSDP)"
+  },
+  "neg-inf-023": {
+    "term": "flash attention",
+    "why": "основное написание в текстах и репозиториях"
+  },
+  "neg-inf-024": {
+    "term": "CXL 2.0",
+    "why": "каноническое название"
+  },
+  "neg-inf-025": {
+    "term": "free cooling",
+    "why": "каноническое название"
+  },
+  "neg-inf-026": {
+    "term": "LLM serving",
+    "why": "название класса (vLLM, TensorRT-LLM)"
+  },
+  "neg-rob-001": {
+    "term": "autonomous mobile robot",
+    "why": "каноническое название AMR"
+  },
+  "neg-rob-002": {
+    "term": "automated guided vehicle",
+    "why": "каноническое название AGV"
+  },
+  "neg-rob-003": {
+    "term": "collaborative robot",
+    "why": "каноническое название"
+  },
+  "neg-rob-004": {
+    "term": "six-axis robot",
+    "why": "устойчивое словосочетание"
+  },
+  "neg-rob-005": {
+    "term": "automotive LiDAR",
+    "why": "устойчивое словосочетание"
+  },
+  "neg-rob-006": {
+    "term": "ROS 2",
+    "why": "каноническое название"
+  },
+  "neg-rob-007": {
+    "term": "robot vacuum cleaner",
+    "why": "каноническое название"
+  },
+  "neg-rob-008": {
+    "term": "da Vinci surgical system",
+    "why": "строка о самом продукте"
+  },
+  "neg-rob-009": {
+    "term": "drone surveying",
+    "why": "устойчивое словосочетание"
+  },
+  "neg-rob-010": {
+    "term": "simultaneous localization and mapping",
+    "why": "полное название SLAM"
+  },
+  "neg-rob-011": {
+    "term": "Boston Dynamics Spot",
+    "why": "строка о самом продукте"
+  },
+  "neg-rob-012": {
+    "term": "general-purpose humanoid robot",
+    "why": "так называют класс в прессе"
+  },
+  "neg-rob-013": {
+    "term": "Isaac Gym",
+    "why": "строка о самом симуляторе"
+  },
+  "neg-rob-014": {
+    "term": "robotic assembly line",
+    "why": "устойчивое словосочетание"
+  },
+  "neg-rob-015": {
+    "term": "2D machine vision",
+    "why": "устойчивое словосочетание"
+  },
+  "neg-rob-016": {
+    "term": "industrial exoskeleton",
+    "why": "каноническое название"
+  },
+  "neg-rob-017": {
+    "term": "sidewalk delivery robot",
+    "why": "каноническое название"
+  },
+  "neg-rob-018": {
+    "term": "crop spraying drone",
+    "why": "устойчивое словосочетание"
+  },
+  "neg-rob-019": {
+    "term": "ISO 10218",
+    "why": "каноническое название"
+  },
+  "neg-rob-020": {
+    "term": "robot teleoperation",
+    "why": "каноническое название"
+  },
+  "neg-rob-021": {
+    "term": "particle swarm optimization",
+    "why": "основной алгоритм класса"
+  },
+  "neg-rob-022": {
+    "term": "robotics as a service",
+    "why": "каноническое название RaaS"
+  },
+  "neg-rob-023": {
+    "term": "eVTOL air taxi",
+    "why": "устойчивое словосочетание"
+  },
+  "neg-rob-024": {
+    "term": "imitation learning",
+    "why": "каноническое название"
+  },
+  "neg-rob-025": {
+    "term": "industrial machine vision",
+    "why": "класс систем Cognex"
+  },
+  "neg-rob-026": {
+    "term": "self-driving truck",
+    "why": "основная форма в прессе"
+  },
+  "neg-fin-001": {
+    "term": "open banking",
+    "why": "каноническое название"
+  },
+  "neg-fin-002": {
+    "term": "buy now pay later",
+    "why": "каноническое название BNPL"
+  },
+  "neg-fin-003": {
+    "term": "PCI DSS",
+    "why": "каноническое название"
+  },
+  "neg-fin-004": {
+    "term": "SWIFT gpi",
+    "why": "каноническое название"
+  },
+  "neg-fin-005": {
+    "term": "ISO 20022",
+    "why": "каноническое название"
+  },
+  "neg-fin-006": {
+    "term": "QR code payment",
+    "why": "устойчивое словосочетание"
+  },
+  "neg-fin-007": {
+    "term": "biometric authentication",
+    "why": "каноническое название"
+  },
+  "neg-fin-008": {
+    "term": "banking chatbot",
+    "why": "устойчивое словосочетание"
+  },
+  "neg-fin-009": {
+    "term": "robo advisor",
+    "why": "каноническое название (дефисное и раздельное написание совпадают после нормализации)"
+  },
+  "neg-fin-010": {
+    "term": "peer-to-peer lending",
+    "why": "каноническое название"
+  },
+  "neg-fin-011": {
+    "term": "crypto exchange",
+    "why": "каноническое название"
+  },
+  "neg-fin-012": {
+    "term": "non-fungible token",
+    "why": "полное название NFT"
+  },
+  "neg-fin-013": {
+    "term": "metaverse banking",
+    "why": "устойчивое словосочетание"
+  },
+  "neg-fin-014": {
+    "term": "decentralized finance",
+    "why": "полное название DeFi"
+  },
+  "neg-fin-015": {
+    "term": "credit scoring model",
+    "why": "устойчивое словосочетание"
+  },
+  "neg-fin-016": {
+    "term": "3-D Secure",
+    "why": "каноническое название"
+  },
+  "neg-fin-017": {
+    "term": "card tokenization",
+    "why": "каноническое название"
+  },
+  "neg-fin-018": {
+    "term": "regulatory technology",
+    "why": "полное название RegTech"
+  },
+  "neg-fin-019": {
+    "term": "embedded finance",
+    "why": "каноническое название"
+  },
+  "neg-fin-020": {
+    "term": "retail CBDC",
+    "why": "каноническое название"
+  },
+  "neg-fin-021": {
+    "term": "USD stablecoin",
+    "why": "устойчивое словосочетание"
+  },
+  "neg-fin-022": {
+    "term": "graph-based fraud detection",
+    "why": "устойчивое словосочетание arXiv"
+  },
+  "neg-fin-023": {
+    "term": "financial super app",
+    "why": "устойчивое словосочетание"
+  },
+  "neg-fin-024": {
+    "term": "identity verification",
+    "why": "название класса eKYC"
+  },
+  "neg-fin-025": {
+    "term": "payment gateway",
+    "why": "каноническое название"
+  },
+  "neg-fin-026": {
+    "term": "AI in finance",
+    "why": "общий термин"
+  }
+}

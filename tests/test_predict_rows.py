@@ -11,20 +11,24 @@ import importlib.util
 import sys
 from pathlib import Path
 
+import dotenv
 import openpyxl
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 def _load_predict():
+    """Модуль скрипта без чтения .env: ключи API не должны попасть в окружение тестов."""
     spec = importlib.util.spec_from_file_location("predict_stage1", ROOT / "scripts" / "predict_stage1.py")
     mod = importlib.util.module_from_spec(spec)
-    argv = sys.argv
+    sys.modules[spec.name] = mod   # dataclass в модуле ищет его в sys.modules
+    argv, load = sys.argv, dotenv.load_dotenv
     sys.argv = ["predict_stage1.py"]
+    dotenv.load_dotenv = lambda *a, **k: False
     try:
         spec.loader.exec_module(mod)
     finally:
-        sys.argv = argv
+        sys.argv, dotenv.load_dotenv = argv, load
     return mod
 
 

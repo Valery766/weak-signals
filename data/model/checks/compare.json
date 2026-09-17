@@ -1,0 +1,2924 @@
+{
+ "current": {
+  "features": "data/features/stage1.jsonl",
+  "threshold": 0.5100000000000002,
+  "words_pos": 3.64,
+  "words_neg": 2.8205128205128207,
+  "auc_words": 0.7797435897435898,
+  "all_empty_pos": 0.63,
+  "all_empty_neg": 0.1794871794871795,
+  "cv": {
+   "accuracy": 0.84375,
+   "precision": 0.7459016393442623,
+   "recall": 0.91,
+   "f1": 0.8198198198198198,
+   "roc_auc": 0.9032692307692307
+  },
+  "loao": {
+   "Edge": {
+    "accuracy": 0.9047619047619048,
+    "precision": 0.8,
+    "recall": 1.0,
+    "f1": 0.8888888888888888,
+    "roc_auc": 0.96875
+   },
+   "Защита ИИ": {
+    "accuracy": 0.8809523809523809,
+    "precision": 0.8666666666666667,
+    "recall": 0.8125,
+    "f1": 0.8387096774193549,
+    "roc_auc": 0.9639423076923077
+   },
+   "Индустриальный ИИ": {
+    "accuracy": 0.8372093023255814,
+    "precision": 0.7272727272727273,
+    "recall": 0.9411764705882353,
+    "f1": 0.8205128205128205,
+    "roc_auc": 0.918552036199095
+   },
+   "Инфраструктура ИИ": {
+    "accuracy": 0.6976744186046512,
+    "precision": 0.5769230769230769,
+    "recall": 0.8823529411764706,
+    "f1": 0.6976744186046512,
+    "roc_auc": 0.7714932126696832
+   },
+   "Роботы": {
+    "accuracy": 0.7674418604651163,
+    "precision": 0.7333333333333333,
+    "recall": 0.6470588235294118,
+    "f1": 0.6875,
+    "roc_auc": 0.8778280542986425
+   },
+   "Финтех": {
+    "accuracy": 0.7906976744186046,
+    "precision": 0.6666666666666666,
+    "recall": 0.9411764705882353,
+    "f1": 0.7804878048780488,
+    "roc_auc": 0.8755656108597285
+   }
+  },
+  "loao_mean": {
+   "accuracy": 0.8131229235880397,
+   "precision": 0.7284770784770785,
+   "recall": 0.8707107843137255,
+   "f1": 0.7856289350506275,
+   "roc_auc": 0.8960218702865763
+  },
+  "loao_min_accuracy": 0.6976744186046512,
+  "seed_accuracy": {
+   "mean": 0.8372395833333334,
+   "std": 0.0048719497223619025
+  },
+  "auc_by_length": {
+   "buckets": {
+    "1–2": {
+     "n": 54,
+     "pos": 2,
+     "auc": 0.9807692307692308
+    },
+    "3": {
+     "n": 105,
+     "pos": 32,
+     "auc": 0.8660102739726028
+    },
+    "4+": {
+     "n": 97,
+     "pos": 66,
+     "auc": 0.8548387096774193
+    }
+   },
+   "weighted_auc": 0.8859842658881697,
+   "covered": 256
+  },
+  "paths": {
+   "prompt0": {
+    "cross_oof": {
+     "n_pos": 100,
+     "n_neg": 156,
+     "recall": 0.87,
+     "fpr": 0.19230769230769232,
+     "accuracy": 0.83203125,
+     "roc_auc": 0.8985897435897435
+    },
+    "org": {
+     "recall": 0.92,
+     "fpr": 0.17307692307692307,
+     "n_neg": 156,
+     "accuracy": 0.86328125,
+     "f1": 0.8401826484018265,
+     "missed": [
+      [
+       "Орбитальный edge-компьютинг: инференс на спутниках",
+       "orbital edge computing",
+       0.455
+      ],
+      [
+       "Федеративное обучение как инфраструктура «суверенного» приватного разв",
+       "federated learning infrastructure",
+       0.498
+      ],
+      [
+       "Дифференциально-приватные синтетические данные как контроль безопаснос",
+       "differentially private synthetic data",
+       0.414
+      ],
+      [
+       "Голосовые ИИ-агенты для взыскания и обслуживания долга на развивающихс",
+       "voice AI agents debt collection",
+       0.315
+      ],
+      [
+       "Edge-to-cloud оркестрация инференса (телеком-грид, on-device offload)",
+       "edge to cloud orchestration",
+       0.055
+      ],
+      [
+       "Агентные (multi-step) AI-workflow, исполняемые локально на NPU ПК",
+       "agent based ai workflow",
+       0.421
+      ],
+      [
+       "3D-стековая память-вычислитель как альтернатива HBM (3DIMC, стековый D",
+       "3D stacked memory",
+       0.04
+      ],
+      [
+       "Депозитные токены банков на публичных блокчейнах",
+       "bank deposit tokens blockchain",
+       0.442
+      ]
+     ],
+     "false_signals": [
+      [
+       "NPU Qualcomm Hexagon в смартфонах",
+       "Qualcomm Hexagon NPU",
+       0.659
+      ],
+      [
+       "Контейнеры и K3s на периферийных узлах",
+       "containers K3s edge nodes",
+       0.893
+      ],
+      [
+       "Библиотеки guardrails для LLM",
+       "LLM guardrails libraries",
+       0.737
+      ],
+      [
+       "Контроль качества свёрточными сетями по размеченным дефектам",
+       "convolutional networks quality control",
+       0.511
+      ],
+      [
+       "AR-поддержка выездного сервиса",
+       "AR field service support",
+       0.612
+      ],
+      [
+       "Детекция средств индивидуальной защиты видеоаналитикой",
+       "PPE detection video analytics",
+       0.583
+      ],
+      [
+       "Генеративный ИИ для технической документации",
+       "generative AI technical documentation",
+       0.683
+      ],
+      [
+       "Edge-аналитика на промышленном шлюзе",
+       "edge analytics industrial gateway",
+       0.914
+      ],
+      [
+       "Кластеры на GPU NVIDIA H100",
+       "nvidia h100 gpu clusters",
+       0.871
+      ],
+      [
+       "Интерконнект InfiniBand",
+       "infiniband interconnect",
+       0.865
+      ],
+      [
+       "Прямое жидкостное охлаждение стоек ЦОД",
+       "direct liquid cooling data center racks",
+       0.87
+      ],
+      [
+       "Тензорные процессоры Google TPU",
+       "google tpu tensor processors",
+       0.696
+      ],
+      [
+       "GPU-облака (CoreWeave, Lambda)",
+       "gpu clouds coreweave lambda",
+       0.887
+      ],
+      [
+       "Шардирование модели и ZeRO",
+       "model sharding zero",
+       0.649
+      ],
+      [
+       "Спецификация CXL 2.0",
+       "CXL 2.0 specification",
+       0.894
+      ],
+      [
+       "Серверы инференса LLM (vLLM, TensorRT-LLM)",
+       "LLM inference servers",
+       0.644
+      ],
+      [
+       "Шестиосевые промышленные манипуляторы",
+       "six-axis industrial manipulators",
+       0.599
+      ],
+      [
+       "Обучение с подкреплением в робосимуляторах (Isaac Gym)",
+       "reinforcement learning robot simulators",
+       0.685
+      ],
+      [
+       "Роботизированная сборка автомобилей",
+       "automated car assembly",
+       0.672
+      ],
+      [
+       "2D-машинное зрение для операций pick-and-place",
+       "2D machine vision pick and place",
+       0.647
+      ],
+      [
+       "Стандарты безопасности роботов ISO 10218 и ISO/TS 15066",
+       "robot safety standards ISO",
+       0.927
+      ],
+      [
+       "Классическая телеоперация роботов",
+       "classical teleoperation robots",
+       0.919
+      ],
+      [
+       "Промышленные системы технического зрения Cognex",
+       "industrial vision systems cognex",
+       0.828
+      ],
+      [
+       "Токенизация карт в мобильных платежах",
+       "card tokenization mobile payments",
+       0.607
+      ],
+      [
+       "Графовая аналитика в антифроде",
+       "graph analytics antifraud",
+       0.791
+      ],
+      [
+       "Финансовые супераппы",
+       "financial superapps",
+       0.773
+      ],
+      [
+       "eKYC по документам (OCR и проверка живости)",
+       "eKYC document verification",
+       0.586
+      ]
+     ]
+    },
+    "live": [
+     [
+      "agentic payments",
+      "agentic payments",
+      0.002
+     ],
+     [
+      "co-packaged optics",
+      "co-packaged optics",
+      0.611
+     ],
+     [
+      "stablecoin settlement rails",
+      "stablecoin settlement",
+      0.263
+     ],
+     [
+      "know your agent",
+      "know your agent",
+      0.481
+     ],
+     [
+      "vision language action model",
+      "vision language model",
+      0.002
+     ],
+     [
+      "machine unlearning",
+      "machine unlearning",
+      0.137
+     ],
+     [
+      "federated learning",
+      "federated learning",
+      0.0
+     ],
+     [
+      "blockchain",
+      "blockchain technology",
+      0.0
+     ],
+     [
+      "robotic process automation",
+      "robotic process automation",
+      0.0
+     ],
+     [
+      "open banking",
+      "open banking",
+      0.0
+     ]
+    ],
+    "live_correct": 5,
+    "hard": {
+     "n": 30,
+     "signal_share": 0.7,
+     "accuracy": 0.43333333333333335,
+     "recall": 0.6428571428571429,
+     "fpr": 0.75
+    }
+   },
+   "prompt0_fresh": {
+    "cross_oof": {
+     "n_pos": 100,
+     "n_neg": 156,
+     "recall": 0.91,
+     "fpr": 0.1858974358974359,
+     "accuracy": 0.8515625,
+     "roc_auc": 0.9133012820512821
+    },
+    "org": {
+     "recall": 0.94,
+     "fpr": 0.16666666666666666,
+     "n_neg": 156,
+     "accuracy": 0.875,
+     "f1": 0.8545454545454546
+    }
+   },
+   "prompt3": {
+    "cross_oof": {
+     "n_pos": 100,
+     "n_neg": 156,
+     "recall": 0.45,
+     "fpr": 0.00641025641025641,
+     "accuracy": 0.78125,
+     "roc_auc": 0.9220512820512821
+    },
+    "org": {
+     "recall": 0.47,
+     "fpr": 0.0,
+     "n_neg": 156,
+     "accuracy": 0.79296875,
+     "f1": 0.6394557823129251,
+     "missed": [
+      [
+       "Автоматизированный red-teaming ИИ-моделей как услуга (continuous AI re",
+       "AI red teaming",
+       0.003
+      ],
+      [
+       "CAD-native «engineering intelligence»: ИИ-суррогаты физики + генератив",
+       "engineering intelligence",
+       0.026
+      ],
+      [
+       "Проактивные ИИ-агенты теплового управления: упреждающее охлаждение ЦОД",
+       "proactive thermal management",
+       0.319
+      ],
+      [
+       "Нейроморфные (brain-inspired) чипы для ИИ-нагрузок",
+       "neuromorphic chips",
+       0.107
+      ],
+      [
+       "App Store для роботов: маркетплейсы навыков/движений",
+       "robot app store",
+       0.107
+      ],
+      [
+       "Телеоперационные данные как отдельная индустрия (data-as-a-service для",
+       "teleoperation data",
+       0.028
+      ],
+      [
+       "Защита онбординга от инъекционных атак и дипфейков (NFC-anchor + двухш",
+       "onboarding protection",
+       0.101
+      ],
+      [
+       "Орбитальный edge-компьютинг: инференс на спутниках",
+       "orbital edge computing",
+       0.455
+      ],
+      [
+       "Федеративное обучение как инфраструктура «суверенного» приватного разв",
+       "federated learning",
+       0.0
+      ],
+      [
+       "LLM-файрволы на сетевом/edge-уровне (AI runtime gateway)",
+       "LLM firewall",
+       0.243
+      ],
+      [
+       "Дифференциально-приватные синтетические данные как контроль безопаснос",
+       "differentially private synthetic data",
+       0.414
+      ],
+      [
+       "Конфиденциальный инференс в TEE с удалённой аттестацией и подписанными",
+       "confidential inference",
+       0.498
+      ],
+      [
+       "Статистические водяные знаки для ТЕКСТА LLM под требования EU AI Act",
+       "statistical watermarking",
+       0.355
+      ],
+      [
+       "Robotics foundation models, обучаемые на данных внутри действующих зав",
+       "robotics foundation models",
+       0.021
+      ],
+      [
+       "Vision foundation models для контроля качества, где задача задаётся ес",
+       "vision foundation models",
+       0.018
+      ],
+      [
+       "«Робот-геолог»: сенсорная фьюжн-платформа (гиперспектр + XRF + LIBS + ",
+       "robotic geologist",
+       0.355
+      ],
+      [
+       "Агентный ИИ, действующий внутри стека OT (PLC/SCADA/MES/ERP) с журнали",
+       "agent AI OT",
+       0.505
+      ],
+      [
+       "ИИ-компиляторы и автоматическая оптимизация инференса как отдельная ка",
+       "AI compilers",
+       0.025
+      ],
+      [
+       "Малые модульные реакторы (SMR) как выделенный источник питания ИИ-ЦОД",
+       "small modular reactors",
+       0.009
+      ],
+      [
+       "Суверенные ИИ-облака, работающие в полностью отключённом (disconnected",
+       "sovereign AI clouds",
+       0.494
+      ],
+      [
+       "Дексterity-кисти как самостоятельный компонентный рынок (не часть гума",
+       "dexterity grippers",
+       0.226
+      ],
+      [
+       "Роевая робототехника выходит из лаборатории (сортировка, полевые работ",
+       "swarm robotics",
+       0.001
+      ],
+      [
+       "Голосовые ИИ-агенты для взыскания и обслуживания долга на развивающихс",
+       "voice AI agents",
+       0.017
+      ],
+      [
+       "Стейблкоины локальных валют (не-USD) и ончейн-FX между корридорами",
+       "stablecoins local currencies",
+       0.413
+      ],
+      [
+       "Федеративное обучение для межбанковского AML/антифрода (без обмена сыр",
+       "federated learning AML",
+       0.197
+      ],
+      [
+       "Аналоговые compute-in-memory чипы для edge-инференса",
+       "analog compute memory",
+       0.477
+      ],
+      [
+       "Нейроморфные edge-процессоры, встраиваемые в стандартные EDA/дизайн-по",
+       "neuromorphic edge processors",
+       0.469
+      ],
+      [
+       "Оркестрация Edge AI на парках из тысяч устройств (control plane для ed",
+       "edge AI orchestration",
+       0.445
+      ],
+      [
+       "Machine unlearning как средство ремедиации рисков модели (удаление дан",
+       "machine unlearning",
+       0.137
+      ],
+      [
+       "Интерпретируемость как операционный защитный контроль (interpretabilit",
+       "interpretability safeguards",
+       0.434
+      ],
+      [
+       "Криптографическая подпись моделей и AI-SBOM (провенанс цепочки поставо",
+       "model provenance",
+       0.125
+      ],
+      [
+       "Foundation-модели промышленных временных рядов (S-E-F-C: setpoint/effo",
+       "foundation model",
+       0.0
+      ],
+      [
+       "Акустическая диагностика оборудования на edge: слияние звука, вибрации",
+       "edge acoustics",
+       0.254
+      ],
+      [
+       "ИИ-управление процессами в полупроводниковом фабе и новые ИИ-сенсоры п",
+       "AI process control",
+       0.052
+      ],
+      [
+       "Децентрализованные / распределённые сети инференса",
+       "distributed inference",
+       0.019
+      ],
+      [
+       "Фотонные/оптические процессоры для инференса (вычисления светом)",
+       "photonic processors",
+       0.112
+      ],
+      [
+       "Дешёвые массовые автономные подводные аппараты как «постоянная сеть» о",
+       "autonomous underwater vehicles",
+       0.013
+      ],
+      [
+       "Страхование роботов и андеррайтинг по телеметрии; RaaS-контракты с SLA",
+       "robot insurance",
+       0.124
+      ],
+      [
+       "Тактильно-обусловленные VLA-модели (touch-in-the-loop манипуляция)",
+       "touch-in-the-loop",
+       0.124
+      ],
+      [
+       "Переиспользуемые ZK-верифицируемые credentials для KYC (zk-KYC)",
+       "zk-KYC",
+       0.246
+      ],
+      [
+       "Агентные (multi-step) AI-workflow, исполняемые локально на NPU ПК",
+       "agent AI workflow",
+       0.079
+      ],
+      [
+       "Дообучение и мульти-LoRA персонализация прямо на смартфоне",
+       "LoRA personalization",
+       0.316
+      ],
+      [
+       "LLM-генерация кода ПЛК на IEC 61131-3 Structured Text с замыканием на ",
+       "LLM code generation",
+       0.026
+      ],
+      [
+       "Самообучающиеся контуры управления: RL прямо на промышленном контролле",
+       "reinforcement learning control",
+       0.054
+      ],
+      [
+       "Федеративное обучение между площадками/предприятиями: модели учатся на",
+       "federated learning",
+       0.0
+      ],
+      [
+       "3D-стековая память-вычислитель как альтернатива HBM (3DIMC, стековый D",
+       "3D stacked memory",
+       0.04
+      ],
+      [
+       "Кремний, спроектированный под агентный ИИ (длинный контекст, KV-cache,",
+       "AI optimized silicon",
+       0.412
+      ],
+      [
+       "Сверхпроводящие / криогенные вычисления для ИИ-ЦОД",
+       "superconducting computing",
+       0.143
+      ],
+      [
+       "Депозитные токены банков на публичных блокчейнах",
+       "bank deposit tokens",
+       0.195
+      ],
+      [
+       "In-sensor / processing-in-pixel вычисления (инференс внутри пиксельной",
+       "processing in pixel",
+       0.002
+      ],
+      [
+       "Спекулятивный декодинг с выгрузкой веса во флеш-память смартфона",
+       "speculative decoding",
+       0.007
+      ],
+      [
+       "Самовосстанавливающиеся материалы и «sense-healing» электронная кожа",
+       "self-healing materials",
+       0.088
+      ],
+      [
+       "Постквантовая криптография в финансовой инфраструктуре (приоритизация ",
+       "post-quantum cryptography",
+       0.012
+      ]
+     ],
+     "false_signals": []
+    },
+    "live": [
+     [
+      "agentic payments",
+      "agentic payments",
+      0.002
+     ],
+     [
+      "co-packaged optics",
+      "co-packaged optics",
+      0.611
+     ],
+     [
+      "stablecoin settlement rails",
+      "stablecoin settlement",
+      0.263
+     ],
+     [
+      "know your agent",
+      "know your agent",
+      0.481
+     ],
+     [
+      "vision language action model",
+      "vision language model",
+      0.002
+     ],
+     [
+      "machine unlearning",
+      "machine unlearning",
+      0.137
+     ],
+     [
+      "federated learning",
+      "federated learning",
+      0.0
+     ],
+     [
+      "blockchain",
+      "blockchain",
+      0.0
+     ],
+     [
+      "robotic process automation",
+      "robotic process automation",
+      0.0
+     ],
+     [
+      "open banking",
+      "open banking",
+      0.0
+     ]
+    ],
+    "live_correct": 5,
+    "hard": {
+     "n": 30,
+     "signal_share": 0.36666666666666664,
+     "accuracy": 0.43333333333333335,
+     "recall": 0.2857142857142857,
+     "fpr": 0.4375
+    }
+   },
+   "prompt3_fresh": {
+    "cross_oof": {
+     "n_pos": 100,
+     "n_neg": 156,
+     "recall": 0.37,
+     "fpr": 0.00641025641025641,
+     "accuracy": 0.75,
+     "roc_auc": 0.8921794871794873
+    },
+    "org": {
+     "recall": 0.41,
+     "fpr": 0.0,
+     "n_neg": 156,
+     "accuracy": 0.76953125,
+     "f1": 0.5815602836879432
+    }
+   }
+  }
+ },
+ "expert": {
+  "features": "data/features/stage1_expert.jsonl",
+  "threshold": 0.36000000000000015,
+  "words_pos": 2.49,
+  "words_neg": 2.41025641025641,
+  "auc_words": 0.5503205128205129,
+  "all_empty_pos": 0.03,
+  "all_empty_neg": 0.0,
+  "cv": {
+   "accuracy": 0.84375,
+   "precision": 0.7459016393442623,
+   "recall": 0.91,
+   "f1": 0.8198198198198198,
+   "roc_auc": 0.9242948717948718
+  },
+  "loao": {
+   "Edge": {
+    "accuracy": 0.8571428571428571,
+    "precision": 0.7777777777777778,
+    "recall": 0.875,
+    "f1": 0.8235294117647058,
+    "roc_auc": 0.9423076923076923
+   },
+   "Защита ИИ": {
+    "accuracy": 0.8571428571428571,
+    "precision": 0.75,
+    "recall": 0.9375,
+    "f1": 0.8333333333333334,
+    "roc_auc": 0.9471153846153846
+   },
+   "Индустриальный ИИ": {
+    "accuracy": 0.9302325581395349,
+    "precision": 0.8888888888888888,
+    "recall": 0.9411764705882353,
+    "f1": 0.9142857142857143,
+    "roc_auc": 0.9751131221719457
+   },
+   "Инфраструктура ИИ": {
+    "accuracy": 0.7906976744186046,
+    "precision": 0.7,
+    "recall": 0.8235294117647058,
+    "f1": 0.7567567567567568,
+    "roc_auc": 0.8733031674208145
+   },
+   "Роботы": {
+    "accuracy": 0.7906976744186046,
+    "precision": 0.7857142857142857,
+    "recall": 0.6470588235294118,
+    "f1": 0.7096774193548387,
+    "roc_auc": 0.8642533936651583
+   },
+   "Финтех": {
+    "accuracy": 0.8372093023255814,
+    "precision": 0.7777777777777778,
+    "recall": 0.8235294117647058,
+    "f1": 0.8,
+    "roc_auc": 0.9570135746606334
+   }
+  },
+  "loao_mean": {
+   "accuracy": 0.8438538205980066,
+   "precision": 0.780026455026455,
+   "recall": 0.8412990196078431,
+   "f1": 0.8062637725825582,
+   "roc_auc": 0.9265177224736049
+  },
+  "loao_min_accuracy": 0.7906976744186046,
+  "seed_accuracy": {
+   "mean": 0.83984375,
+   "std": 0.005524271728019903
+  },
+  "auc_by_length": {
+   "buckets": {
+    "1–2": {
+     "n": 155,
+     "pos": 53,
+     "auc": 0.9267480577136515
+    },
+    "3": {
+     "n": 89,
+     "pos": 45,
+     "auc": 0.9287878787878788
+    },
+    "4+": {
+     "n": 12,
+     "pos": 2,
+     "auc": 0.8
+    }
+   },
+   "weighted_auc": 0.921515899053661,
+   "covered": 256
+  },
+  "paths": {
+   "prompt0": {
+    "cross_oof": {
+     "n_pos": 100,
+     "n_neg": 156,
+     "recall": 0.99,
+     "fpr": 0.5064102564102564,
+     "accuracy": 0.6875,
+     "roc_auc": 0.7982692307692307
+    },
+    "org": {
+     "recall": 0.99,
+     "fpr": 0.4807692307692308,
+     "n_neg": 156,
+     "accuracy": 0.703125,
+     "f1": 0.7226277372262774,
+     "missed": [
+      [
+       "Голосовые ИИ-агенты для взыскания и обслуживания долга на развивающихс",
+       "voice AI agents debt collection",
+       0.235
+      ]
+     ],
+     "false_signals": [
+      [
+       "Raspberry Pi как платформа периферийных вычислений",
+       "Raspberry Pi edge computing",
+       0.859
+      ],
+      [
+       "Модули NVIDIA Jetson для edge-инференса",
+       "NVIDIA Jetson edge inference",
+       0.996
+      ],
+      [
+       "TensorFlow Lite / LiteRT — инференс на устройстве",
+       "TensorFlow Lite device inference",
+       0.992
+      ],
+      [
+       "TinyML — ML на микроконтроллерах",
+       "TinyML microcontrollers",
+       0.984
+      ],
+      [
+       "Квантование моделей в INT8",
+       "model quantization INT8",
+       0.972
+      ],
+      [
+       "NPU Qualcomm Hexagon в смартфонах",
+       "Qualcomm Hexagon NPU",
+       0.819
+      ],
+      [
+       "AI PC / Copilot+ PC",
+       "AI PC Copilot",
+       0.733
+      ],
+      [
+       "Голосовые ассистенты в умных колонках",
+       "voice assistants smart speakers",
+       0.637
+      ],
+      [
+       "Контейнеры и K3s на периферийных узлах",
+       "containers K3s edge nodes",
+       0.943
+      ],
+      [
+       "Цифровой двойник устройства",
+       "device digital twin",
+       0.951
+      ],
+      [
+       "FPGA-ускорение на периферии",
+       "FPGA acceleration edge",
+       0.992
+      ],
+      [
+       "SIEM-платформы",
+       "SIEM platforms",
+       0.361
+      ],
+      [
+       "NIST AI Risk Management Framework",
+       "NIST AI risk management",
+       0.859
+      ],
+      [
+       "OWASP Top 10 для LLM-приложений",
+       "OWASP Top 10 LLM",
+       0.935
+      ],
+      [
+       "Состязательные примеры для нейросетей",
+       "adversarial examples neural networks",
+       0.678
+      ],
+      [
+       "RLHF — обучение с подкреплением на обратной связи человека",
+       "reinforcement learning human feedback",
+       0.984
+      ],
+      [
+       "Классификаторы модерации контента",
+       "content moderation classifiers",
+       0.918
+      ],
+      [
+       "Библиотеки guardrails для LLM",
+       "LLM guardrails libraries",
+       0.979
+      ],
+      [
+       "Комитеты по этике ИИ",
+       "AI ethics committees",
+       0.747
+      ],
+      [
+       "Предиктивное обслуживание по вибрации",
+       "predictive maintenance vibration",
+       0.749
+      ],
+      [
+       "Контроль качества свёрточными сетями по размеченным дефектам",
+       "convolutional networks quality control",
+       0.998
+      ],
+      [
+       "ISA-95 (IEC 62264)",
+       "ISA-95 IEC 62264",
+       0.776
+      ],
+      [
+       "RPA — роботизация бизнес-процессов",
+       "business process robotics",
+       0.645
+      ],
+      [
+       "Цифровой двойник производственной линии",
+       "digital twin production line",
+       0.645
+      ],
+      [
+       "AR-поддержка выездного сервиса",
+       "AR field service support",
+       0.962
+      ],
+      [
+       "Дашборды OEE и производственная BI-аналитика",
+       "OEE dashboards manufacturing BI",
+       0.722
+      ],
+      [
+       "Усовершенствованное управление процессом (MPC/APC)",
+       "advanced process control",
+       0.369
+      ],
+      [
+       "Системы энергомониторинга предприятия",
+       "enterprise energy monitoring",
+       0.988
+      ],
+      [
+       "ERP-системы на производстве",
+       "ERP manufacturing systems",
+       0.995
+      ],
+      [
+       "Детекция средств индивидуальной защиты видеоаналитикой",
+       "PPE detection video analytics",
+       0.853
+      ],
+      [
+       "ML-прогнозирование спроса в цепях поставок",
+       "ML demand forecasting supply chain",
+       0.993
+      ],
+      [
+       "Классические методы прогноза временных рядов (ARIMA, Prophet",
+       "time series forecasting methods",
+       0.61
+      ],
+      [
+       "Генеративный ИИ для технической документации",
+       "generative AI technical documentation",
+       0.987
+      ],
+      [
+       "Промышленные цифровые платформы (MindSphere, Predix)",
+       "industrial digital platforms",
+       0.551
+      ],
+      [
+       "Edge-аналитика на промышленном шлюзе",
+       "edge analytics industrial gateway",
+       0.988
+      ],
+      [
+       "Кластеры на GPU NVIDIA H100",
+       "nvidia h100 gpu clusters",
+       0.983
+      ],
+      [
+       "Память HBM",
+       "hbm memory",
+       0.856
+      ],
+      [
+       "Интерконнект InfiniBand",
+       "infiniband interconnect",
+       0.787
+      ],
+      [
+       "RAG — генерация с поиском по документам",
+       "rag document search generation",
+       0.993
+      ],
+      [
+       "Архитектуры Mixture of Experts",
+       "mixture of experts architectures",
+       0.986
+      ],
+      [
+       "Прямое жидкостное охлаждение стоек ЦОД",
+       "direct liquid cooling data center racks",
+       0.974
+      ],
+      [
+       "Тензорные процессоры Google TPU",
+       "google tpu tensor processors",
+       0.976
+      ],
+      [
+       "GPU-облака (CoreWeave, Lambda)",
+       "gpu clouds coreweave lambda",
+       0.835
+      ],
+      [
+       "Шардирование модели и ZeRO",
+       "model sharding zero",
+       0.986
+      ],
+      [
+       "Спецификация CXL 2.0",
+       "CXL 2.0 specification",
+       0.925
+      ],
+      [
+       "Серверы инференса LLM (vLLM, TensorRT-LLM)",
+       "LLM inference servers",
+       0.965
+      ],
+      [
+       "AMR-роботы на складах",
+       "AMR warehouse robots",
+       0.984
+      ],
+      [
+       "Шестиосевые промышленные манипуляторы",
+       "six-axis industrial manipulators",
+       0.819
+      ],
+      [
+       "LiDAR в системах помощи водителю (ADAS)",
+       "LiDAR ADAS",
+       0.875
+      ],
+      [
+       "Хирургические роботы da Vinci",
+       "da Vinci surgical robot",
+       0.596
+      ],
+      [
+       "Дроны для аэрофотосъёмки и маркшейдерии",
+       "drone aerial surveying",
+       0.762
+      ],
+      [
+       "SLAM — одновременная локализация и картографирование",
+       "SLAM localization mapping",
+       0.997
+      ],
+      [
+       "Четвероногий робот Boston Dynamics Spot",
+       "Boston Dynamics Spot quadruped",
+       0.513
+      ],
+      [
+       "Обучение с подкреплением в робосимуляторах (Isaac Gym)",
+       "reinforcement learning robot simulators",
+       0.997
+      ],
+      [
+       "2D-машинное зрение для операций pick-and-place",
+       "2D machine vision pick and place",
+       0.819
+      ],
+      [
+       "Сельхоздроны для опрыскивания",
+       "agricultural drones spraying",
+       0.839
+      ],
+      [
+       "Стандарты безопасности роботов ISO 10218 и ISO/TS 15066",
+       "robot safety standards ISO",
+       0.993
+      ],
+      [
+       "Классическая телеоперация роботов",
+       "classical teleoperation robots",
+       0.981
+      ],
+      [
+       "Промышленные системы технического зрения Cognex",
+       "industrial vision systems cognex",
+       0.848
+      ],
+      [
+       "Автономные грузовики четвёртого уровня",
+       "level 4 autonomous trucks",
+       0.533
+      ],
+      [
+       "QR-платежи и системы быстрых платежей (UPI, СБП, Pix)",
+       "qr payments fast payment systems",
+       0.957
+      ],
+      [
+       "Биометрическая аутентификация по лицу",
+       "facial biometric authentication",
+       0.708
+      ],
+      [
+       "Чат-боты в банковском обслуживании",
+       "chatbots banking services",
+       0.984
+      ],
+      [
+       "Криптобиржи и биткоин",
+       "crypto exchanges bitcoin",
+       0.975
+      ],
+      [
+       "Банкинг в метавселенной",
+       "banking metaverse",
+       0.794
+      ],
+      [
+       "Кредитный скоринг на градиентном бустинге",
+       "credit scoring gradient boosting",
+       0.992
+      ],
+      [
+       "3-D Secure 2.0",
+       "3d secure 2.0",
+       0.717
+      ],
+      [
+       "Токенизация карт в мобильных платежах",
+       "card tokenization mobile payments",
+       0.857
+      ],
+      [
+       "Встроенные финансы и Banking-as-a-Service",
+       "embedded finance banking as a service",
+       0.736
+      ],
+      [
+       "Пилоты розничных цифровых валют центробанков",
+       "central bank digital currency pilots",
+       0.956
+      ],
+      [
+       "Долларовые стейблкоины (USDT, USDC)",
+       "stablecoins USDT USDC",
+       0.744
+      ],
+      [
+       "Графовая аналитика в антифроде",
+       "graph analytics antifraud",
+       0.515
+      ],
+      [
+       "Финансовые супераппы",
+       "financial superapps",
+       0.666
+      ],
+      [
+       "eKYC по документам (OCR и проверка живости)",
+       "eKYC document verification",
+       0.898
+      ],
+      [
+       "Платёжные шлюзы и агрегаторы эквайринга",
+       "payment gateways acquirers",
+       0.418
+      ]
+     ]
+    },
+    "live": [
+     [
+      "agentic payments",
+      "agentic payments",
+      0.929
+     ],
+     [
+      "co-packaged optics",
+      "co-packaged optics",
+      0.632
+     ],
+     [
+      "stablecoin settlement rails",
+      "stablecoin settlement",
+      0.85
+     ],
+     [
+      "know your agent",
+      "know your agent",
+      0.906
+     ],
+     [
+      "vision language action model",
+      "vision language model",
+      0.791
+     ],
+     [
+      "machine unlearning",
+      "machine unlearning",
+      0.524
+     ],
+     [
+      "federated learning",
+      "federated learning",
+      0.001
+     ],
+     [
+      "blockchain",
+      "blockchain technology",
+      0.003
+     ],
+     [
+      "robotic process automation",
+      "robotic process automation",
+      0.012
+     ],
+     [
+      "open banking",
+      "open banking",
+      0.001
+     ]
+    ],
+    "live_correct": 10,
+    "hard": {
+     "n": 30,
+     "signal_share": 0.9333333333333333,
+     "accuracy": 0.4666666666666667,
+     "recall": 0.9285714285714286,
+     "fpr": 0.9375
+    }
+   },
+   "prompt0_fresh": {
+    "cross_oof": {
+     "n_pos": 100,
+     "n_neg": 156,
+     "recall": 0.99,
+     "fpr": 0.5064102564102564,
+     "accuracy": 0.6875,
+     "roc_auc": 0.8030448717948718
+    },
+    "org": {
+     "recall": 0.99,
+     "fpr": 0.4807692307692308,
+     "n_neg": 156,
+     "accuracy": 0.703125,
+     "f1": 0.7226277372262774
+    }
+   },
+   "prompt3": {
+    "cross_oof": {
+     "n_pos": 100,
+     "n_neg": 156,
+     "recall": 0.89,
+     "fpr": 0.1346153846153846,
+     "accuracy": 0.875,
+     "roc_auc": 0.9362179487179486
+    },
+    "org": {
+     "recall": 0.92,
+     "fpr": 0.11538461538461539,
+     "n_neg": 156,
+     "accuracy": 0.8984375,
+     "f1": 0.8761904761904761,
+     "missed": [
+      [
+       "Федеративное обучение как инфраструктура «суверенного» приватного разв",
+       "federated learning",
+       0.001
+      ],
+      [
+       "Малые модульные реакторы (SMR) как выделенный источник питания ИИ-ЦОД",
+       "small modular reactors",
+       0.154
+      ],
+      [
+       "Foundation-модели промышленных временных рядов (S-E-F-C: setpoint/effo",
+       "foundation model",
+       0.041
+      ],
+      [
+       "Акустическая диагностика оборудования на edge: слияние звука, вибрации",
+       "edge acoustics",
+       0.252
+      ],
+      [
+       "Дешёвые массовые автономные подводные аппараты как «постоянная сеть» о",
+       "autonomous underwater vehicles",
+       0.056
+      ],
+      [
+       "Переиспользуемые ZK-верифицируемые credentials для KYC (zk-KYC)",
+       "zk-KYC",
+       0.343
+      ],
+      [
+       "Федеративное обучение между площадками/предприятиями: модели учатся на",
+       "federated learning",
+       0.001
+      ],
+      [
+       "Постквантовая криптография в финансовой инфраструктуре (приоритизация ",
+       "post-quantum cryptography",
+       0.349
+      ]
+     ],
+     "false_signals": [
+      [
+       "Квантование моделей в INT8",
+       "model quantization",
+       0.859
+      ],
+      [
+       "FPGA-ускорение на периферии",
+       "FPGA acceleration",
+       0.405
+      ],
+      [
+       "NIST AI Risk Management Framework",
+       "NIST AI risk",
+       0.867
+      ],
+      [
+       "Библиотеки guardrails для LLM",
+       "guardrails LLM",
+       0.874
+      ],
+      [
+       "Комитеты по этике ИИ",
+       "AI ethics committee",
+       0.881
+      ],
+      [
+       "AR-поддержка выездного сервиса",
+       "AR service support",
+       0.952
+      ],
+      [
+       "Усовершенствованное управление процессом (MPC/APC)",
+       "advanced process control",
+       0.369
+      ],
+      [
+       "Промышленные цифровые платформы (MindSphere, Predix)",
+       "industrial digital platforms",
+       0.551
+      ],
+      [
+       "Память HBM",
+       "HBM memory",
+       0.856
+      ],
+      [
+       "Прямое жидкостное охлаждение стоек ЦОД",
+       "direct liquid cooling",
+       0.426
+      ],
+      [
+       "GPU-облака (CoreWeave, Lambda)",
+       "GPU clouds",
+       0.684
+      ],
+      [
+       "Шардирование модели и ZeRO",
+       "model sharding",
+       0.747
+      ],
+      [
+       "Спецификация CXL 2.0",
+       "CXL 2.0",
+       0.742
+      ],
+      [
+       "2D-машинное зрение для операций pick-and-place",
+       "2D machine vision",
+       0.58
+      ],
+      [
+       "Стандарты безопасности роботов ISO 10218 и ISO/TS 15066",
+       "robot safety standards",
+       0.924
+      ],
+      [
+       "Биометрическая аутентификация по лицу",
+       "facial biometric authentication",
+       0.708
+      ],
+      [
+       "3-D Secure 2.0",
+       "3D Secure 2.0",
+       0.717
+      ],
+      [
+       "Пилоты розничных цифровых валют центробанков",
+       "CBDC pilots",
+       0.652
+      ]
+     ]
+    },
+    "live": [
+     [
+      "agentic payments",
+      "agentic payments",
+      0.929
+     ],
+     [
+      "co-packaged optics",
+      "co-packaged optics",
+      0.632
+     ],
+     [
+      "stablecoin settlement rails",
+      "stablecoin settlement",
+      0.85
+     ],
+     [
+      "know your agent",
+      "know your agent",
+      0.906
+     ],
+     [
+      "vision language action model",
+      "vision language model",
+      0.791
+     ],
+     [
+      "machine unlearning",
+      "machine unlearning",
+      0.524
+     ],
+     [
+      "federated learning",
+      "federated learning",
+      0.001
+     ],
+     [
+      "blockchain",
+      "blockchain",
+      0.0
+     ],
+     [
+      "robotic process automation",
+      "robotic process automation",
+      0.012
+     ],
+     [
+      "open banking",
+      "open banking",
+      0.001
+     ]
+    ],
+    "live_correct": 10,
+    "hard": {
+     "n": 30,
+     "signal_share": 0.6333333333333333,
+     "accuracy": 0.5,
+     "recall": 0.6428571428571429,
+     "fpr": 0.625
+    }
+   },
+   "prompt3_fresh": {
+    "cross_oof": {
+     "n_pos": 100,
+     "n_neg": 156,
+     "recall": 0.85,
+     "fpr": 0.1346153846153846,
+     "accuracy": 0.859375,
+     "roc_auc": 0.9189743589743589
+    },
+    "org": {
+     "recall": 0.88,
+     "fpr": 0.11538461538461539,
+     "n_neg": 156,
+     "accuracy": 0.8828125,
+     "f1": 0.8543689320388349
+    }
+   }
+  }
+ },
+ "inference": {
+  "features": "data/features/stage1_inference.jsonl",
+  "threshold": 0.5900000000000003,
+  "words_pos": 3.92,
+  "words_neg": 2.8846153846153846,
+  "auc_words": 0.7573076923076923,
+  "all_empty_pos": 0.7,
+  "all_empty_neg": 0.16666666666666666,
+  "cv": {
+   "accuracy": 0.859375,
+   "precision": 0.7962962962962963,
+   "recall": 0.86,
+   "f1": 0.8269230769230769,
+   "roc_auc": 0.9075
+  },
+  "loao": {
+   "Edge": {
+    "accuracy": 0.7857142857142857,
+    "precision": 0.6842105263157895,
+    "recall": 0.8125,
+    "f1": 0.7428571428571429,
+    "roc_auc": 0.9230769230769231
+   },
+   "Защита ИИ": {
+    "accuracy": 0.9523809523809523,
+    "precision": 1.0,
+    "recall": 0.875,
+    "f1": 0.9333333333333333,
+    "roc_auc": 0.9975961538461539
+   },
+   "Индустриальный ИИ": {
+    "accuracy": 0.8604651162790697,
+    "precision": 0.7391304347826086,
+    "recall": 1.0,
+    "f1": 0.85,
+    "roc_auc": 0.9502262443438914
+   },
+   "Инфраструктура ИИ": {
+    "accuracy": 0.6976744186046512,
+    "precision": 0.5909090909090909,
+    "recall": 0.7647058823529411,
+    "f1": 0.6666666666666666,
+    "roc_auc": 0.8076923076923077
+   },
+   "Роботы": {
+    "accuracy": 0.7674418604651163,
+    "precision": 0.64,
+    "recall": 0.9411764705882353,
+    "f1": 0.7619047619047619,
+    "roc_auc": 0.914027149321267
+   },
+   "Финтех": {
+    "accuracy": 0.8372093023255814,
+    "precision": 0.7272727272727273,
+    "recall": 0.9411764705882353,
+    "f1": 0.8205128205128205,
+    "roc_auc": 0.9513574660633484
+   }
+  },
+  "loao_mean": {
+   "accuracy": 0.816814322628276,
+   "precision": 0.7302537965467026,
+   "recall": 0.889093137254902,
+   "f1": 0.7958791208791208,
+   "roc_auc": 0.9239960407239819
+  },
+  "loao_min_accuracy": 0.6976744186046512,
+  "seed_accuracy": {
+   "mean": 0.8502604166666666,
+   "std": 0.006639348324990605
+  },
+  "auc_by_length": {
+   "buckets": {
+    "1–2": {
+     "n": 64,
+     "pos": 4,
+     "auc": 0.9708333333333333
+    },
+    "3": {
+     "n": 87,
+     "pos": 32,
+     "auc": 0.88125
+    },
+    "4+": {
+     "n": 105,
+     "pos": 64,
+     "auc": 0.8346036585365854
+    }
+   },
+   "weighted_auc": 0.8845135448424797,
+   "covered": 256
+  },
+  "paths": {
+   "prompt0": {
+    "cross_oof": {
+     "n_pos": 100,
+     "n_neg": 156,
+     "recall": 0.86,
+     "fpr": 0.14102564102564102,
+     "accuracy": 0.859375,
+     "roc_auc": 0.9075
+    },
+    "org": {
+     "recall": 0.93,
+     "fpr": 0.11538461538461539,
+     "n_neg": 156,
+     "accuracy": 0.90234375,
+     "f1": 0.8815165876777251,
+     "missed": [
+      [
+       "Identity & access management для ИИ-агентов (agent identity, scoped pe",
+       "AI agent identity management",
+       0.557
+      ],
+      [
+       "Нейроморфные (brain-inspired) чипы для ИИ-нагрузок",
+       "neuromorphic AI chips",
+       0.517
+      ],
+      [
+       "Орбитальный edge-компьютинг: инференс на спутниках",
+       "orbital edge computing",
+       0.551
+      ],
+      [
+       "Дифференциально-приватные синтетические данные как контроль безопаснос",
+       "differentially private synthetic data",
+       0.489
+      ],
+      [
+       "Голосовые ИИ-агенты для взыскания и обслуживания долга на развивающихс",
+       "voice AI agents debt collection",
+       0.337
+      ],
+      [
+       "Edge-to-cloud оркестрация инференса (телеком-грид, on-device offload)",
+       "edge to cloud orchestration",
+       0.142
+      ],
+      [
+       "Агентные (multi-step) AI-workflow, исполняемые локально на NPU ПК",
+       "agent based ai workflow",
+       0.44
+      ]
+     ],
+     "false_signals": [
+      [
+       "Контейнеры и K3s на периферийных узлах",
+       "containers K3s edge nodes",
+       0.859
+      ],
+      [
+       "AR-поддержка выездного сервиса",
+       "AR field service support",
+       0.688
+      ],
+      [
+       "Генеративный ИИ для технической документации",
+       "generative AI technical documentation",
+       0.796
+      ],
+      [
+       "Edge-аналитика на промышленном шлюзе",
+       "edge analytics industrial gateway",
+       0.937
+      ],
+      [
+       "Кластеры на GPU NVIDIA H100",
+       "nvidia h100 gpu clusters",
+       0.847
+      ],
+      [
+       "Интерконнект InfiniBand",
+       "infiniband interconnect",
+       0.891
+      ],
+      [
+       "Прямое жидкостное охлаждение стоек ЦОД",
+       "direct liquid cooling data center racks",
+       0.896
+      ],
+      [
+       "GPU-облака (CoreWeave, Lambda)",
+       "gpu clouds coreweave lambda",
+       0.885
+      ],
+      [
+       "Шардирование модели и ZeRO",
+       "model sharding zero",
+       0.656
+      ],
+      [
+       "Спецификация CXL 2.0",
+       "CXL 2.0 specification",
+       0.753
+      ],
+      [
+       "Серверы инференса LLM (vLLM, TensorRT-LLM)",
+       "LLM inference servers",
+       0.615
+      ],
+      [
+       "2D-машинное зрение для операций pick-and-place",
+       "2D machine vision pick and place",
+       0.751
+      ],
+      [
+       "Стандарты безопасности роботов ISO 10218 и ISO/TS 15066",
+       "robot safety standards ISO",
+       0.631
+      ],
+      [
+       "Классическая телеоперация роботов",
+       "classical teleoperation robots",
+       0.941
+      ],
+      [
+       "Промышленные системы технического зрения Cognex",
+       "industrial vision systems cognex",
+       0.787
+      ],
+      [
+       "Токенизация карт в мобильных платежах",
+       "card tokenization mobile payments",
+       0.69
+      ],
+      [
+       "Графовая аналитика в антифроде",
+       "graph analytics antifraud",
+       0.815
+      ],
+      [
+       "eKYC по документам (OCR и проверка живости)",
+       "eKYC document verification",
+       0.6
+      ]
+     ]
+    },
+    "live": [
+     [
+      "agentic payments",
+      "agentic payments",
+      0.129
+     ],
+     [
+      "co-packaged optics",
+      "co-packaged optics",
+      0.701
+     ],
+     [
+      "stablecoin settlement rails",
+      "stablecoin settlement",
+      0.243
+     ],
+     [
+      "know your agent",
+      "know your agent",
+      0.679
+     ],
+     [
+      "vision language action model",
+      "vision language model",
+      0.267
+     ],
+     [
+      "machine unlearning",
+      "machine unlearning",
+      0.244
+     ],
+     [
+      "federated learning",
+      "federated learning",
+      0.003
+     ],
+     [
+      "blockchain",
+      "blockchain technology",
+      0.005
+     ],
+     [
+      "robotic process automation",
+      "robotic process automation",
+      0.001
+     ],
+     [
+      "open banking",
+      "open banking",
+      0.0
+     ]
+    ],
+    "live_correct": 6,
+    "hard": {
+     "n": 30,
+     "signal_share": 0.7333333333333333,
+     "accuracy": 0.5333333333333333,
+     "recall": 0.7857142857142857,
+     "fpr": 0.6875
+    }
+   },
+   "prompt0_fresh": {
+    "cross_oof": {
+     "n_pos": 100,
+     "n_neg": 156,
+     "recall": 0.9,
+     "fpr": 0.14102564102564102,
+     "accuracy": 0.875,
+     "roc_auc": 0.9222115384615384
+    },
+    "org": {
+     "recall": 0.97,
+     "fpr": 0.11538461538461539,
+     "n_neg": 156,
+     "accuracy": 0.91796875,
+     "f1": 0.9023255813953489
+    }
+   },
+   "prompt3": {
+    "cross_oof": {
+     "n_pos": 100,
+     "n_neg": 156,
+     "recall": 0.36,
+     "fpr": 0.00641025641025641,
+     "accuracy": 0.74609375,
+     "roc_auc": 0.927948717948718
+    },
+    "org": {
+     "recall": 0.42,
+     "fpr": 0.00641025641025641,
+     "n_neg": 156,
+     "accuracy": 0.76953125,
+     "f1": 0.5874125874125874,
+     "missed": [
+      [
+       "Автоматизированный red-teaming ИИ-моделей как услуга (continuous AI re",
+       "AI red teaming",
+       0.022
+      ],
+      [
+       "CAD-native «engineering intelligence»: ИИ-суррогаты физики + генератив",
+       "engineering intelligence",
+       0.088
+      ],
+      [
+       "Проактивные ИИ-агенты теплового управления: упреждающее охлаждение ЦОД",
+       "proactive thermal management",
+       0.424
+      ],
+      [
+       "Нейроморфные (brain-inspired) чипы для ИИ-нагрузок",
+       "neuromorphic chips",
+       0.388
+      ],
+      [
+       "App Store для роботов: маркетплейсы навыков/движений",
+       "robot app store",
+       0.126
+      ],
+      [
+       "Телеоперационные данные как отдельная индустрия (data-as-a-service для",
+       "teleoperation data",
+       0.141
+      ],
+      [
+       "Защита онбординга от инъекционных атак и дипфейков (NFC-anchor + двухш",
+       "onboarding protection",
+       0.155
+      ],
+      [
+       "Орбитальный edge-компьютинг: инференс на спутниках",
+       "orbital edge computing",
+       0.551
+      ],
+      [
+       "Федеративное обучение как инфраструктура «суверенного» приватного разв",
+       "federated learning",
+       0.003
+      ],
+      [
+       "LLM-файрволы на сетевом/edge-уровне (AI runtime gateway)",
+       "LLM firewall",
+       0.169
+      ],
+      [
+       "Дифференциально-приватные синтетические данные как контроль безопаснос",
+       "differentially private synthetic data",
+       0.489
+      ],
+      [
+       "Конфиденциальный инференс в TEE с удалённой аттестацией и подписанными",
+       "confidential inference",
+       0.23
+      ],
+      [
+       "Статистические водяные знаки для ТЕКСТА LLM под требования EU AI Act",
+       "statistical watermarking",
+       0.29
+      ],
+      [
+       "Robotics foundation models, обучаемые на данных внутри действующих зав",
+       "robotics foundation models",
+       0.136
+      ],
+      [
+       "Vision foundation models для контроля качества, где задача задаётся ес",
+       "vision foundation models",
+       0.192
+      ],
+      [
+       "Агентный ИИ, действующий внутри стека OT (PLC/SCADA/MES/ERP) с журнали",
+       "agent AI OT",
+       0.202
+      ],
+      [
+       "ИИ-операторы виртуальных электростанций: автоматическое трейдинг-плани",
+       "AI virtual power plant",
+       0.382
+      ],
+      [
+       "ИИ-компиляторы и автоматическая оптимизация инференса как отдельная ка",
+       "AI compilers",
+       0.012
+      ],
+      [
+       "Малые модульные реакторы (SMR) как выделенный источник питания ИИ-ЦОД",
+       "small modular reactors",
+       0.156
+      ],
+      [
+       "Суверенные ИИ-облака, работающие в полностью отключённом (disconnected",
+       "sovereign AI clouds",
+       0.303
+      ],
+      [
+       "Дексterity-кисти как самостоятельный компонентный рынок (не часть гума",
+       "dexterity grippers",
+       0.251
+      ],
+      [
+       "Роевая робототехника выходит из лаборатории (сортировка, полевые работ",
+       "swarm robotics",
+       0.005
+      ],
+      [
+       "Голосовые ИИ-агенты для взыскания и обслуживания долга на развивающихс",
+       "voice AI agents",
+       0.092
+      ],
+      [
+       "Ончейн-скоринг и рейтинги для необеспеченного/недообеспеченного кредит",
+       "onchain scoring",
+       0.489
+      ],
+      [
+       "Стейблкоины локальных валют (не-USD) и ончейн-FX между корридорами",
+       "stablecoins local currencies",
+       0.524
+      ],
+      [
+       "Федеративное обучение для межбанковского AML/антифрода (без обмена сыр",
+       "federated learning AML",
+       0.135
+      ],
+      [
+       "Аналоговые compute-in-memory чипы для edge-инференса",
+       "analog compute memory",
+       0.585
+      ],
+      [
+       "Нейроморфные edge-процессоры, встраиваемые в стандартные EDA/дизайн-по",
+       "neuromorphic edge processors",
+       0.563
+      ],
+      [
+       "Оркестрация Edge AI на парках из тысяч устройств (control plane для ed",
+       "edge AI orchestration",
+       0.56
+      ],
+      [
+       "Machine unlearning как средство ремедиации рисков модели (удаление дан",
+       "machine unlearning",
+       0.244
+      ],
+      [
+       "Интерпретируемость как операционный защитный контроль (interpretabilit",
+       "interpretability safeguards",
+       0.431
+      ],
+      [
+       "Криптографическая верификация трафика агентов (Web Bot Auth, signed ag",
+       "cryptographic agent verification",
+       0.555
+      ],
+      [
+       "Криптографическая подпись моделей и AI-SBOM (провенанс цепочки поставо",
+       "model provenance",
+       0.39
+      ],
+      [
+       "Foundation-модели промышленных временных рядов (S-E-F-C: setpoint/effo",
+       "foundation model",
+       0.002
+      ],
+      [
+       "Акустическая диагностика оборудования на edge: слияние звука, вибрации",
+       "edge acoustics",
+       0.251
+      ],
+      [
+       "ИИ-управление процессами в полупроводниковом фабе и новые ИИ-сенсоры п",
+       "AI process control",
+       0.15
+      ],
+      [
+       "Децентрализованные / распределённые сети инференса",
+       "distributed inference",
+       0.063
+      ],
+      [
+       "Фотонные/оптические процессоры для инференса (вычисления светом)",
+       "photonic processors",
+       0.243
+      ],
+      [
+       "Дешёвые массовые автономные подводные аппараты как «постоянная сеть» о",
+       "autonomous underwater vehicles",
+       0.11
+      ],
+      [
+       "Страхование роботов и андеррайтинг по телеметрии; RaaS-контракты с SLA",
+       "robot insurance",
+       0.421
+      ],
+      [
+       "Тактильно-обусловленные VLA-модели (touch-in-the-loop манипуляция)",
+       "touch-in-the-loop",
+       0.383
+      ],
+      [
+       "Браузерно-нативные автономные ИИ-агенты комплаенса (KYC/AML «агентная ",
+       "browser-native AI agents",
+       0.319
+      ],
+      [
+       "Машинные микроплатежи по HTTP 402 (оплата за API-вызов, стриминговые п",
+       "HTTP 402 payments",
+       0.543
+      ],
+      [
+       "Переиспользуемые ZK-верифицируемые credentials для KYC (zk-KYC)",
+       "zk-KYC",
+       0.119
+      ],
+      [
+       "Агентные (multi-step) AI-workflow, исполняемые локально на NPU ПК",
+       "agent AI workflow",
+       0.077
+      ],
+      [
+       "Дообучение и мульти-LoRA персонализация прямо на смартфоне",
+       "LoRA personalization",
+       0.424
+      ],
+      [
+       "LLM-генерация кода ПЛК на IEC 61131-3 Structured Text с замыканием на ",
+       "LLM code generation",
+       0.035
+      ],
+      [
+       "Самообучающиеся контуры управления: RL прямо на промышленном контролле",
+       "reinforcement learning control",
+       0.1
+      ],
+      [
+       "Федеративное обучение между площадками/предприятиями: модели учатся на",
+       "federated learning",
+       0.003
+      ],
+      [
+       "Сверхпроводящие / криогенные вычисления для ИИ-ЦОД",
+       "superconducting computing",
+       0.307
+      ],
+      [
+       "Simulation-first стеки с zero-shot переносом (обучение полностью в сим",
+       "simulation-first learning",
+       0.487
+      ],
+      [
+       "Бенчмарки и стресс-тесты LLM-агентов для трейдинга (в т.ч. состязатель",
+       "LLM trading benchmarks",
+       0.465
+      ],
+      [
+       "Депозитные токены банков на публичных блокчейнах",
+       "bank deposit tokens",
+       0.348
+      ],
+      [
+       "Confidential computing на слабых edge-устройствах (TEE + удалённая атт",
+       "confidential edge computing",
+       0.499
+      ],
+      [
+       "In-sensor / processing-in-pixel вычисления (инференс внутри пиксельной",
+       "processing in pixel",
+       0.067
+      ],
+      [
+       "Спекулятивный декодинг с выгрузкой веса во флеш-память смартфона",
+       "speculative decoding",
+       0.19
+      ],
+      [
+       "Самовосстанавливающиеся материалы и «sense-healing» электронная кожа",
+       "self-healing materials",
+       0.31
+      ],
+      [
+       "Постквантовая криптография в финансовой инфраструктуре (приоритизация ",
+       "post-quantum cryptography",
+       0.006
+      ]
+     ],
+     "false_signals": [
+      [
+       "Прямое жидкостное охлаждение стоек ЦОД",
+       "direct liquid cooling",
+       0.641
+      ]
+     ]
+    },
+    "live": [
+     [
+      "agentic payments",
+      "agentic payments",
+      0.129
+     ],
+     [
+      "co-packaged optics",
+      "co-packaged optics",
+      0.701
+     ],
+     [
+      "stablecoin settlement rails",
+      "stablecoin settlement",
+      0.243
+     ],
+     [
+      "know your agent",
+      "know your agent",
+      0.679
+     ],
+     [
+      "vision language action model",
+      "vision language model",
+      0.267
+     ],
+     [
+      "machine unlearning",
+      "machine unlearning",
+      0.244
+     ],
+     [
+      "federated learning",
+      "federated learning",
+      0.003
+     ],
+     [
+      "blockchain",
+      "blockchain",
+      0.0
+     ],
+     [
+      "robotic process automation",
+      "robotic process automation",
+      0.001
+     ],
+     [
+      "open banking",
+      "open banking",
+      0.0
+     ]
+    ],
+    "live_correct": 6,
+    "hard": {
+     "n": 30,
+     "signal_share": 0.3333333333333333,
+     "accuracy": 0.5333333333333333,
+     "recall": 0.35714285714285715,
+     "fpr": 0.3125
+    }
+   },
+   "prompt3_fresh": {
+    "cross_oof": {
+     "n_pos": 100,
+     "n_neg": 156,
+     "recall": 0.3,
+     "fpr": 0.00641025641025641,
+     "accuracy": 0.72265625,
+     "roc_auc": 0.9021153846153845
+    },
+    "org": {
+     "recall": 0.39,
+     "fpr": 0.00641025641025641,
+     "n_neg": 156,
+     "accuracy": 0.7578125,
+     "f1": 0.5571428571428572
+    }
+   }
+  }
+ },
+ "inference_v3": {
+  "features": "data/features/stage1_inference_v3.jsonl",
+  "threshold": 0.48000000000000026,
+  "words_pos": 2.68,
+  "words_neg": 1.8525641025641026,
+  "auc_words": 0.7955769230769231,
+  "all_empty_pos": 0.17,
+  "all_empty_neg": 0.0,
+  "cv": {
+   "accuracy": 0.87109375,
+   "precision": 0.819047619047619,
+   "recall": 0.86,
+   "f1": 0.8390243902439024,
+   "roc_auc": 0.9394230769230769
+  },
+  "loao": {
+   "Edge": {
+    "accuracy": 0.9523809523809523,
+    "precision": 0.9375,
+    "recall": 0.9375,
+    "f1": 0.9375,
+    "roc_auc": 0.9819711538461537
+   },
+   "Защита ИИ": {
+    "accuracy": 0.8809523809523809,
+    "precision": 0.7894736842105263,
+    "recall": 0.9375,
+    "f1": 0.8571428571428571,
+    "roc_auc": 0.9543269230769231
+   },
+   "Индустриальный ИИ": {
+    "accuracy": 0.8604651162790697,
+    "precision": 0.8666666666666667,
+    "recall": 0.7647058823529411,
+    "f1": 0.8125,
+    "roc_auc": 0.916289592760181
+   },
+   "Инфраструктура ИИ": {
+    "accuracy": 0.7906976744186046,
+    "precision": 0.7,
+    "recall": 0.8235294117647058,
+    "f1": 0.7567567567567568,
+    "roc_auc": 0.8755656108597285
+   },
+   "Роботы": {
+    "accuracy": 0.813953488372093,
+    "precision": 0.8,
+    "recall": 0.7058823529411765,
+    "f1": 0.75,
+    "roc_auc": 0.9434389140271493
+   },
+   "Финтех": {
+    "accuracy": 0.8604651162790697,
+    "precision": 0.8235294117647058,
+    "recall": 0.8235294117647058,
+    "f1": 0.8235294117647058,
+    "roc_auc": 0.9411764705882353
+   }
+  },
+  "loao_mean": {
+   "accuracy": 0.8598191214470283,
+   "precision": 0.8195282937736498,
+   "recall": 0.8321078431372548,
+   "f1": 0.8229048376107199,
+   "roc_auc": 0.9354614441930619
+  },
+  "loao_min_accuracy": 0.7906976744186046,
+  "seed_accuracy": {
+   "mean": 0.85546875,
+   "std": 0.014615849167085708
+  },
+  "auc_by_length": {
+   "buckets": {
+    "1–2": {
+     "n": 175,
+     "pos": 38,
+     "auc": 0.9222051479062621
+    },
+    "3": {
+     "n": 72,
+     "pos": 54,
+     "auc": 0.875514403292181
+    },
+    "4+": {
+     "n": 9,
+     "pos": 8,
+     "auc": 1.0
+    }
+   },
+   "weighted_auc": 0.9118083512524723,
+   "covered": 256
+  },
+  "paths": {
+   "prompt0": {
+    "cross_oof": {
+     "n_pos": 100,
+     "n_neg": 156,
+     "recall": 0.99,
+     "fpr": 0.4230769230769231,
+     "accuracy": 0.73828125,
+     "roc_auc": 0.8500641025641025
+    },
+    "org": {
+     "recall": 1.0,
+     "fpr": 0.41025641025641024,
+     "n_neg": 156,
+     "accuracy": 0.75,
+     "f1": 0.7575757575757575,
+     "missed": [],
+     "false_signals": [
+      [
+       "Модули NVIDIA Jetson для edge-инференса",
+       "NVIDIA Jetson edge inference",
+       0.995
+      ],
+      [
+       "TensorFlow Lite / LiteRT — инференс на устройстве",
+       "TensorFlow Lite device inference",
+       0.992
+      ],
+      [
+       "TinyML — ML на микроконтроллерах",
+       "TinyML microcontrollers",
+       0.948
+      ],
+      [
+       "Квантование моделей в INT8",
+       "model quantization INT8",
+       0.885
+      ],
+      [
+       "NPU Qualcomm Hexagon в смартфонах",
+       "Qualcomm Hexagon NPU",
+       0.908
+      ],
+      [
+       "AI PC / Copilot+ PC",
+       "AI PC Copilot",
+       0.969
+      ],
+      [
+       "Голосовые ассистенты в умных колонках",
+       "voice assistants smart speakers",
+       0.703
+      ],
+      [
+       "Контейнеры и K3s на периферийных узлах",
+       "containers K3s edge nodes",
+       0.994
+      ],
+      [
+       "Цифровой двойник устройства",
+       "device digital twin",
+       0.902
+      ],
+      [
+       "FPGA-ускорение на периферии",
+       "FPGA acceleration edge",
+       0.992
+      ],
+      [
+       "NIST AI Risk Management Framework",
+       "NIST AI risk management",
+       0.705
+      ],
+      [
+       "OWASP Top 10 для LLM-приложений",
+       "OWASP Top 10 LLM",
+       0.871
+      ],
+      [
+       "RLHF — обучение с подкреплением на обратной связи человека",
+       "reinforcement learning human feedback",
+       0.799
+      ],
+      [
+       "Классификаторы модерации контента",
+       "content moderation classifiers",
+       0.528
+      ],
+      [
+       "Промпт-инжиниринг",
+       "prompt engineering",
+       0.714
+      ],
+      [
+       "Библиотеки guardrails для LLM",
+       "LLM guardrails libraries",
+       0.989
+      ],
+      [
+       "Контроль качества свёрточными сетями по размеченным дефектам",
+       "convolutional networks quality control",
+       0.996
+      ],
+      [
+       "SCADA — системы диспетчерского управления",
+       "SCADA systems",
+       0.533
+      ],
+      [
+       "ISA-95 (IEC 62264)",
+       "ISA-95 IEC 62264",
+       0.543
+      ],
+      [
+       "Цифровой двойник производственной линии",
+       "digital twin production line",
+       0.758
+      ],
+      [
+       "AR-поддержка выездного сервиса",
+       "AR field service support",
+       0.984
+      ],
+      [
+       "Дашборды OEE и производственная BI-аналитика",
+       "OEE dashboards manufacturing BI",
+       0.97
+      ],
+      [
+       "Системы энергомониторинга предприятия",
+       "enterprise energy monitoring",
+       0.968
+      ],
+      [
+       "ERP-системы на производстве",
+       "ERP manufacturing systems",
+       0.987
+      ],
+      [
+       "Детекция средств индивидуальной защиты видеоаналитикой",
+       "PPE detection video analytics",
+       0.98
+      ],
+      [
+       "ML-прогнозирование спроса в цепях поставок",
+       "ML demand forecasting supply chain",
+       0.987
+      ],
+      [
+       "Генеративный ИИ для технической документации",
+       "generative AI technical documentation",
+       0.995
+      ],
+      [
+       "Edge-аналитика на промышленном шлюзе",
+       "edge analytics industrial gateway",
+       0.99
+      ],
+      [
+       "Кластеры на GPU NVIDIA H100",
+       "nvidia h100 gpu clusters",
+       0.991
+      ],
+      [
+       "Память HBM",
+       "hbm memory",
+       0.792
+      ],
+      [
+       "Интерконнект InfiniBand",
+       "infiniband interconnect",
+       0.924
+      ],
+      [
+       "RAG — генерация с поиском по документам",
+       "rag document search generation",
+       0.988
+      ],
+      [
+       "Архитектуры Mixture of Experts",
+       "mixture of experts architectures",
+       0.918
+      ],
+      [
+       "Прямое жидкостное охлаждение стоек ЦОД",
+       "direct liquid cooling data center racks",
+       0.984
+      ],
+      [
+       "Тензорные процессоры Google TPU",
+       "google tpu tensor processors",
+       0.978
+      ],
+      [
+       "GPU-облака (CoreWeave, Lambda)",
+       "gpu clouds coreweave lambda",
+       0.99
+      ],
+      [
+       "Шардирование модели и ZeRO",
+       "model sharding zero",
+       0.994
+      ],
+      [
+       "Спецификация CXL 2.0",
+       "CXL 2.0 specification",
+       0.972
+      ],
+      [
+       "Серверы инференса LLM (vLLM, TensorRT-LLM)",
+       "LLM inference servers",
+       0.965
+      ],
+      [
+       "AMR-роботы на складах",
+       "AMR warehouse robots",
+       0.983
+      ],
+      [
+       "Шестиосевые промышленные манипуляторы",
+       "six-axis industrial manipulators",
+       0.605
+      ],
+      [
+       "LiDAR в системах помощи водителю (ADAS)",
+       "LiDAR ADAS",
+       0.762
+      ],
+      [
+       "SLAM — одновременная локализация и картографирование",
+       "SLAM localization mapping",
+       0.979
+      ],
+      [
+       "Гуманоидные роботы общего назначения",
+       "humanoid general purpose robots",
+       0.767
+      ],
+      [
+       "Обучение с подкреплением в робосимуляторах (Isaac Gym)",
+       "reinforcement learning robot simulators",
+       0.99
+      ],
+      [
+       "Роботизированная сборка автомобилей",
+       "automated car assembly",
+       0.535
+      ],
+      [
+       "2D-машинное зрение для операций pick-and-place",
+       "2D machine vision pick and place",
+       0.94
+      ],
+      [
+       "Сельхоздроны для опрыскивания",
+       "agricultural drones spraying",
+       0.54
+      ],
+      [
+       "Стандарты безопасности роботов ISO 10218 и ISO/TS 15066",
+       "robot safety standards ISO",
+       0.995
+      ],
+      [
+       "Классическая телеоперация роботов",
+       "classical teleoperation robots",
+       0.988
+      ],
+      [
+       "Промышленные системы технического зрения Cognex",
+       "industrial vision systems cognex",
+       0.987
+      ],
+      [
+       "Автономные грузовики четвёртого уровня",
+       "level 4 autonomous trucks",
+       0.902
+      ],
+      [
+       "QR-платежи и системы быстрых платежей (UPI, СБП, Pix)",
+       "qr payments fast payment systems",
+       0.982
+      ],
+      [
+       "Чат-боты в банковском обслуживании",
+       "chatbots banking services",
+       0.985
+      ],
+      [
+       "Криптобиржи и биткоин",
+       "crypto exchanges bitcoin",
+       0.954
+      ],
+      [
+       "Банкинг в метавселенной",
+       "banking metaverse",
+       0.761
+      ],
+      [
+       "Кредитный скоринг на градиентном бустинге",
+       "credit scoring gradient boosting",
+       0.991
+      ],
+      [
+       "3-D Secure 2.0",
+       "3d secure 2.0",
+       0.661
+      ],
+      [
+       "Токенизация карт в мобильных платежах",
+       "card tokenization mobile payments",
+       0.978
+      ],
+      [
+       "Встроенные финансы и Banking-as-a-Service",
+       "embedded finance banking as a service",
+       0.829
+      ],
+      [
+       "Пилоты розничных цифровых валют центробанков",
+       "central bank digital currency pilots",
+       0.851
+      ],
+      [
+       "Долларовые стейблкоины (USDT, USDC)",
+       "stablecoins USDT USDC",
+       0.782
+      ],
+      [
+       "Графовая аналитика в антифроде",
+       "graph analytics antifraud",
+       0.914
+      ],
+      [
+       "eKYC по документам (OCR и проверка живости)",
+       "eKYC document verification",
+       0.979
+      ]
+     ]
+    },
+    "live": [
+     [
+      "agentic payments",
+      "agentic payments",
+      0.972
+     ],
+     [
+      "co-packaged optics",
+      "co-packaged optics",
+      0.447
+     ],
+     [
+      "stablecoin settlement rails",
+      "stablecoin settlement",
+      0.833
+     ],
+     [
+      "know your agent",
+      "know your agent",
+      0.937
+     ],
+     [
+      "vision language action model",
+      "vision language model",
+      0.997
+     ],
+     [
+      "machine unlearning",
+      "machine unlearning",
+      0.677
+     ],
+     [
+      "federated learning",
+      "federated learning",
+      0.509
+     ],
+     [
+      "blockchain",
+      "blockchain technology",
+      0.175
+     ],
+     [
+      "robotic process automation",
+      "robotic process automation",
+      0.192
+     ],
+     [
+      "open banking",
+      "open banking",
+      0.011
+     ]
+    ],
+    "live_correct": 8,
+    "hard": {
+     "n": 30,
+     "signal_share": 0.8666666666666667,
+     "accuracy": 0.5333333333333333,
+     "recall": 0.9285714285714286,
+     "fpr": 0.8125
+    }
+   },
+   "prompt0_fresh": {
+    "cross_oof": {
+     "n_pos": 100,
+     "n_neg": 156,
+     "recall": 0.99,
+     "fpr": 0.4166666666666667,
+     "accuracy": 0.7421875,
+     "roc_auc": 0.854775641025641
+    },
+    "org": {
+     "recall": 1.0,
+     "fpr": 0.40384615384615385,
+     "n_neg": 156,
+     "accuracy": 0.75390625,
+     "f1": 0.7604562737642586
+    }
+   },
+   "prompt3": {
+    "cross_oof": {
+     "n_pos": 100,
+     "n_neg": 156,
+     "recall": 0.86,
+     "fpr": 0.12179487179487179,
+     "accuracy": 0.87109375,
+     "roc_auc": 0.9394230769230769
+    },
+    "org": {
+     "recall": 0.99,
+     "fpr": 0.08333333333333333,
+     "n_neg": 156,
+     "accuracy": 0.9453125,
+     "f1": 0.9339622641509434,
+     "missed": [
+      [
+       "ИИ-компиляторы и автоматическая оптимизация инференса как отдельная ка",
+       "AI compilers",
+       0.239
+      ]
+     ],
+     "false_signals": [
+      [
+       "Квантование моделей в INT8",
+       "model quantization",
+       0.662
+      ],
+      [
+       "Федеративное обучение в клавиатуре смартфона (Gboard)",
+       "federated learning",
+       0.509
+      ],
+      [
+       "NIST AI Risk Management Framework",
+       "NIST AI risk",
+       0.693
+      ],
+      [
+       "Промпт-инжиниринг",
+       "prompt engineering",
+       0.714
+      ],
+      [
+       "Библиотеки guardrails для LLM",
+       "guardrails LLM",
+       0.499
+      ],
+      [
+       "Комитеты по этике ИИ",
+       "AI ethics committee",
+       0.501
+      ],
+      [
+       "AR-поддержка выездного сервиса",
+       "AR service support",
+       0.612
+      ],
+      [
+       "Память HBM",
+       "HBM memory",
+       0.792
+      ],
+      [
+       "Прямое жидкостное охлаждение стоек ЦОД",
+       "direct liquid cooling",
+       0.644
+      ],
+      [
+       "GPU-облака (CoreWeave, Lambda)",
+       "GPU clouds",
+       0.687
+      ],
+      [
+       "Спецификация CXL 2.0",
+       "CXL 2.0",
+       0.762
+      ],
+      [
+       "Стандарты безопасности роботов ISO 10218 и ISO/TS 15066",
+       "robot safety standards",
+       0.712
+      ],
+      [
+       "3-D Secure 2.0",
+       "3D Secure 2.0",
+       0.661
+      ]
+     ]
+    },
+    "live": [
+     [
+      "agentic payments",
+      "agentic payments",
+      0.972
+     ],
+     [
+      "co-packaged optics",
+      "co-packaged optics",
+      0.447
+     ],
+     [
+      "stablecoin settlement rails",
+      "stablecoin settlement",
+      0.833
+     ],
+     [
+      "know your agent",
+      "know your agent",
+      0.937
+     ],
+     [
+      "vision language action model",
+      "vision language model",
+      0.997
+     ],
+     [
+      "machine unlearning",
+      "machine unlearning",
+      0.677
+     ],
+     [
+      "federated learning",
+      "federated learning",
+      0.509
+     ],
+     [
+      "blockchain",
+      "blockchain",
+      0.0
+     ],
+     [
+      "robotic process automation",
+      "robotic process automation",
+      0.192
+     ],
+     [
+      "open banking",
+      "open banking",
+      0.011
+     ]
+    ],
+    "live_correct": 8,
+    "hard": {
+     "n": 30,
+     "signal_share": 0.6,
+     "accuracy": 0.5333333333333333,
+     "recall": 0.6428571428571429,
+     "fpr": 0.5625
+    }
+   },
+   "prompt3_fresh": {
+    "cross_oof": {
+     "n_pos": 100,
+     "n_neg": 156,
+     "recall": 0.85,
+     "fpr": 0.12179487179487179,
+     "accuracy": 0.8671875,
+     "roc_auc": 0.9323717948717948
+    },
+    "org": {
+     "recall": 0.97,
+     "fpr": 0.08333333333333333,
+     "n_neg": 156,
+     "accuracy": 0.9375,
+     "f1": 0.9238095238095237
+    }
+   }
+  }
+ }
+}

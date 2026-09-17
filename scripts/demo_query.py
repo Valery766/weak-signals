@@ -1,6 +1,13 @@
 """Консольный сценарий этапа 2: свободный запрос → ТОП-15 в терминале и JSON.
 
     .venv/bin/python scripts/demo_query.py "перспективные решения в финтехе" [--top 15] [--out result.json]
+                                           [--model data/model/stage2.joblib]
+
+Кандидатов классифицирует рабочая модель data/model/stage1.joblib: она обучена
+на коротких английских терминах, которые выписывает LLM, — том же стиле, в
+каком имена кандидатов извлекаются из документов. Если файла нет, берётся
+data/model/stage2.joblib с предупреждением. --model — другой файл модели
+(например, data/model/stage2.joblib, вариант expert, — для сравнения).
 
 Печатает для каждого сигнала: название, балл (стадия + тренд), вероятность,
 краткое объяснение и источники с метаданными; затем исключённых кандидатов
@@ -26,7 +33,7 @@ load_dotenv(ROOT / ".env")
 
 from ws import stage2  # noqa: E402
 from ws.llm import LLM  # noqa: E402
-from ws.model import Stage1Model  # noqa: E402
+from ws.model import MODEL_CARDS, STAGE1_MODEL_PATH, STAGE2_MODEL_PATH, Stage1Model  # noqa: E402
 from ws.sources.registry import build_extractor  # noqa: E402
 
 logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
@@ -37,19 +44,31 @@ def main() -> None:
     ap.add_argument("text")
     ap.add_argument("--top", type=int, default=15)
     ap.add_argument("--out", default="")
+    ap.add_argument("--model", default="", help="файл модели (по умолчанию data/model/stage1.joblib)")
     args = ap.parse_args()
 
     t0 = time.time()
     llm = LLM()
     if not llm.available:
         raise SystemExit("нет ключа Yandex AI Studio в .env (YC_API_KEY, YC_FOLDER_ID)")
-    model = Stage1Model.load()
+    if args.model:
+        model_path = Path(args.model)
+        info = {"name": f"LogReg {model_path.name}", "file": str(model_path), "variant": "", "terms_style": ""}
+    elif STAGE1_MODEL_PATH.exists():
+        model_path, info = STAGE1_MODEL_PATH, dict(MODEL_CARDS["stage1"])
+    else:
+        model_path, info = STAGE2_MODEL_PATH, dict(MODEL_CARDS["stage2"], fallback=True)
+        print(f"ВНИМАНИЕ: нет {STAGE1_MODEL_PATH.name} — кандидатов классифицирует {STAGE2_MODEL_PATH.name}, "
+              "обученная на другом стиле терминов")
+    model = Stage1Model.load(model_path)
+    print(f"Классификатор кандидатов: {info['name']} — {model_path} (порог {model.threshold:.2f})")
     ex = build_extractor()
 
     def say(msg: str) -> None:
         print(f"[{time.time() - t0:6.1f} c] {msg}")
 
-    res = stage2.run_query(args.text, llm, ex.sources, ex, model, top=args.top, progress=say)
+    res = stage2.run_query(args.text, llm, ex.sources, ex, model, top=args.top, progress=say,
+                           model_info=info)
 
     print("\n" + "=" * 78)
     print(f"Запрос: {res['query']}   Область: {res['parsed'].get('area')}   Модель: {res['model']}")
@@ -57,6 +76,10 @@ def main() -> None:
     print(f"Документов: {s['documents']}  Источников: {len(s['sources_used'])}  Кандидатов: {s['candidates']}  "
           f"Включено: {s['included']}  Исключено: {s['excluded']}  Уверенность > 75 %: {s['confident_75']}  "
           f"Время: {s['seconds']} c")
+    clf = s.get("classifier") or {}
+    if clf:
+        print(f"Классификатор: {clf['name']} ({clf['file']}, порог {clf['threshold']:.2f}); "
+              f"оценено {clf['scored']}, выше порога {clf['labelled_signal']}")
     for r in res["trends"]:
         print("\n" + "-" * 78)
         print(f"{r['rank']:>2}. {r['name_ru']}  ({r['name_en']})")

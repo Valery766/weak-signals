@@ -15,6 +15,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import math
 import re
 import time
 from collections import Counter
@@ -210,8 +211,6 @@ def merge_similar(cands: list[dict], area_words: set[str]) -> list[dict]:
 
 
 STANDARD_RX = re.compile(r"\b(iso|iec|ieee|rfc|etsi|3gpp|itu|gost|гост|pci dss|swift|iso/iec)\b", re.I)
-DEPLOY_RX = re.compile(r"\b(raises|raised|funding|series [abc]|launch|launches|deploy|deployed|pilot|"
-                       r"customers|production|rollout|partnership|contract|acquire)\b", re.I)
 
 
 def _recent(doc: SourceDoc, min_year: int) -> bool:
@@ -448,28 +447,159 @@ def _mentions(doc: SourceDoc, query: str, loose: bool = False) -> bool:
     return hits >= need
 
 
-def estimate_stage(docs: list[SourceDoc], feats: dict) -> int:
-    """Стадия по составу подтверждений: методика организаторов, формализованная."""
+# --------------------------------------------------------------------------
+# Стадия и тренд: балл по методике организаторов = стадия (1–4) + тренд (1–3)
+# --------------------------------------------------------------------------
+# Правила откалиброваны на разметке организаторов (100 сигналов датасета,
+# поля stage/trend/score) скриптом scripts/eval_scoring.py: семейство правил
+# задано заранее по словесным основаниям организаторов (поля why, stage_raw,
+# trend_raw), пороги выбраны вложенной кросс-валидацией 5×3 и проверены
+# leave-one-area-out. Метрики до и после, риски —
+# docs/agent-reports/2026-09-17-scoring-calibration.md.
+
+# Новость о деньгах: раунд, оценка, инвесторы, поглощение.
+FUNDING_RX = re.compile(
+    r"\b(raises?|raised|raising|funding|funded|pre-seed|seed round|seed funding|series [a-f]|valuation|"
+    r"investors?|investment|invests?|backed|venture|unicorn|ipo|acquires?|acquired|acquisition|"
+    r"привл[её]к\w*|раунд\w*|инвестиц\w*|инвестор\w*|поглощ\w*)\b", re.I)
+# Новость об опытной эксплуатации: пилот, испытания, PoC, песочница, контракт.
+PILOT_RX = re.compile(
+    r"\b(pilots?|piloting|trials?|proof[- ]of[- ]concept|poc|testbed|sandbox|prototypes?|demos?|"
+    r"demonstrat\w+|beta|preview|early access|contracts?|partnership|partners? with|"
+    r"пилот\w*|прототип\w*|испытан\w*|тестирова\w*|песочниц\w*|контракт\w*|партн[её]рств\w*)\b", re.I)
+# Новость о внедрении: запуск продукта, клиенты, серийное производство, развёртывание.
+DEPLOY_RX = re.compile(
+    r"\b(launch(?:es|ed)?|unveil(?:s|ed)?|rolls? out|rollout|generally available|general availability|"
+    r"now available|customers?|clients?|deploy(?:s|ed|ment|ments)?|in production|mass production|"
+    r"commerciali[sz]\w*|commercially|ships|shipping|adopt(?:s|ed|ion)|"
+    r"запуст\w*|запуск\w*|внедр\w*|клиент\w*|коммерческ\w*|серийн\w*)\b", re.I)
+
+# Правило стадии — «балльная» лестница вокруг базовой стадии. Базовая стадия —
+# то, что ставится, когда подтверждения ни о чём не говорят: у организаторов
+# стадия распределена 8 / 30 / 23 / 39 % (концепция … внедрение), и отсутствие
+# найденных документов — это провал поиска, а не «концепция». Поправки:
+#   up_companies  — +1, если в выборке или в счётчике YC есть стартап;
+#   up_market     — +1, если новостей о запуске/клиентах/раунде не меньше N;
+#   down_patents  — −1, если есть патенты, а рыночных подтверждений нет;
+#   down_papers   — −1, если публикаций не меньше N, а новостей нет;
+#   concept       — 1, если подтверждают только публикации (нет ни новостей,
+#                   ни кода, ни компаний, ни патентов).
+# None / False — поправка выключена. Значения выбраны вложенной CV (см. отчёт);
+# поправки, которые не пережили отбор, выключены.
+STAGE_RULE = {"base": 3, "up_companies": False, "up_market": None, "down_patents": False,
+              "down_papers": None, "concept": False}
+
+
+def stage_signals(docs: list[SourceDoc], feats: dict) -> dict[str, int]:
+    """Счётчики, из которых складывается стадия: что именно подтверждает технологию."""
+    news = [d for d in docs if d.source_type in (NEWS, BLOG)]
+    texts = [d.title + " " + d.snippet for d in news]
+    funding = [bool(FUNDING_RX.search(t)) for t in texts]
+    pilot = [bool(PILOT_RX.search(t)) for t in texts]
+    deploy = [bool(DEPLOY_RX.search(t)) for t in texts]
     types = Counter(d.source_type for d in docs)
-    n_deploy = sum(1 for d in docs if d.source_type in (NEWS, BLOG)
-                   and DEPLOY_RX.search(d.title + " " + d.snippet))
-    if n_deploy >= 2 or (types[COMPANY] and n_deploy >= 1):
-        return 4
-    if n_deploy == 1 or types[COMPANY]:
-        return 3
-    if types[CODE] or types[MODEL] or types[PATENT]:
-        return 2
-    return 1
+    return {
+        "news": len(news),
+        "funding": sum(funding),
+        "pilot": sum(pilot),
+        "deploy": sum(deploy),
+        "deploy_or_funding": sum(1 for f, d in zip(funding, deploy) if f or d),
+        "business": sum(1 for f, p, d in zip(funding, pilot, deploy) if f or p or d),
+        "papers": len(unique_works([d for d in docs if d.source_type in (PUBLICATION, PREPRINT)])),
+        "patents": types[PATENT],
+        "code": types[CODE] + types[MODEL],
+        "companies": types[COMPANY],
+        # Те же сущности по счётчикам источников: они есть и у predict_stage1,
+        # где подтверждения ищутся без выборки этапа 2 (стартапов и кода в них нет).
+        "f_companies": int(feats.get("yc_total", 0.0) > 0),
+        "f_code": int(feats.get("github_total", 0.0) > 0 or feats.get("huggingface_total", 0.0) > 0),
+        "f_patents": int(feats.get("epo_total", 0.0) > 0),
+    }
+
+
+def stage_by_rule(sig: dict[str, int], rule: dict) -> int:
+    """Базовая стадия плюс поправки по подтверждениям, в пределах 1–4."""
+    companies = sig["companies"] + sig["f_companies"]
+    patents = sig["patents"] + sig["f_patents"]
+    practical = sig["news"] + sig["code"] + sig["f_code"] + companies + patents
+    if rule["concept"] and sig["papers"] and not practical:
+        return 1
+    stage = rule["base"]
+    if (rule["up_companies"] and companies) or (
+            rule["up_market"] is not None and sig["deploy_or_funding"] >= rule["up_market"]):
+        stage += 1
+    if not sig["business"] and not companies:
+        if rule["down_patents"] and patents:
+            stage -= 1
+        if rule["down_papers"] is not None and sig["papers"] >= rule["down_papers"] and not sig["news"]:
+            stage -= 1
+    return max(1, min(4, stage))
+
+
+def estimate_stage(docs: list[SourceDoc], feats: dict) -> int:
+    """Стадия по составу подтверждений: методика организаторов, формализованная.
+
+    Базовая стадия и поправки — `STAGE_RULE`: стартапы и новости о запуске
+    поднимают стадию, патенты и публикации без рынка — опускают, одни
+    публикации дают «концепцию». Какие поправки включены, решила калибровка
+    на разметке организаторов (scripts/eval_scoring.py).
+
+    Сейчас включённых поправок нет: ни один признак подтверждений не
+    воспроизвёл стадию организаторов на отложенных фолдах, и функция
+    возвращает базовую стадию «пилот». Это не заглушка, а результат
+    калибровки — подробности и условия, при которых поправки стоит включить,
+    в docs/agent-reports/2026-09-17-scoring-calibration.md.
+    """
+    return stage_by_rule(stage_signals(docs, feats), STAGE_RULE)
+
+
+# Источники тренда. «Рыночные» — где видно движение денег и разработчиков
+# (GitHub, Hugging Face, TechCrunch, новости, стартапы YC), «научные» — arXiv
+# и OpenAlex, «все» — оба набора.
+TREND_SOURCES = {
+    "market": ("github", "huggingface", "techcrunch", "news", "yc"),
+    "science": ("arxiv", "openalex"),
+    "all": ("github", "huggingface", "techcrunch", "news", "yc", "arxiv", "openalex"),
+}
+# Правило тренда по фразовым рядам: growth = ln((last2 + 1) / (prev2 + 1)) —
+# последние 2 года против 2 предыдущих; 0,7 ≈ рост вдвое, 1,1 — втрое, 1,5 —
+# в 4,5 раза, 2,0 — в 7,4 раза.
+#   sources   — какие ряды смотреть;
+#   min_last2 — минимальный объём за 2 года, чтобы рост не был шумом 0 → 1;
+#   fast      — рост, с которого тренд «растёт быстро» (None — никогда);
+#   n_fast    — в скольких источниках одновременно;
+#   flat      — рост не выше этого во всех найденных рядах → «стабильный»
+#               (None — не ставится: у организаторов он 1 случай из 100).
+TREND_RULE = {"sources": "science", "min_last2": 0, "fast": 1.5, "n_fast": 2, "flat": None}
+
+
+def trend_signals(feats: dict) -> dict[str, tuple[float, float]]:
+    """Рост и объём за 2 года по каждому найденному ряду: {источник: (growth, last2)}."""
+    out = {}
+    for key in TREND_SOURCES["all"]:
+        if feats.get(f"{key}_total", 0.0) > 0:
+            out[key] = (float(feats.get(f"{key}_growth", 0.0)), math.expm1(float(feats.get(f"{key}_last2", 0.0))))
+    return out
+
+
+def trend_by_rule(sig: dict[str, tuple[float, float]], rule: dict) -> int:
+    series = [sig[k] for k in TREND_SOURCES[rule["sources"]] if k in sig]
+    if rule["fast"] is not None:
+        fast = sum(1 for g, last2 in series if last2 >= rule["min_last2"] and g >= rule["fast"])
+        if fast >= rule["n_fast"]:
+            return 3
+    if rule["flat"] is not None and series and all(g <= rule["flat"] for g, _ in series):
+        return 1
+    return 2
 
 
 def estimate_trend(feats: dict) -> int:
-    growth = max(feats.get(f"{k}_growth", 0.0) for k in ("github", "arxiv", "openalex", "news", "techcrunch"))
-    accel = feats.get("news_accel", 0.0)
-    if growth >= 1.0 or accel >= 1.0:
-        return 3
-    if growth >= 0.3 or accel >= 0.3:
-        return 2
-    return 1
+    """Тренд по росту фразовых рядов за 2 года; по умолчанию «растёт».
+
+    «Растёт быстро» — рост не меньше `fast` сразу в `n_fast` рядах из
+    `sources`; «стабильный» — только если калибровка включила `flat`.
+    """
+    return trend_by_rule(trend_signals(feats), TREND_RULE)
 
 
 def exclusion_reason(name: str, pred, feats: dict, docs: list[SourceDoc]) -> str | None:
@@ -563,8 +693,15 @@ def facts_line(feats: dict) -> str:
 
 def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
               model: Stage1Model, top: int = 15, end_year: int | None = None,
-              progress=None) -> dict:
-    """Главная функция этапа 2. Возвращает словарь для API и интерфейса."""
+              progress=None, model_info: dict | None = None) -> dict:
+    """Главная функция этапа 2. Возвращает словарь для API и интерфейса.
+
+    model — классификатор кандидатов (для этапа 2 — data/model/stage2.joblib,
+    обученный на коротких канонических английских терминах). model_info —
+    его паспорт (ws.model.MODEL_CARDS): имя, файл, стиль терминов; попадает в
+    stats["classifier"] и строкой в model_log, чтобы было видно, какая модель
+    классифицировала кандидатов.
+    """
     t0 = time.time()
     end_year = end_year or date.today().year
     say = progress or (lambda m: None)
@@ -688,10 +825,13 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
     timings["признаки и подтверждения"] = round(time.time() - t0 - sum(timings.values()), 1)
 
     rows = []
+    t_clf = time.time()
+    n_signal = 0
     for c in cands:
         name = c["name_en"]
         feats = feats_all.get(name, {})
         pred = model.predict(feats)
+        n_signal += pred.label
         ed = evidence.get(name, [])
         reason = exclusion_reason(name, pred, feats, ed)
         stage = estimate_stage(ed, feats)
@@ -707,6 +847,23 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
             "documents": [d.to_dict() for d in ed],
             "features": feats,
         })
+
+    info = dict(model_info or {})
+    classifier = {
+        "name": info.get("name") or "логистическая регрессия (модель не указана)",
+        "file": info.get("file", ""),
+        "variant": info.get("variant", ""),
+        "terms_style": info.get("terms_style", ""),
+        "threshold": round(float(model.threshold), 4),
+        "fallback": bool(info.get("fallback")),
+        "scored": len(rows),
+        "labelled_signal": n_signal,
+    }
+    # Классификатор — не LLM, токенов у него нет; строка в логе нужна, чтобы
+    # раскрыть, какая модель и с каким порогом решала судьбу кандидатов.
+    llm.calls.append(CallLog(step="классификатор «слабый сигнал»", model=classifier["name"][:64],
+                             tokens_in=0, tokens_out=0,
+                             latency_ms=int((time.time() - t_clf) * 1000)))
 
     included = [r for r in rows if not r["exclusion_reason"]]
     excluded = [r for r in rows if r["exclusion_reason"]] + noise
@@ -759,6 +916,7 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
         "excluded": len(excluded),
         "confident_75": sum(1 for r in included if r["probability"] >= 0.75),
         "seconds": round(time.time() - t0, 1),
+        "classifier": classifier,
     }
     model_log = [{"step": c.step, "model": c.model, "tokens_in": c.tokens_in,
                   "tokens_out": c.tokens_out, "latency_ms": c.latency_ms} for c in llm.calls]

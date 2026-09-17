@@ -3,21 +3,22 @@
 Запуск из корня проекта:
     .venv/bin/python scripts/compute_features.py [--only openalex,crossref,...] [--limit N]
                                                  [--terms data/dataset/terms_expert.json]
-                                                 [--features-out data/features/stage1_expert.jsonl]
+                                                 [--features-out data/features/stage2.jsonl]
 
 Результат: `data/features/stage1.jsonl` — по строке на пример:
     {"id", "label", "area", "name_en", "query_en", "features": {...}}
-Каждый пример считается один раз и кэшируется в WS_DATA_DIR/features/,
-поэтому скрипт можно перезапускать после падений и добавления источников.
+Каждый термин считается один раз и кэшируется в WS_DATA_DIR/features/by_term/
+по самому термину, поэтому скрипт можно перезапускать после падений и
+добавления источников. Ключ — термин, а не id строки: у разных вариантов
+терминов один id означает разные запросы, и кэш по id молча возвращал бы
+чужие признаки (так и случилось 17.09.2026, когда query_en в датасете стал
+термином v3). Термин, при расчёте которого источник предупредил об отказе,
+в кэш не пишется и перечисляется в конце — повторный запуск досчитает только
+его (ряды остальных источников уже лежат в дисковом кэше источников).
 
 Варианты поисковых терминов (`--terms`): JSON {id: "термин"} или
-{id: {"term": "термин", ...}} подменяет `query_en` по id. Такие признаки
-кэшируются по самому термину (WS_DATA_DIR/features/by_term/), а не по id:
-у разных вариантов один id означает разные термины, а один и тот же термин
-в разных вариантах считается один раз. Термин, при расчёте которого источник
-предупредил об отказе, в этот кэш не пишется и перечисляется в конце —
-повторный запуск досчитает только его (ряды остальных источников уже
-лежат в дисковом кэше источников). Без `--terms` поведение прежнее.
+{id: {"term": "термин", ...}} подменяет `query_en` по id; без `--terms`
+берётся `query_en` из датасета.
 """
 
 from __future__ import annotations
@@ -111,9 +112,7 @@ def main() -> None:
         print(f"термины: {args.terms} (подменяют query_en у {len(rows)} строк)")
     if args.limit:
         rows = rows[:args.limit]
-    cache_dir = DATA / "features"
-    if terms is not None:
-        cache_dir = cache_dir / "by_term"
+    cache_dir = DATA / "features" / "by_term"
     cache_dir.mkdir(parents=True, exist_ok=True)
     out_file = Path(args.features_out) if args.features_out else ROOT / "data" / "features" / "stage1.jsonl"
     out_file.parent.mkdir(parents=True, exist_ok=True)
@@ -132,8 +131,6 @@ def main() -> None:
         return terms[row["id"]] if terms is not None else row["query_en"]
 
     def cache_file(row: dict) -> Path:
-        if terms is None:
-            return cache_dir / f"{row['id']}.json"
         key = hashlib.sha1(clean_term(query(row)).encode()).hexdigest()[:20]
         return cache_dir / f"{key}.json"
 
@@ -142,15 +139,13 @@ def main() -> None:
         if f.exists() and not args.force:
             # Производные признаки пересчитываем из кэша: они считаются из
             # рядовых, сети не требуют, и обновляются вместе с features.py.
-            feats = json.loads(f.read_text())
-            if terms is not None:
-                feats = feats["features"]
+            feats = json.loads(f.read_text())["features"]
             feats.update(derived(feats))
             return row["id"], feats
         before = counter.n
         feats = ex.extract(query(row))
         if counter.n == before:
-            payload = feats if terms is None else {"term": clean_term(query(row)), "features": feats}
+            payload = {"term": clean_term(query(row)), "features": feats}
             f.write_text(json.dumps(payload, ensure_ascii=False))
         else:
             # Источник предупредил (отказ, 403/429, пустой ответ): не кэшируем,
