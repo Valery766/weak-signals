@@ -6,6 +6,7 @@
 
     .venv/bin/python scripts/predict_stage1.py входной_файл [--out результат.csv]
                                                 [--name-col Технология] [--area-col Область]
+                                                [--model data/model/stage1_expert.joblib]
 
 Русские названия переводятся в английский поисковый термин моделью
 YandexGPT Pro (разрешена ТЗ); перевод пишется в результат, чтобы его можно
@@ -42,6 +43,12 @@ def read_rows(path: Path, name_col: str | None, area_col: str | None) -> list[di
         header_row, header = None, []
         for i, r in enumerate(ws.iter_rows(values_only=True), 1):
             cells = [str(c).strip() if c is not None else "" for c in r]
+            # Строка заголовков — та, где кроме «Технология» есть и другие
+            # столбцы. В xlsx организаторов над ней стоит строка-название
+            # («100 слабых технологических сигналов…») из одной ячейки: раньше
+            # она принималась за заголовок, и вместо названий читались номера.
+            if sum(bool(c) for c in cells) < 2:
+                continue
             if any("технолог" in c.lower() or "name" in c.lower() for c in cells):
                 header_row, header = i, cells
                 break
@@ -104,6 +111,7 @@ def main() -> None:
     ap.add_argument("--out", default="")
     ap.add_argument("--name-col")
     ap.add_argument("--area-col")
+    ap.add_argument("--model", default="", help="путь к модели (по умолчанию data/model/stage1.joblib)")
     ap.add_argument("--no-evidence", action="store_true",
                     help="не искать документы-подтверждения (быстрее; стадия только по признакам)")
     args = ap.parse_args()
@@ -121,7 +129,8 @@ def main() -> None:
         queries = {n: n for n in names}
         print("ключа LLM нет — названия используются как есть")
 
-    model = Stage1Model.load()
+    model = Stage1Model.load(Path(args.model)) if args.model else Stage1Model.load()
+    print(f"модель: {args.model or 'data/model/stage1.joblib'} (порог {model.threshold:.2f})")
     ex = build_extractor()
     feats = ex.extract_many([queries[n] for n in names], workers=3,
                             progress=lambda m: print("  " + m))
