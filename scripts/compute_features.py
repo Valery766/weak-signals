@@ -25,7 +25,7 @@ from dotenv import load_dotenv  # noqa: E402
 
 load_dotenv(ROOT / ".env")
 
-from ws.features import feature_names  # noqa: E402
+from ws.features import derived, feature_names  # noqa: E402
 from ws.sources.base import DATA  # noqa: E402
 from ws.sources.registry import build_extractor  # noqa: E402
 
@@ -67,7 +67,11 @@ def main() -> None:
     def one(row: dict) -> tuple[str, dict]:
         f = cache_dir / f"{row['id']}.json"
         if f.exists() and not args.force:
-            return row["id"], json.loads(f.read_text())
+            # Производные признаки пересчитываем из кэша: они считаются из
+            # рядовых, сети не требуют, и обновляются вместе с features.py.
+            feats = json.loads(f.read_text())
+            feats.update(derived(feats))
+            return row["id"], feats
         feats = ex.extract(row["query_en"])
         f.write_text(json.dumps(feats, ensure_ascii=False))
         return row["id"], feats

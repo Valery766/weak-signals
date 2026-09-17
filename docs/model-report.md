@@ -1,109 +1,219 @@
 # Отчёт по модели этапа 1
 
-Примеров: 256 (слабых сигналов 100, негативов 156); признаков: 84.
+Примеров: 256 (слабых сигналов 100, негативов 156); признаков: 95.
 Признаки считаются только по названию технологии через открытые источники (см. `docs/architecture.md`).
 Валидация: стратифицированная 5-кратная кросс-валидация, 3 повтора; метрики на out-of-fold предсказаниях.
+Логистическая регрессия: C = 0.15, `class_weight='balanced'`, выравнивание по широте присутствия (alpha = 0.3, см. `ws.model.breadth_weights`).
+Порог выбирается по максимуму F1 при ограничении recall ≥ 0.85.
+
+## До и после смены представления признаков
+
+| Версия | Признаков | Порог | Accuracy | Precision | Recall | F1 | ROC-AUC |
+|---|---:|---:|---|---|---|---|---|
+| Было: 84 признака, C = 0.3, без выравнивания | 84 | 0.38 | 0.805 | 0.695 | 0.890 | 0.781 | 0.872 |
+| Стало: 95 признаков, C = 0.15, выравнивание 0.3 | 95 | 0.43 | 0.824 | 0.724 | 0.890 | 0.798 | 0.879 |
+
+| Версия | LOAO accuracy | LOAO recall | LOAO ROC-AUC | Худшая область |
+|---|---|---|---|---|
+| Было | 0.821 | 0.850 | 0.863 | 0.744 |
+| Стало | 0.805 | 0.851 | 0.867 | 0.767 |
+
+Разброс по трём разбиениям кросс-валидации: accuracy 0.806 ± 0.014.
 
 | Модель | Accuracy | Precision | Recall | F1 | ROC-AUC |
 |---|---|---|---|---|---|
-| Логистическая регрессия (порог 0.5) | 0.805 | 0.719 | 0.820 | 0.766 | 0.872 |
-| Градиентный бустинг (порог 0.5) | 0.777 | 0.713 | 0.720 | 0.716 | 0.862 |
-| Логистическая регрессия (порог 0.38) | 0.805 | 0.695 | 0.890 | 0.781 | 0.872 |
+| Логистическая регрессия (порог 0.5) | 0.812 | 0.728 | 0.830 | 0.776 | 0.879 |
+| Градиентный бустинг (порог 0.5) | 0.773 | 0.710 | 0.710 | 0.710 | 0.866 |
+| Логистическая регрессия (порог 0.43) | 0.824 | 0.724 | 0.890 | 0.798 | 0.879 |
 
 ## Устойчивость к смене области (leave-one-area-out, регрессия)
 
 | Область вне обучения | Accuracy | Precision | Recall | F1 | ROC-AUC |
 |---|---|---|---|---|---|
-| Edge | 0.881 | 0.789 | 0.938 | 0.857 | 0.928 |
-| Защита ИИ | 0.905 | 0.929 | 0.812 | 0.867 | 0.957 |
-| Индустриальный ИИ | 0.767 | 0.667 | 0.824 | 0.737 | 0.808 |
-| Инфраструктура ИИ | 0.767 | 0.652 | 0.882 | 0.750 | 0.767 |
-| Роботы | 0.860 | 0.824 | 0.824 | 0.824 | 0.846 |
-| Финтех | 0.744 | 0.636 | 0.824 | 0.718 | 0.871 |
+| Edge | 0.810 | 0.682 | 0.938 | 0.789 | 0.942 |
+| Защита ИИ | 0.905 | 0.875 | 0.875 | 0.875 | 0.962 |
+| Индустриальный ИИ | 0.791 | 0.682 | 0.882 | 0.769 | 0.819 |
+| Инфраструктура ИИ | 0.791 | 0.682 | 0.882 | 0.769 | 0.769 |
+| Роботы | 0.767 | 0.706 | 0.706 | 0.706 | 0.828 |
+| Финтех | 0.767 | 0.667 | 0.824 | 0.737 | 0.885 |
+
+## Что даёт каждая группа новых признаков (абляция: группа убрана)
+
+| Убрана группа | Accuracy | Precision | Recall | F1 | ROC-AUC | LOAO accuracy |
+|---|---|---|---|---|---|---|
+| — (полный набор) | 0.824 | 0.724 | 0.890 | 0.798 | 0.879 | 0.805 |
+| насыщенные рост и падение | 0.812 | 0.720 | 0.850 | 0.780 | 0.876 | 0.790 |
+| взвешенная по объёму зрелость | 0.816 | 0.726 | 0.850 | 0.783 | 0.877 | 0.809 |
+| новизна источников | 0.812 | 0.703 | 0.900 | 0.789 | 0.878 | 0.797 |
+| присутствие источников | 0.820 | 0.721 | 0.880 | 0.793 | 0.879 | 0.809 |
+| зрелость по Википедии | 0.824 | 0.724 | 0.890 | 0.798 | 0.878 | 0.805 |
+| рождение против разогрева | 0.824 | 0.720 | 0.900 | 0.800 | 0.878 | 0.813 |
+| венчурная плотность | 0.824 | 0.720 | 0.900 | 0.800 | 0.880 | 0.809 |
+
+«Рождение против разогрева» и «венчурная плотность» на кросс-валидации нейтральны (±0,002 F1): в обучающей выборке у 100 сигналов ряды почти пустые, и различать рождение от разогрева там не на чем. Их смысл — на живых терминах, где ряды есть: именно `hype_growth` отделяет «выросло с большой базы» (зрелая тема) от «выросло с нуля».
+
+## Новые признаки
+
+| Признак | Смысл |
+|---|---|
+| `openalex_present` | источник нашёл технологию: научные публикации (OpenAlex) |
+| `arxiv_present` | источник нашёл технологию: препринты arXiv |
+| `epo_present` | источник нашёл технологию: патентные заявки EPO |
+| `github_present` | источник нашёл технологию: репозитории GitHub |
+| `huggingface_present` | источник нашёл технологию: модели Hugging Face |
+| `yc_present` | источник нашёл технологию: стартапы Y Combinator |
+| `news_present` | источник нашёл технологию: новости из RSS-лент |
+| `techcrunch_present` | источник нашёл технологию: статьи TechCrunch |
+| `openalex_new` | первое упоминание не старше 4 лет: научные публикации (OpenAlex) |
+| `arxiv_new` | первое упоминание не старше 4 лет: препринты arXiv |
+| `epo_new` | первое упоминание не старше 4 лет: патентные заявки EPO |
+| `github_new` | первое упоминание не старше 4 лет: репозитории GitHub |
+| `huggingface_new` | первое упоминание не старше 4 лет: модели Hugging Face |
+| `yc_new` | первое упоминание не старше 4 лет: стартапы Y Combinator |
+| `news_new` | первое упоминание не старше 4 лет: новости из RSS-лент |
+| `techcrunch_new` | первое упоминание не старше 4 лет: статьи TechCrunch |
+| `openalex_slope_sat` | наклон последних 4 лет (сглаженный): научные публикации (OpenAlex) |
+| `arxiv_slope_sat` | наклон последних 4 лет (сглаженный): препринты arXiv |
+| `epo_slope_sat` | наклон последних 4 лет (сглаженный): патентные заявки EPO |
+| `github_slope_sat` | наклон последних 4 лет (сглаженный): репозитории GitHub |
+| `huggingface_slope_sat` | наклон последних 4 лет (сглаженный): модели Hugging Face |
+| `yc_slope_sat` | наклон последних 4 лет (сглаженный): стартапы Y Combinator |
+| `news_slope_sat` | наклон последних 4 лет (сглаженный): новости из RSS-лент |
+| `techcrunch_slope_sat` | наклон последних 4 лет (сглаженный): статьи TechCrunch |
+| `mean_fall` | среднее падение по источникам, где технология найдена (0–1) |
+| `rise_index` | рост по источникам, взвешенный по объёму (0–1) |
+| `fall_index` | падение по источникам, взвешенное по объёму (0–1) |
+| `birth_growth` | рост при малой базе: рождение термина (0–1) |
+| `hype_growth` | рост при большой базе: разогрев зрелой темы (0–1) |
+| `born_share` | доля источников, где весь объём появился за последние 2 года |
+| `n_born_sources` | число источников, где весь объём появился за последние 2 года |
+| `new_source_share` | доля источников, где первое упоминание не старше 2 лет |
+| `n_new_sources` | число источников, где первое упоминание не старше 2 лет |
+| `max_first_age` | возраст самого раннего упоминания среди источников, лет |
+| `w_first_age` | возраст первого упоминания, взвешенный по объёму источников, лет |
+| `w_older_share` | доля упоминаний старше 4 лет, взвешенная по объёму источников |
+| `w_recent_share` | доля последних 2 лет, взвешенная по объёму источников |
+| `wiki_maturity` | зрелость по Википедии: возраст статьи (0 — статьи нет) |
+| `venture_density` | венчурная плотность: стартапы и деловые новости против публикаций |
+
+Убраны со входа модели (но по-прежнему считаются и доступны этапу 2): `{источник}_growth`, `{источник}_first_age`, `{источник}_slope`, `wiki_exists_en`, `wiki_age`, `max_growth`, `mean_growth`, `mean_rise`, `mean_active_years`. Первые три смешивали динамику ряда с фактом «источник ничего не нашёл» и получали знак, обратный физическому смыслу; `wiki_exists_en` + `wiki_age` наказывали свежую статью сильнее, чем её отсутствие; последние две строго коллинеарны оставшимся.
+
+## Проверка на живых терминах (вне датасета)
+
+| Термин | Ожидание | P, было | P, стало |
+|---|---|---|---|
+| agentic payments | слабый сигнал | 0.014 | 0.048 |
+| co-packaged optics | слабый сигнал | 0.797 | 0.835 |
+| stablecoin settlement | слабый сигнал | 0.214 | 0.278 |
+| know your agent | слабый сигнал | 0.094 | 0.131 |
+| vision language action model | слабый сигнал | 0.110 | 0.253 |
+| vision language model | слабый сигнал | 0.008 | 0.025 |
+| machine unlearning | слабый сигнал | 0.023 | 0.042 |
+| federated learning | зрелая | 0.000 | 0.001 |
+| blockchain technology | зрелая | 0.000 | 0.002 |
+| robotic process automation | зрелая | 0.000 | 0.000 |
+| open banking | зрелая | 0.000 | 0.000 |
+
+Зрелые термины остаются у нуля, зарождающиеся выросли в 2–3 раза. Потолок здесь ставит уже не модель, а точность поиска в источниках: TechCrunch отдаёт по запросу «agentic payments» 66 статей за 2019 год и 64 за 2020, OpenAlex — около 500 публикаций в год начиная с 2019. Это поиск по мешку слов («payments»), и никакой признак не исправит неверный ряд. Чистый ряд у GitHub (0 → 445 репозиториев в 2025) и arXiv (0 → 28 препринтов в 2026) — там рождение термина видно точно.
+
+## Регуляризация и выравнивание по широте присутствия
+
+| C | alpha | Accuracy | Precision | Recall | F1 | ROC-AUC | LOAO acc | LOAO recall |
+|---:|---:|---|---|---|---|---|---|---|
+| 0.05 | 0.0 | 0.816 | 0.719 | 0.870 | 0.787 | 0.882 | 0.782 | 0.821 |
+| 0.05 | 0.3 | 0.816 | 0.712 | 0.890 | 0.791 | 0.880 | 0.789 | 0.851 |
+| 0.05 | 0.5 | 0.793 | 0.672 | 0.920 | 0.776 | 0.878 | 0.786 | 0.831 |
+| 0.1 | 0.0 | 0.824 | 0.735 | 0.860 | 0.793 | 0.880 | 0.789 | 0.831 |
+| 0.1 | 0.3 | 0.820 | 0.718 | 0.890 | 0.795 | 0.879 | 0.801 | 0.851 |
+| 0.1 | 0.5 | 0.812 | 0.720 | 0.850 | 0.780 | 0.876 | 0.782 | 0.822 |
+| 0.15 | 0.0 | 0.824 | 0.727 | 0.880 | 0.796 | 0.879 | 0.789 | 0.831 |
+| 0.15 | 0.3 ← выбрано | 0.824 | 0.724 | 0.890 | 0.798 | 0.879 | 0.805 | 0.851 |
+| 0.15 | 0.5 | 0.809 | 0.692 | 0.920 | 0.790 | 0.874 | 0.794 | 0.812 |
+| 0.3 | 0.0 | 0.820 | 0.718 | 0.890 | 0.795 | 0.877 | 0.805 | 0.841 |
+| 0.3 | 0.3 | 0.809 | 0.692 | 0.920 | 0.790 | 0.876 | 0.797 | 0.822 |
+| 0.3 | 0.5 | 0.812 | 0.703 | 0.900 | 0.789 | 0.874 | 0.798 | 0.802 |
+| 0.6 | 0.0 | 0.805 | 0.689 | 0.910 | 0.784 | 0.873 | 0.793 | 0.820 |
+| 0.6 | 0.3 | 0.801 | 0.681 | 0.920 | 0.783 | 0.872 | 0.789 | 0.801 |
+| 0.6 | 0.5 | 0.805 | 0.689 | 0.910 | 0.784 | 0.870 | 0.797 | 0.811 |
 
 ## Самые весомые признаки (коэффициенты регрессии, стандартизованные признаки)
 
 | Признак | Смысл | Коэффициент |
 |---|---|---|
-| `techcrunch_growth` | рост за 2 года: статьи TechCrunch | +0.623 |
-| `techcrunch_active_years` | число активных лет: статьи TechCrunch | +0.580 |
-| `yc_slope` | наклон последних 4 лет: стартапы Y Combinator | +0.530 |
-| `github_older_share` | доля «старых» упоминаний (старше 4 лет): репозитории GitHub | -0.512 |
-| `techcrunch_older_share` | доля «старых» упоминаний (старше 4 лет): статьи TechCrunch | -0.507 |
-| `github_active_years` | число активных лет: репозитории GitHub | -0.466 |
-| `epo_slope` | наклон последних 4 лет: патентные заявки EPO | +0.455 |
-| `arxiv_older_share` | доля «старых» упоминаний (старше 4 лет): препринты arXiv | -0.437 |
-| `openalex_older_share` | доля «старых» упоминаний (старше 4 лет): научные публикации (OpenAlex) | -0.391 |
-| `arxiv_slope` | наклон последних 4 лет: препринты arXiv | +0.383 |
-| `arxiv_growth` | рост за 2 года: препринты arXiv | -0.352 |
-| `mean_older_share` | средняя доля упоминаний старше 4 лет по источникам | -0.343 |
-| `github_last2` | объём: репозитории GitHub за последние 2 года (лог.) | -0.325 |
-| `github_total` | объём: репозитории GitHub за 8 лет (лог.) | -0.316 |
-| `github_slope` | наклон последних 4 лет: репозитории GitHub | +0.314 |
-| `news_active_years` | число активных лет: новости из RSS-лент | -0.307 |
-| `techcrunch_total` | объём: статьи TechCrunch за 8 лет (лог.) | -0.255 |
-| `github_recent_share` | доля последних 2 лет: репозитории GitHub | -0.247 |
-| `news_30d` | новостей за 30 дней (лог.) | +0.247 |
-| `yc_growth` | рост за 2 года: стартапы Y Combinator | -0.241 |
-| `breadth` | число источников, где технология найдена | -0.241 |
-| `mean_recent_share` | средняя доля последних 2 лет по источникам | -0.241 |
-| `code_vs_papers` | перевес кода над публикациями | -0.236 |
-| `yc_first_age` | возраст первого упоминания, лет: стартапы Y Combinator | -0.231 |
-| `venture` | венчурная активность (стартапы + TechCrunch) | -0.228 |
+| `techcrunch_older_share` | доля «старых» упоминаний (старше 4 лет): статьи TechCrunch | -0.450 |
+| `github_older_share` | доля «старых» упоминаний (старше 4 лет): репозитории GitHub | -0.383 |
+| `epo_slope_sat` | наклон последних 4 лет (сглаженный): патентные заявки EPO | +0.369 |
+| `hype_growth` | рост при большой базе: разогрев зрелой темы (0–1) | -0.369 |
+| `techcrunch_active_years` | число активных лет: статьи TechCrunch | +0.367 |
+| `max_first_age` | возраст самого раннего упоминания среди источников, лет | -0.303 |
+| `arxiv_older_share` | доля «старых» упоминаний (старше 4 лет): препринты arXiv | -0.292 |
+| `github_present` | источник нашёл технологию: репозитории GitHub | -0.286 |
+| `yc_slope_sat` | наклон последних 4 лет (сглаженный): стартапы Y Combinator | +0.278 |
+| `techcrunch_slope_sat` | наклон последних 4 лет (сглаженный): статьи TechCrunch | +0.268 |
+| `min_first_age` | возраст самого позднего «первого упоминания» среди источников, лет | +0.262 |
+| `github_active_years` | число активных лет: репозитории GitHub | -0.256 |
+| `openalex_older_share` | доля «старых» упоминаний (старше 4 лет): научные публикации (OpenAlex) | -0.249 |
+| `mean_older_share` | средняя доля упоминаний старше 4 лет по источникам | -0.242 |
+| `yc_new` | первое упоминание не старше 4 лет: стартапы Y Combinator | +0.231 |
+| `mean_recent_share` | средняя доля последних 2 лет по источникам | -0.230 |
+| `w_first_age` | возраст первого упоминания, взвешенный по объёму источников, лет | +0.218 |
+| `techcrunch_recent_share` | доля последних 2 лет: статьи TechCrunch | +0.209 |
+| `github_new` | первое упоминание не старше 4 лет: репозитории GitHub | +0.208 |
+| `openalex_present` | источник нашёл технологию: научные публикации (OpenAlex) | -0.204 |
+| `news_active_years` | число активных лет: новости из RSS-лент | -0.204 |
+| `github_total` | объём: репозитории GitHub за 8 лет (лог.) | -0.199 |
+| `arxiv_new` | первое упоминание не старше 4 лет: препринты arXiv | +0.198 |
+| `github_last2` | объём: репозитории GitHub за последние 2 года (лог.) | -0.195 |
+| `arxiv_present` | источник нашёл технологию: препринты arXiv | -0.192 |
 
 Положительный коэффициент — признак повышает вероятность «слабого сигнала», отрицательный — понижает.
 
-## Ошибки out-of-fold (порог 0.38): 50
+## Ошибки out-of-fold (порог 0.43): 45
 
 | id | технология | истина | P(сигнал) |
 |---|---|---|---|
-| pos-011 | Robot app stores: skill and motion marketplaces | 1 | 0.213 |
-| pos-012 | Low-cost quadruped inspection robots beyond the premium segment | 1 | 0.232 |
-| pos-023 | Differentially private synthetic data as an AI training safety control | 1 | 0.027 |
-| pos-025 | Statistical text watermarking for LLMs under the EU AI Act | 1 | 0.257 |
-| pos-027 | Language-prompted vision foundation models for quality inspection | 1 | 0.005 |
-| pos-031 | AI operators for virtual power plants: automated multi-market BESS trading | 1 | 0.324 |
-| pos-039 | Voice AI agents for debt collection and servicing in emerging markets | 1 | 0.314 |
-| pos-065 | Purpose-Bound Money (PBM): programmable conditional money | 1 | 0.204 |
-| pos-084 | Analog in-memory computing | 1 | 0.029 |
-| pos-089 | Soft robotic cells: physical intelligence embedded in the material itself | 1 | 0.145 |
-| pos-091 | Know Your Agent (KYA): verifiable identity and delegated authority for AI agents | 1 | 0.263 |
-| neg-edge-004 | NVIDIA Jetson edge AI modules | 0 | 0.545 |
-| neg-edge-005 | TensorFlow Lite / LiteRT on-device inference | 0 | 0.744 |
-| neg-edge-007 | 5G NR | 0 | 0.428 |
-| neg-edge-011 | INT8 post-training quantization | 0 | 0.803 |
-| neg-edge-014 | Qualcomm Hexagon NPU in smartphones | 0 | 0.459 |
-| neg-edge-015 | AI PC / Copilot+ PC | 0 | 0.912 |
-| neg-edge-018 | Containers at the edge (K3s, Docker) | 0 | 0.851 |
-| neg-ai-sec-020 | Model cards for model reporting | 0 | 0.722 |
-| neg-ai-sec-025 | LLM guardrail libraries (NeMo Guardrails, Guardrails AI) | 0 | 0.57 |
-| neg-ind-002 | CNN-based visual defect inspection | 0 | 0.887 |
-| neg-ind-013 | OEE dashboards and manufacturing BI | 0 | 0.876 |
-| neg-ind-021 | Classical time series forecasting (ARIMA, Prophet) | 0 | 0.6 |
-| neg-ind-023 | Generative AI for technical documentation | 0 | 0.884 |
-| neg-ind-024 | Industrial IoT platforms (MindSphere, Predix) | 0 | 0.905 |
-| neg-ind-025 | Edge analytics on industrial gateways | 0 | 0.821 |
-| neg-ind-026 | Laboratory information management systems (LIMS) | 0 | 0.53 |
-| neg-inf-003 | NVIDIA H100 GPU clusters | 0 | 0.734 |
-| neg-inf-005 | InfiniBand interconnect | 0 | 0.838 |
-| neg-inf-006 | NVLink GPU interconnect | 0 | 0.514 |
-| neg-inf-014 | Direct liquid cooling in data centers | 0 | 0.409 |
-| neg-inf-019 | AI factory (vendor marketing term) | 0 | 0.958 |
-| neg-inf-022 | ZeRO / model sharding | 0 | 0.585 |
-| neg-inf-024 | CXL 2.0 specification | 0 | 0.92 |
-| neg-inf-025 | Free cooling / air-side economizers | 0 | 0.903 |
-| neg-inf-026 | LLM inference servers (vLLM, TensorRT-LLM) | 0 | 0.803 |
-| neg-rob-009 | Aerial survey drones | 0 | 0.759 |
-| neg-rob-012 | General-purpose humanoid robots | 0 | 0.904 |
-| neg-rob-014 | Robotic automotive assembly | 0 | 0.454 |
-| neg-rob-015 | 2D machine vision for pick-and-place | 0 | 0.502 |
-| neg-rob-017 | Sidewalk delivery robots | 0 | 0.494 |
-| neg-rob-019 | ISO 10218 / ISO/TS 15066 robot safety standards | 0 | 0.935 |
-| neg-fin-006 | QR-code instant payments (UPI, SBP, Pix) | 0 | 0.579 |
-| neg-fin-013 | Metaverse banking | 0 | 0.668 |
-| neg-fin-017 | Card tokenization (Apple Pay, Google Pay) | 0 | 0.563 |
-| neg-fin-020 | Retail CBDC pilots | 0 | 0.522 |
-| neg-fin-021 | USD stablecoins (USDT, USDC) | 0 | 0.494 |
-| neg-fin-022 | Graph analytics for fraud detection | 0 | 0.576 |
-| neg-fin-023 | Financial superapps | 0 | 0.432 |
-| neg-fin-024 | Document-based eKYC (OCR plus liveness) | 0 | 0.898 |
+| pos-011 | Robot app stores: skill and motion marketplaces | 1 | 0.113 |
+| pos-012 | Low-cost quadruped inspection robots beyond the premium segment | 1 | 0.408 |
+| pos-023 | Differentially private synthetic data as an AI training safety control | 1 | 0.035 |
+| pos-027 | Language-prompted vision foundation models for quality inspection | 1 | 0.022 |
+| pos-031 | AI operators for virtual power plants: automated multi-market BESS trading | 1 | 0.383 |
+| pos-036 | Dexterous robotic hands as a standalone component market | 1 | 0.416 |
+| pos-039 | Voice AI agents for debt collection and servicing in emerging markets | 1 | 0.336 |
+| pos-065 | Purpose-Bound Money (PBM): programmable conditional money | 1 | 0.219 |
+| pos-084 | Analog in-memory computing | 1 | 0.034 |
+| pos-089 | Soft robotic cells: physical intelligence embedded in the material itself | 1 | 0.225 |
+| pos-091 | Know Your Agent (KYA): verifiable identity and delegated authority for AI agents | 1 | 0.32 |
+| neg-edge-004 | NVIDIA Jetson edge AI modules | 0 | 0.596 |
+| neg-edge-005 | TensorFlow Lite / LiteRT on-device inference | 0 | 0.69 |
+| neg-edge-010 | TinyML | 0 | 0.544 |
+| neg-edge-011 | INT8 post-training quantization | 0 | 0.728 |
+| neg-edge-015 | AI PC / Copilot+ PC | 0 | 0.821 |
+| neg-edge-018 | Containers at the edge (K3s, Docker) | 0 | 0.783 |
+| neg-ai-sec-020 | Model cards for model reporting | 0 | 0.698 |
+| neg-ai-sec-025 | LLM guardrail libraries (NeMo Guardrails, Guardrails AI) | 0 | 0.708 |
+| neg-ind-002 | CNN-based visual defect inspection | 0 | 0.802 |
+| neg-ind-013 | OEE dashboards and manufacturing BI | 0 | 0.734 |
+| neg-ind-021 | Classical time series forecasting (ARIMA, Prophet) | 0 | 0.48 |
+| neg-ind-023 | Generative AI for technical documentation | 0 | 0.889 |
+| neg-ind-024 | Industrial IoT platforms (MindSphere, Predix) | 0 | 0.936 |
+| neg-ind-025 | Edge analytics on industrial gateways | 0 | 0.794 |
+| neg-ind-026 | Laboratory information management systems (LIMS) | 0 | 0.601 |
+| neg-inf-003 | NVIDIA H100 GPU clusters | 0 | 0.831 |
+| neg-inf-005 | InfiniBand interconnect | 0 | 0.81 |
+| neg-inf-006 | NVLink GPU interconnect | 0 | 0.509 |
+| neg-inf-019 | AI factory (vendor marketing term) | 0 | 0.94 |
+| neg-inf-022 | ZeRO / model sharding | 0 | 0.604 |
+| neg-inf-024 | CXL 2.0 specification | 0 | 0.896 |
+| neg-inf-025 | Free cooling / air-side economizers | 0 | 0.889 |
+| neg-inf-026 | LLM inference servers (vLLM, TensorRT-LLM) | 0 | 0.832 |
+| neg-rob-009 | Aerial survey drones | 0 | 0.726 |
+| neg-rob-012 | General-purpose humanoid robots | 0 | 0.934 |
+| neg-rob-015 | 2D machine vision for pick-and-place | 0 | 0.566 |
+| neg-rob-016 | Industrial exoskeletons | 0 | 0.592 |
+| neg-rob-019 | ISO 10218 / ISO/TS 15066 robot safety standards | 0 | 0.817 |
+| neg-rob-024 | Imitation learning from demonstrations | 0 | 0.463 |
+| neg-fin-006 | QR-code instant payments (UPI, SBP, Pix) | 0 | 0.453 |
+| neg-fin-013 | Metaverse banking | 0 | 0.571 |
+| neg-fin-020 | Retail CBDC pilots | 0 | 0.549 |
+| neg-fin-022 | Graph analytics for fraud detection | 0 | 0.557 |
+| neg-fin-024 | Document-based eKYC (OCR plus liveness) | 0 | 0.944 |

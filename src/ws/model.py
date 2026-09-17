@@ -25,11 +25,41 @@ from .features import FEATURE_RU, feature_names, to_vector
 MODEL_DIR = Path(__file__).resolve().parents[2] / "data" / "model"
 
 
-def make_logreg(C: float = 0.3) -> Pipeline:
+def make_logreg(C: float = 0.15) -> Pipeline:
     return Pipeline([
         ("scale", StandardScaler()),
         ("clf", LogisticRegression(C=C, class_weight="balanced", max_iter=5000)),
     ])
+
+
+def breadth_weights(X: np.ndarray, y: np.ndarray, names: list[str] | None = None,
+                    alpha: float = 0.3) -> np.ndarray:
+    """Веса примеров, разрывающие связь «широта присутствия ↔ метка».
+
+    В датасете positives — длинные описательные названия («Robot app stores:
+    skill and motion marketplaces»), negatives — короткие канонические
+    («Kubernetes»). Длина поискового запроса задаёт объём и широту находок
+    (corr(длина, breadth) = −0,57), а широта почти линейно предсказывает метку
+    (corr(breadth, label) = −0,53). Модель выучивает длину запроса вместо
+    стадии зрелости и хоронит любой реальный термин, который нашёлся везде.
+
+    Лечение — взвешивание по корзинам `breadth` (1, 2–4, 5–6, 7+): внутри
+    каждой корзины оба класса получают равный суммарный вес. `alpha` задаёт
+    силу выравнивания: 0 — как было, 1 — полное. На кросс-валидации и
+    leave-one-area-out 0,3 оказалось лучшей точкой.
+    """
+    names = names or feature_names()
+    col = names.index("breadth")
+    buckets = np.digitize(X[:, col], [2.5, 4.5, 6.5])
+    w = np.ones(len(y), dtype=float)
+    if alpha <= 0:
+        return w
+    for b in np.unique(buckets):
+        for lab in (0, 1):
+            m = (buckets == b) & (y == lab)
+            if m.sum():
+                w[m] = (1.0 / m.sum()) ** alpha
+    return w * len(y) / w.sum()
 
 
 def make_gbm() -> GradientBoostingClassifier:
