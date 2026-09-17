@@ -23,20 +23,32 @@ echo "=== $(date '+%H:%M:%S') стенд доступен ==="
 
 echo "--- 1/5 первичная настройка ВМ (Docker, файрвол, swap) ---"
 scp -q deploy/stand-bootstrap.sh stand:/tmp/ && ssh stand 'command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1 && echo "docker уже есть" || sudo bash /tmp/stand-bootstrap.sh'
-ssh stand 'sudo mkdir -p /srv/weak-signals /srv/ws-data && sudo chown -R ubuntu:ubuntu /srv/weak-signals /srv/ws-data'
-
 echo "--- 2/5 код: зафиксированное состояние main ($(git rev-parse --short HEAD)) ---"
-git archive --format=tar HEAD | ssh stand 'tar -x -C /srv/weak-signals' && scp -q .env stand:/srv/weak-signals/.env && echo "код и .env скопированы"
+# Архив сначала в файл, потом scp: репозиторий лежит в iCloud-папке, часть
+# объектов .git бывает выгружена в облако, и `git archive | ssh` зависал на
+# минуты с обрывом потока («tar: Unexpected EOF»).
+VERSION="$(git rev-parse --short HEAD)"
+TMP="$(mktemp -t ws-code).tar"
+git archive --format=tar -o "$TMP" HEAD || { echo "!!! git archive не удался"; exit 1; }
+scp -q "$TMP" stand:/tmp/ws-code.tar && rm -f "$TMP"
+ssh stand 'sudo rm -rf /srv/weak-signals && sudo mkdir -p /srv/weak-signals /srv/ws-data \
+  && sudo chown ubuntu:ubuntu /srv/weak-signals /srv/ws-data \
+  && tar -xf /tmp/ws-code.tar -C /srv/weak-signals && rm /tmp/ws-code.tar'
+scp -q .env stand:/srv/weak-signals/.env
+# Версия для /api/health: в контейнере нет git.
+ssh stand "grep -v '^WS_VERSION=' /srv/weak-signals/.env > /tmp/env && echo WS_VERSION=$VERSION >> /tmp/env && mv /tmp/env /srv/weak-signals/.env"
+echo "код ($VERSION) и .env скопированы"
 
 echo "--- 3/5 прогретые кэши источников ---"
 ITEMS=()
 for x in sources corpus series features llm_cache evidence_cache news.db classify_cache.json wiki_cache.json; do
   [ -e "$DATA/$x" ] && ITEMS+=("$DATA/$x")
 done
-rsync -az --info=stats1 "${ITEMS[@]}" stand:/srv/ws-data/ && echo "кэши скопированы"
+# На macOS rsync — это openrsync: флага --info нет, используем --stats.
+rsync -a --stats "${ITEMS[@]}" stand:/srv/ws-data/ | tail -4 && echo "кэши скопированы"
 
 echo "--- 4/5 сборка и запуск контейнеров ---"
-ssh stand "cd /srv/weak-signals && $COMPOSE up -d --build 2>&1 | tail -25 && $COMPOSE ps"
+ssh stand "cd /srv/weak-signals && sudo $COMPOSE up -d --build 2>&1 | tail -25 && sudo $COMPOSE ps"
 
 echo "--- 5/5 проверка ---"
 ssh stand 'for i in 1 2 3 4 5 6; do sleep 15; curl -s -m 15 http://localhost:8000/api/model | head -c 120 && break; echo "api ещё не готов ($i)"; done; echo; curl -s -o /dev/null -w "web: %{http_code}\n" http://localhost:3000/; sudo ss -tlnp | grep -E ":80 |:443 " | head -3'

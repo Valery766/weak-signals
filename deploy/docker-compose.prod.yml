@@ -2,9 +2,12 @@
 # Отличия от базового compose: данные и кэши источников лежат в каталоге хоста
 # (их можно прогреть заранее и скопировать), API и интерфейс не торчат наружу,
 # HTTPS терминирует Caddy (сертификат Let's Encrypt выпускается автоматически).
+# Важно: списки в compose при слиянии СКЛАДЫВАЮТСЯ, поэтому `ports: []` порты
+# базового файла не убирает — нужен тег `!reset`. Без него 8000 и 3000 были бы
+# открыты в интернет, а Docker публикует порты в обход файрвола ufw.
 services:
   api:
-    ports: []
+    ports: !reset []
     volumes:
       - /srv/ws-data:/data
     restart: unless-stopped
@@ -18,7 +21,7 @@ services:
     restart: unless-stopped
 
   web:
-    ports: []
+    ports: !reset []
     restart: unless-stopped
 
   caddy:
