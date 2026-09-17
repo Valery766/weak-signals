@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[2]
 os.chdir(ROOT)
 os.environ.setdefault("WS_DATA_DIR", "/tmp/ws-ci")
 os.environ.pop("DATABASE_URL", None)  # в CI нет PostgreSQL — локальная SQLite
+os.environ.setdefault("WS_REPORTS_LAZY", "1")  # индекс отчётов в CI не качаем
 Path(os.environ["WS_DATA_DIR"]).mkdir(parents=True, exist_ok=True)
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT))  # app.py лежит в корне

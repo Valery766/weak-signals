@@ -30,7 +30,7 @@ load_dotenv(ROOT / ".env")
 from ws.llm import LLM  # noqa: E402
 from ws.model import Stage1Model  # noqa: E402
 from ws.sources.registry import build_extractor  # noqa: E402
-from ws.stage2 import estimate_trend  # noqa: E402
+from ws.stage2 import STAGE_RU, TREND_RU, estimate_stage, estimate_trend, evidence_for  # noqa: E402
 
 
 def read_rows(path: Path, name_col: str | None, area_col: str | None) -> list[dict]:
@@ -83,12 +83,29 @@ def to_queries(llm: LLM, names: list[str]) -> dict[str, str]:
     return {n: out.get(n) or n for n in names}
 
 
+def _stage_from_features(f: dict) -> int:
+    """Стадия без документов-подтверждений: только по признакам источников.
+
+    Компании (Y Combinator) и поток новостей — признаки пилота и внедрения;
+    код, модели и патенты — прототипа; одни публикации — концепции.
+    """
+    if f.get("yc_total", 0) > 0 and f.get("news_365d", 0) >= 1.0:
+        return 4
+    if f.get("yc_total", 0) > 0 or f.get("news_365d", 0) >= 1.4:
+        return 3
+    if f.get("github_total", 0) > 0 or f.get("huggingface_total", 0) > 0 or f.get("epo_total", 0) > 0:
+        return 2
+    return 1
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("input")
     ap.add_argument("--out", default="")
     ap.add_argument("--name-col")
     ap.add_argument("--area-col")
+    ap.add_argument("--no-evidence", action="store_true",
+                    help="не искать документы-подтверждения (быстрее; стадия только по признакам)")
     args = ap.parse_args()
 
     src = Path(args.input)
@@ -109,17 +126,43 @@ def main() -> None:
     feats = ex.extract_many([queries[n] for n in names], workers=3,
                             progress=lambda m: print("  " + m))
 
+    # Стадия по методике организаторов считается по составу подтверждений
+    # (новости о запуске/раунде, компании, код, патенты) — как в этапе 2.
+    # Балл = стадия + тренд: организаторы подтвердили на Q&A 16.09, что
+    # именно так считается балл в датасете.
+    evidence: dict[str, list] = {}
+    if not args.no_evidence:
+        print("  ищу подтверждения для оценки стадии")
+        from concurrent.futures import ThreadPoolExecutor
+
+        def ev(q: str):
+            try:
+                return q, evidence_for(ex.sources, q, [], aliases=None, companies=None)
+            except Exception as exc:  # noqa: BLE001 — один сбой не рушит файл
+                print(f"    подтверждения «{q}»: {exc}")
+                return q, []
+
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            evidence = dict(pool.map(ev, dict.fromkeys(queries[n] for n in names)))
+
     out = Path(args.out) if args.out else src.with_suffix(".predictions.csv")
     with out.open("w", newline="") as fh:
         w = csv.writer(fh)
         w.writerow(["Технология", "Область", "Поисковый термин", "P(слабый сигнал)", "Вердикт",
-                    "Тренд (1–3)", "Ключевые предикторы"])
+                    "Стадия (1–4)", "Стадия", "Тренд (1–3)", "Тренд", "Балл (2–7)",
+                    "Подтверждений", "Ключевые предикторы"])
         for r in rows:
-            f = feats.get(queries[r["name"]], {})
+            q = queries[r["name"]]
+            f = feats.get(q, {})
             p = model.predict(f)
+            docs = evidence.get(q, [])
+            stage = estimate_stage(docs, f) if docs else _stage_from_features(f)
+            trend = estimate_trend(f)
             preds = "; ".join(f"{x['ru']} = {x['value']} ({x['contribution']:+.2f})" for x in p.predictors[:5])
-            w.writerow([r["name"], r["area"], queries[r["name"]], f"{p.probability:.3f}",
-                        "слабый сигнал" if p.label else "не слабый сигнал", estimate_trend(f), preds])
+            w.writerow([r["name"], r["area"], q, f"{p.probability:.3f}",
+                        "слабый сигнал" if p.label else "не слабый сигнал",
+                        stage, STAGE_RU[stage], trend, TREND_RU[trend], stage + trend,
+                        len(docs), preds])
     print(f"готово: {out}")
 
 
