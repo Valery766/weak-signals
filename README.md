@@ -76,6 +76,7 @@ src/ws/db.py            схема PostgreSQL (запросы, кандидат�
 scripts/                датасет, признаки, обучение, предсказания, воркер лент, пробы источников
 data/dataset/           позитивы методологов, негативы, спорные случаи
 data/reports/           каталог аналитических отчётов и текст форсайта заказчика
+tests/                  автотесты pytest: правила этапа 2, кэш LLM, отчёты, модель
 deploy/, tools/         стенд (compose + Caddy), CI-проверки, seed-кэш, снимки экранов
 docs/                   архитектура (PlantUML), методология, источники, отчёт по модели, API, стенд
 ```
@@ -95,7 +96,9 @@ docs/                   архитектура (PlantUML), методологи�
 Репозиторий зеркалится на SourceCraft; конфигурация пайплайна — `.sourcecraft/ci.yaml`
 (проверки бэкенда и сборка интерфейса на каждое изменение `main`, сборка Docker-образов
 по изменениям docker-файлов и тегам `v*`). Дымовой тест без сети:
-`WS_DATA_DIR=/tmp/ws-ci python tools/ci/smoke_test.py`. Подробнее — `docs/ci-cd.md`.
+`WS_DATA_DIR=/tmp/ws-ci python tools/ci/smoke_test.py`.
+Автотесты (без сети и ключей, зависимости — `requirements-dev.txt`):
+`WS_DATA_DIR=/tmp/ws-tests python -m pytest -q tests`. Подробнее — `docs/ci-cd.md`.
 
 ## Тёплый кэш для первого запуска (seed)
 

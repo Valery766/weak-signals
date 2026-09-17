@@ -2,9 +2,9 @@
 # Справочник конфигурации: https://sourcecraft.dev/portal/docs/ru/sourcecraft/ci-cd-ref/
 #
 # checks        — на каждое предложение изменений в main и на push в main:
-#                 бэкенд (зависимости, компиляция, дымовой тест — импорты, модель
-#                 этапа 1 на признаках обучающей выборки, ответы API без сети)
-#                 и сборка React-интерфейса (артефакт web/dist).
+#                 бэкенд (зависимости, компиляция, автотесты pytest, дымовой
+#                 тест — импорты, модель этапа 1 на признаках обучающей выборки,
+#                 ответы API без сети) и сборка React-интерфейса (web/dist).
 # docker-images — сборка образов api и web и проверка docker-compose: на push
 #                 в main, если менялись Dockerfile / зависимости / compose, и на теги v*.
 on:
@@ -46,8 +46,14 @@ workflows:
             script:
               - python --version
               - pip install --no-cache-dir -q -r requirements.txt
+              - pip install --no-cache-dir -q -r requirements-dev.txt
               - python -m compileall -q src scripts app.py
-              - python tools/ci/smoke_test.py
+              # Автотесты идут перед дымовым тестом: они быстрые и указывают на
+              # конкретное правило, а дымовой тест отвечает «работает целиком».
+              # Команды связаны через &&, чтобы падение pytest роняло кубик
+              # независимо от того, прерывает ли раннер скрипт на первой же
+              # ненулевой команде. Тесты не ходят в сеть и не требуют ключей.
+              - python -m pytest -q tests && python tools/ci/smoke_test.py
       - name: web
         cubes:
           - name: web-build

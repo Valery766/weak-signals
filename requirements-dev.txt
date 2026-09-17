@@ -1,0 +1,7 @@
+# Зависимости только для разработки и CI: автотесты (tests/).
+# Прод-образ (Dockerfile) ставит лишь requirements.txt — pytest в него не попадает.
+#
+#   pip install -r requirements-dev.txt
+#   WS_DATA_DIR=/tmp/ws-tests python -m pytest -q tests
+-r requirements.txt
+pytest>=8
