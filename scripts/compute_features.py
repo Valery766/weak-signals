@@ -2,19 +2,32 @@
 
 Запуск из корня проекта:
     .venv/bin/python scripts/compute_features.py [--only openalex,crossref,...] [--limit N]
+                                                 [--terms data/dataset/terms_expert.json]
+                                                 [--features-out data/features/stage1_expert.jsonl]
 
 Результат: `data/features/stage1.jsonl` — по строке на пример:
     {"id", "label", "area", "name_en", "query_en", "features": {...}}
 Каждый пример считается один раз и кэшируется в WS_DATA_DIR/features/,
 поэтому скрипт можно перезапускать после падений и добавления источников.
+
+Варианты поисковых терминов (`--terms`): JSON {id: "термин"} или
+{id: {"term": "термин", ...}} подменяет `query_en` по id. Такие признаки
+кэшируются по самому термину (WS_DATA_DIR/features/by_term/), а не по id:
+у разных вариантов один id означает разные термины, а один и тот же термин
+в разных вариантах считается один раз. Термин, при расчёте которого источник
+предупредил об отказе, в этот кэш не пишется и перечисляется в конце —
+повторный запуск досчитает только его (ряды остальных источников уже
+лежат в дисковом кэше источников). Без `--terms` поведение прежнее.
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import logging
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -26,7 +39,7 @@ from dotenv import load_dotenv  # noqa: E402
 load_dotenv(ROOT / ".env")
 
 from ws.features import derived, feature_names  # noqa: E402
-from ws.sources.base import DATA  # noqa: E402
+from ws.sources.base import DATA, clean_term  # noqa: E402
 from ws.sources.registry import build_extractor  # noqa: E402
 
 logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
@@ -41,12 +54,47 @@ def load_examples() -> list[dict]:
     return rows
 
 
+def load_terms(path: Path) -> dict[str, str]:
+    """{id: термин} из файла варианта; значение — строка или {"term": ...}."""
+    raw = json.loads(path.read_text())
+    out = {}
+    for rid, v in raw.items():
+        term = v.get("term") if isinstance(v, dict) else v
+        if not isinstance(term, str) or not term.strip():
+            raise SystemExit(f"{path}: у {rid} нет термина")
+        out[rid] = term.strip()
+    return out
+
+
+class WarningCounter(logging.Handler):
+    """Считает предупреждения источников: отказ источника не должен попасть в кэш."""
+
+    def __init__(self) -> None:
+        super().__init__(level=logging.WARNING)
+        self.n = 0
+        self._lock = threading.Lock()
+
+    # Штатные сообщения, а не отказы: arXiv по умолчанию берёт ряд через OpenAlex.
+    BENIGN = ("берём через OpenAlex",)
+
+    def emit(self, record: logging.LogRecord) -> None:
+        if record.levelno < logging.WARNING:
+            return
+        msg = record.getMessage()
+        if any(b in msg for b in self.BENIGN):
+            return
+        with self._lock:
+            self.n += 1
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--only", help="ключи источников через запятую")
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--workers", type=int, default=3)
     ap.add_argument("--force", action="store_true", help="пересчитать даже закэшированное")
+    ap.add_argument("--terms", help="JSON {id: термин} — подменить query_en по id (вариант терминов)")
+    ap.add_argument("--features-out", help="куда писать jsonl (по умолчанию data/features/stage1.jsonl)")
     args = ap.parse_args()
 
     include = set(args.only.split(",")) if args.only else None
@@ -54,26 +102,60 @@ def main() -> None:
     print(f"источники: {sorted(ex.sources)}; признаков: {len(feature_names())}")
 
     rows = load_examples()
+    terms: dict[str, str] | None = None
+    if args.terms:
+        terms = load_terms(Path(args.terms))
+        missing = [r["id"] for r in rows if r["id"] not in terms]
+        if missing:
+            raise SystemExit(f"{args.terms}: нет терминов для {len(missing)} id, например {missing[:5]}")
+        print(f"термины: {args.terms} (подменяют query_en у {len(rows)} строк)")
     if args.limit:
         rows = rows[:args.limit]
     cache_dir = DATA / "features"
+    if terms is not None:
+        cache_dir = cache_dir / "by_term"
     cache_dir.mkdir(parents=True, exist_ok=True)
-    out_file = ROOT / "data" / "features" / "stage1.jsonl"
+    out_file = Path(args.features_out) if args.features_out else ROOT / "data" / "features" / "stage1.jsonl"
     out_file.parent.mkdir(parents=True, exist_ok=True)
+
+    # Счётчик предупреждений источников — в обоих режимах: отказ источника
+    # (403/429, таймаут, исчерпанный бюджет) превращается в пустой ряд, и такой
+    # результат нельзя класть в кэш, иначе нули отказа навсегда станут данными.
+    counter = WarningCounter()
+    logging.getLogger().addHandler(counter)
+    suspect: list[str] = []
 
     done, t0 = 0, time.time()
     results: dict[str, dict] = {}
 
+    def query(row: dict) -> str:
+        return terms[row["id"]] if terms is not None else row["query_en"]
+
+    def cache_file(row: dict) -> Path:
+        if terms is None:
+            return cache_dir / f"{row['id']}.json"
+        key = hashlib.sha1(clean_term(query(row)).encode()).hexdigest()[:20]
+        return cache_dir / f"{key}.json"
+
     def one(row: dict) -> tuple[str, dict]:
-        f = cache_dir / f"{row['id']}.json"
+        f = cache_file(row)
         if f.exists() and not args.force:
             # Производные признаки пересчитываем из кэша: они считаются из
             # рядовых, сети не требуют, и обновляются вместе с features.py.
             feats = json.loads(f.read_text())
+            if terms is not None:
+                feats = feats["features"]
             feats.update(derived(feats))
             return row["id"], feats
-        feats = ex.extract(row["query_en"])
-        f.write_text(json.dumps(feats, ensure_ascii=False))
+        before = counter.n
+        feats = ex.extract(query(row))
+        if counter.n == before:
+            payload = feats if terms is None else {"term": clean_term(query(row)), "features": feats}
+            f.write_text(json.dumps(payload, ensure_ascii=False))
+        else:
+            # Источник предупредил (отказ, 403/429, пустой ответ): не кэшируем,
+            # чтобы нули отказа не стали «нулями по данным».
+            suspect.append(row["id"])
         return row["id"], feats
 
     from concurrent.futures import ThreadPoolExecutor
@@ -82,16 +164,21 @@ def main() -> None:
             results[rid] = feats
             done += 1
             if done % 10 == 0 or done == len(rows):
-                print(f"  {done}/{len(rows)}  {time.time() - t0:.0f} c")
+                print(f"  {done}/{len(rows)}  {time.time() - t0:.0f} c", flush=True)
 
     with out_file.open("w") as fh:
         for row in rows:
-            fh.write(json.dumps({
+            rec = {
                 "id": row["id"], "label": row["label"], "area": row["area"],
-                "name_en": row["name_en"], "query_en": row["query_en"],
+                "name_en": row["name_en"], "query_en": query(row),
                 "features": results[row["id"]],
-            }, ensure_ascii=False) + "\n")
+            }
+            if terms is not None:
+                rec["query_en_dataset"] = row["query_en"]
+            fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
     print(f"готово: {out_file} ({len(rows)} строк, {time.time() - t0:.0f} c)")
+    if suspect:
+        print(f"НЕ ЗАКЭШИРОВАНО (источник предупреждал, перезапустите): {len(suspect)} — {', '.join(suspect)}")
 
 
 if __name__ == "__main__":
