@@ -1,0 +1,39 @@
+# Продовый стенд для жюри: docker compose -f docker-compose.yml -f deploy/docker-compose.prod.yml up -d --build
+# Отличия от базового compose: данные и кэши источников лежат в каталоге хоста
+# (их можно прогреть заранее и скопировать), API и интерфейс не торчат наружу,
+# HTTPS терминирует Caddy (сертификат Let's Encrypt выпускается автоматически).
+services:
+  api:
+    ports: []
+    volumes:
+      - /srv/ws-data:/data
+    restart: unless-stopped
+
+  worker:
+    volumes:
+      - /srv/ws-data:/data
+    restart: unless-stopped
+
+  db:
+    restart: unless-stopped
+
+  web:
+    ports: []
+    restart: unless-stopped
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - web
+
+volumes:
+  caddy_data:
+  caddy_config:

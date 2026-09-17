@@ -1,0 +1,9 @@
+# Домен стенда → интерфейс (nginx в контейнере web, он же проксирует /api/ в api).
+signals.digital-projects.tech {
+    encode gzip
+    reverse_proxy web:80 {
+        transport http {
+            read_timeout 900s
+        }
+    }
+}
