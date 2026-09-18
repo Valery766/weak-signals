@@ -1,10 +1,10 @@
 import { useState } from 'react';
-import { percent } from '../format';
 import type { ExcludedItem } from '../types';
+import { ExcludedTable } from './ExcludedTable';
 
 /**
  * Исключённые кандидаты с явной причиной исключения — обязательное требование ТЗ.
- * Секция сворачиваемая, по умолчанию закрыта.
+ * Секция сворачиваемая, по умолчанию закрыта; таблица общая с отчётом «Инсайт».
  */
 export function ExcludedSection({ items, defaultOpen = false }: { items?: ExcludedItem[]; defaultOpen?: boolean }) {
   const [open, setOpen] = useState(defaultOpen);
@@ -14,36 +14,12 @@ export function ExcludedSection({ items, defaultOpen = false }: { items?: Exclud
     <section className="excluded">
       <button className="excluded__head" onClick={() => setOpen(!open)} aria-expanded={open}>
         <b>Исключённые кандидаты — {items.length}</b>
-        <span>проверены и отсеяны: зрелые, стандарты, хайп, общие понятия</span>
+        <span>проверены и отсеяны: причина у каждого своя и видна в таблице</span>
         <span className="card__chevron">{open ? '▲' : '▼'}</span>
       </button>
       {open && (
         <div className="excluded__body">
-          <div className="table-wrap">
-            <table className="grid">
-              <thead>
-                <tr>
-                  <th>Технология</th>
-                  <th className="num">Вероятность</th>
-                  <th className="num">Балл</th>
-                  <th>Причина исключения</th>
-                </tr>
-              </thead>
-              <tbody>
-                {items.map((it, i) => (
-                  <tr key={it.name_en + i}>
-                    <td>
-                      <div style={{ fontWeight: 600 }}>{it.name_ru}</div>
-                      <div className="card__name-en">{it.name_en}</div>
-                    </td>
-                    <td className="num">{percent(it.probability)}</td>
-                    <td className="num">{it.score} / 7</td>
-                    <td className="reason">{it.exclusion_reason}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <ExcludedTable items={items} />
         </div>
       )}
     </section>

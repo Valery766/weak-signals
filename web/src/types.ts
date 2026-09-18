@@ -47,6 +47,19 @@ export interface Trend {
   features?: Record<string, number>;
   /** Сколько подтверждений пришло из аналитических отчётов. */
   report_sources?: number;
+  /** Итоговый ранг: вероятность, балл и разнообразие подтверждений. */
+  rank_score?: number;
+  /** Почему ранг понижен: «подтверждения преимущественно научные» и т. п. */
+  rank_penalty?: string;
+  /** Доля публикаций и препринтов среди подтверждений (к понижению ранга). */
+  paper_share?: number;
+  /** Сколько разных типов источников подтверждают сигнал. */
+  evidence_kinds?: number;
+  /**
+   * Поля карточки, которые сервис не смог подтвердить ссылкой на документ.
+   * Список имён полей либо «поле → чего не хватает»; интерфейс помечает их.
+   */
+  card_warnings?: string[] | Record<string, string>;
 }
 
 export interface ExcludedItem {
@@ -57,6 +70,19 @@ export interface ExcludedItem {
   exclusion_reason: string;
 }
 
+/** Классификатор, которым считались кандидаты запроса (stats.classifier). */
+export interface ClassifierInfo {
+  name?: string;
+  file?: string;
+  variant?: string;
+  terms_style?: string;
+  threshold?: number;
+  /** true — рабочей модели не было, считала вторая. */
+  fallback?: boolean;
+  scored?: number;
+  labelled_signal?: number;
+}
+
 export interface Stats {
   documents?: number;
   sources_used?: string[];
@@ -65,6 +91,7 @@ export interface Stats {
   excluded?: number;
   confident_75?: number;
   seconds?: number;
+  classifier?: ClassifierInfo;
 }
 
 export interface ModelLogEntry {
@@ -128,10 +155,56 @@ export interface Coefficient {
   coef: number;
 }
 
+/**
+ * Паспорт одной модели из `GET /api/model` → `models.<ключ>`.
+ * Значения приходят с бэкенда как есть (часть ключей — русские), страница
+ * «Модель» их только показывает и ничего не досочиняет.
+ */
+export interface ModelCard {
+  key?: string;
+  /** Человекочитаемое имя модели. */
+  name?: string;
+  /** Роль: «рабочая: оба этапа» / «альтернатива: по умолчанию не используется». */
+  role?: string;
+  file?: string;
+  features?: string;
+  /** Какой вариант обучения должен лежать в файле. */
+  variant?: string;
+  /** Какой вариант лежит в файле на самом деле (по отпечатку коэффициентов). */
+  actual_variant?: string | null;
+  terms_style?: string;
+  used_for?: string;
+  report?: string;
+  /** Команда, которой модель воспроизводится. */
+  train_cmd?: string;
+  live_terms?: string;
+  /** Проверки, которые нельзя пересчитать без сети. */
+  checks?: Record<string, string | number | null>;
+  threshold?: number | null;
+  n_features?: number | null;
+  /** Метрики из data/model/<модель>-metrics.json; ключи русские. */
+  metrics?: Record<string, unknown>;
+  coefficients?: Coefficient[];
+  'файл_есть'?: boolean;
+  'загружена'?: boolean;
+}
+
 export interface ModelInfo {
+  /** Порог рабочей модели. */
   threshold: number;
+  /** Сильнейшие коэффициенты рабочей модели. */
   coefficients: Coefficient[];
   report_md?: string;
+  /** Ключ модели, которой классифицируются кандидаты этапа 2. */
+  query_model?: string | null;
+  /** Правило маршрутизации /api/classify. */
+  classify_rule?: string;
+  /** Чем проверка названия отличается от этапа 2 и как повторить число из ТОП. */
+  stage2_rule?: string;
+  /** Предупреждения о состоянии файлов моделей. */
+  warnings?: string[];
+  /** Паспорта всех моделей сервиса. */
+  models?: Record<string, ModelCard>;
 }
 
 export interface SourceInfo {

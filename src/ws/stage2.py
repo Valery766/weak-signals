@@ -8,6 +8,38 @@
   5. балл по методике организаторов (стадия + тренд), исключение зрелых
      и шумовых кандидатов с указанием причины;
   6. русские карточки для ТОП-15 — строго по документам, с пометкой «автоперевод».
+
+Правила отбора и их цена (замеры 18.09.2026)
+--------------------------------------------
+Каждое правило проверено на трёх наборах: 100 слабых сигналов организаторов и
+156 негативов (`data/features/stage2.jsonl`, канонические термины
+`terms_expert.json`) и 406 строк ТОП 38 прогонов (`~/weak-signals-data/results2`).
+Жёстким — то есть работающим при любой вероятности модели — сделано только то,
+что не снимает ни одного сигнала организаторов.
+
+  правило зрелости                          сигналы  негативы  строки ТОП
+  «давно в науке и не растёт» (MATURE_OA_*)       0        21           3
+  «зрелая» по доле старых (MATURE_W_*)            0         6           2
+  «массовая» по охвату (MATURE_BREADTH_*)         0        21           2
+  «по Википедии» (осталось под воротами)          4        78           2
+
+Правило по Википедии оставлено под воротами вероятности сознательно: у пяти
+сигналов организаторов статья старше шести лет (swarm robotics — 22 года,
+photonic computing — 21), и любой его порог, снимающий хоть что-то из выдачи,
+снимает и их сигналы. Перекалибровка первых трёх правил заменила прежние
+пороги, которые на реальных признаках не срабатывали ни разу: `breadth>=8` при
+фактическом максимуме 6 и `older_share>=0.5 & growth<=0` — 0 строк из 406.
+
+Проверка названия (`name_check`): на 100 канонических названиях организаторов
+штраф признаков заголовка ≥2 не получает ни одно, жёстко отбрасываются 3 и
+только в пессимистичном допущении «пула документов нет вовсе» (neuromorphic IP,
+neuromorphic microcontroller, confidential edge AI — единственные три, у которых
+точной фразы нет ни в одном из восьми индексов); на 156 негативах — 0. На
+406 строках ТОП уходит 67 строк (48 имён), и это верхняя оценка: в сохранённых
+прогонах пул — только подтверждения строк, в бою он в 3–5 раз больше.
+
+Суммарно на 406 строках новые правила снимают 82 строки (20 %) и не теряют ни
+одного имени, которое организаторы считают слабым сигналом.
 """
 
 from __future__ import annotations
@@ -16,6 +48,7 @@ import hashlib
 import json
 import logging
 import math
+import os
 import re
 import time
 from collections import Counter
@@ -23,7 +56,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from pathlib import Path
 
-from .classifier import Classifier, TECH
+from .classifier import Classifier, OFFTOPIC, TECH
 from .features import FEATURE_RU, FeatureExtractor
 from .llm import LLM, CallLog
 from .model import Stage1Model
@@ -45,11 +78,62 @@ JUNK_VENUES = ("zenodo", "ssrn", "researchgate", "preprints.org", "authorea")
 # главный тормоз живого демо, а ряд по годам GitHub и так входит в признаки.
 # Аналитические отчёты (McKinsey, WEF, MIT TR, Банк России…) — подтверждения
 # уровня доверия 1 и материал для поля «оценки в аналитических отчётах».
-EVIDENCE = ("gnews", "news", "techcrunch", "arxiv", "openalex", "epo", "reports")
-NEWSY = ("gnews", "news", "techcrunch", "yc")
-MAX_CANDIDATES = 25
+# «yandex» — поиск Яндекса: русскоязычные подтверждения, которых нет в
+# англоязычных лентах. Реестр источников пропускает недоступные ключи
+# (`if k in sources`), поэтому строка безопасна и до подключения коннектора.
+EVIDENCE = ("gnews", "news", "techcrunch", "yandex", "arxiv", "openalex", "epo", "reports")
+NEWSY = ("gnews", "news", "techcrunch", "yandex", "yc")
+MAX_CANDIDATES = int(os.getenv("WS_MAX_CANDIDATES", "40"))
+# Потолок кандидатов, которым считаются признаки. 25 было мало: после проверки
+# названия и правил зрелости в ТОП оставалось 8–13 позиций вместо 15 по ТЗ.
+# На прогретом кэше каждый дополнительный кандидат стоит доли секунды, на
+# холодном — секунды лимитов API, поэтому значение вынесено в переменную.
 MAX_REPORT_DOCS = 2            # цитат из аналитических отчётов на кандидата
 LOW_CONFIDENCE = 0.25          # ниже — модель уверенно относит к зрелым
+
+# --- пороги правил зрелости -----------------------------------------------
+# Пороги подобраны так, чтобы правило не сняло НИ ОДНОГО из 100 сигналов
+# организаторов (data/features/stage2.jsonl, канонические термины
+# terms_expert.json). Для каждого правила в скобках — максимум по сигналам
+# организаторов, то есть запас порога.
+MATURE_OA_TOTAL = 8.5          # ln(1+публикаций); максимум у сигналов 7,93 (swarm robotics)
+MATURE_OA_OLDER = 0.30         # доля упоминаний старше 4 лет
+MATURE_OA_GROWTH = 0.7         # рост за 2 года: 0,7 ≈ удвоение
+MATURE_W_OLDER = 0.45          # взвешенная доля старых упоминаний; максимум у сигналов 0,39
+MATURE_W_VOLUME = 12.0         # суммарный объём по всем источникам (лог.)
+MATURE_W_OLD_SRC = 3           # источников, знающих технологию 6+ лет
+MATURE_BREADTH = 5             # источников, где технология найдена
+MATURE_BREADTH_OA = 9.0        # ln(1+публикаций); максимум у сигналов 7,93
+MATURE_BREADTH_GROWTH = 1.0
+
+# --- смягчение правила «единичная научная работа» --------------------------
+# Свежий научный вал при высокой вероятности — не «тема статьи», а ранняя
+# стадия: сенсорные кожи и тактильные скины живут в публикациях за год-полтора
+# до первых новостей. Ослабляем правило только при обоих условиях сразу.
+FRESH_PAPER_MONTHS = 18
+FRESH_PAPER_MIN = 3            # разных работ и разных издателей: одна работа остаётся одной
+FRESH_PAPER_PROB = 0.75
+
+# --- проверка названия кандидата ------------------------------------------
+# Отвечает на вопрос, на который не отвечает ни модель, ни классификатор:
+# «это устоявшееся имя технологии или кусок шапки одной статьи». Пороги
+# проверены на 100 канонических названиях организаторов и 156 негативах.
+NAME_DOC_N = 2                 # документов пула с точной фразой имени
+NAME_DOC_PUB = 2               # независимых издателей среди них
+NAME_IDX_MIN = 2               # упоминаний точной фразы в индексе источника
+NAME_IDX_STRONG = 5            # «сильный» индексный след
+NAME_IDX_STRONG_SRC = 2        # в скольких индексах одновременно
+NAME_HEADLINE_REJECT = 2       # штраф признаков заголовка, с которого имя подозрительно
+NAME_SOLO_RANK = 0.75          # множитель ранга для имени из шапки одного документа
+# Индексы с фразовыми рядами: {источник}_total — логарифм числа документов
+# с ТОЧНОЙ фразой за 8 лет (см. features.COUNT_SOURCES).
+INDEX_SOURCES = ("openalex", "arxiv", "epo", "github", "huggingface", "yc", "news", "techcrunch")
+
+# --- требование практических подтверждений (критерий банковского жюри) -----
+# Позиция ТОП, собранная только из научных статей и абзацев отчётов, для
+# банка бесполезна: нет ни продукта, ни компании, ни кода, ни патента.
+NO_PRACTICE_RANK = 0.5         # множитель ранга, гарантирующий уход из головы списка
+PAPER_SHARE_PENALTY = 0.5      # было 0,4; при доле научных 1,0 ранг падает вдвое
 # Модификаторы для новостного поиска: венчурные новости — родина сигналов.
 VENTURE_SUFFIXES = (" startup", " launches")
 STAGE_RU = {1: "концепция/исследование", 2: "прототип/PoC", 3: "пилот", 4: "раннее внедрение"}
@@ -119,6 +203,19 @@ def _ru_plural(n: int, one: str, few: str, many: str) -> str:
     return many
 
 
+def _area_stems(area_words: set[str]) -> set[str]:
+    """Слова направления в той же грубой основе, что и слова имени.
+
+    Сравнивать их с именем как есть нельзя: в запросе про робототехнику
+    направление зовётся «robotics», а кандидаты — «robot swarms» и «swarm
+    robotics». Без общей основы «robotics» отбрасывалось, а «robot» —
+    оставалось, и одно понятие расходилось на два ядра: ('swarm',) и
+    ('robot', 'swarm'). Ровно так «swarm robotics» и «robot swarms» заняли
+    два места в ТОП одного прогона.
+    """
+    return {_stem(w) for w in area_words if len(w) > 2}
+
+
 def _core_words(name: str, area_words: set[str]) -> tuple[str, ...]:
     """Смысловое ядро имени: значимые слова без обёрток и слов направления,
     в единственном числе. «ai powered agents in finance» и «ai agents in
@@ -128,11 +225,15 @@ def _core_words(name: str, area_words: set[str]) -> tuple[str, ...]:
     # и «know your agent» — одно и то же.
     plain = re.sub(r"\([^)]*\)", " ", name.lower())
     words = re.findall(r"[a-z0-9][a-z0-9]+", plain.replace("-", " "))
+    area = _area_stems(area_words)
     core = []
     for w in words:
-        if w in MERGE_DROP or w in area_words or len(w) <= 2:
+        if w in MERGE_DROP or len(w) <= 2:
             continue
-        core.append(_stem(w))
+        s = _stem(w)
+        if s in area:
+            continue
+        core.append(s)
     return tuple(sorted(set(core)))
 
 
@@ -176,7 +277,14 @@ def merge_similar(cands: list[dict], area_words: set[str]) -> list[dict]:
         """Точное совпадение ядра или вложение: «agentic payments» ⊂ «agentic
         payments for apis» — один сигнал. Двухсловное ядро допускает одно лишнее
         слово, трёхсловное и длиннее — два: «know your agent» ⊂ «know your agent
-        identity verification» — уточнение того же класса решений."""
+        identity verification» — уточнение того же класса решений.
+
+        Односложное ядро сюда намеренно не входит: после отбрасывания слова
+        направления к одному слову сжимаются и зонтичные термины, и «stablecoins»
+        поглотили бы «stablecoin settlement rails» — зрелое имя вытеснило бы
+        настоящий сигнал. Уточнения зрелых понятий разбираются позже, по
+        документам: `mature_children` в run_query.
+        """
         if key in groups:
             return key
         ks = set(key)
@@ -249,6 +357,237 @@ def unique_works(docs: list[SourceDoc]) -> list[SourceDoc]:
         kept.append(key)
         out.append(d)
     return out
+
+
+# --------------------------------------------------------------------------
+# Проверка названия кандидата: имя технологии или кусок шапки одной статьи
+# --------------------------------------------------------------------------
+# Извлечение выписывает названия из документов, и в выдачу попадают заголовки
+# отдельных статей и описания одиночных репозиториев: «ai driven algorithmic
+# engine» — шапка одной статьи OpenAlex, «cloud native embedded finance
+# platform» — описание одного репозитория. Модель их не отличает: у куска
+# заголовка ряды такие же разреженные, как у настоящего раннего сигнала.
+# Отличает три независимых теста, которым не нужны ни сеть, ни LLM:
+#   ДОК   — точная фраза найдена минимум в двух документах пула от двух
+#           независимых издателей;
+#   H     — штрафы за признаки газетной шапки (длина, союзы, разделители,
+#           глаголы-действия, артикль, год, хвост-рубрика);
+#   ИНД   — точная фраза встречается в индексах источников (фразовые ряды
+#           признаков), СЛОВ — есть статья в Википедии.
+# Решают правила A и B (жёсткое исключение) и C (штраф ранга).
+
+# Глаголы и обороты газетного заголовка. «driven», «powered», «enabled» и
+# «shape» сюда намеренно не входят: они уже в GENERIC_WORDS и давали ложные
+# срабатывания на «shape-shifting robot» и «mqtt enabled iot architecture».
+HEADLINE_VERBS = {
+    "transforming", "enhancing", "leveraging", "unlocking", "revolutionizing", "revolutionising",
+    "harnessing", "reshaping", "empowering", "raises", "raising", "launches", "unveils",
+    "announcing", "introducing", "exploring", "boosting", "accelerating", "improving", "bridging",
+}
+HEADLINE_QUESTIONS = {"how", "why", "what", "whether", "toward", "towards", "beyond", "inside"}
+HEADLINE_START = {"the", "a", "an", "this", "our", "its", "their"}
+# Хвост-рубрика: слово, которым газета заканчивает заголовок обзора.
+HEADLINE_TAIL = {
+    "innovations", "trends", "landscape", "revolution", "future", "era", "outlook", "insights",
+    "opportunities", "challenges", "roadmap", "guide", "report", "review", "survey", "ecosystem",
+    "transformation", "adoption", "strategy", "perspectives", "study", "analysis", "practices",
+    "wave", "frontier", "paradigm", "playbook",
+}
+SEPARATOR_RX = re.compile(r"[,:;|—.]")
+AMPERSAND_RX = re.compile(r"\s&\s")
+YEAR_RX = re.compile(r"\b(19|20)\d{2}\b")
+
+
+def _strip_parens(name: str) -> str:
+    """Скобочная аббревиатура — синоним, а не часть фразы."""
+    return re.sub(r"\([^)]*\)", " ", name)
+
+
+def _singular(word: str) -> str:
+    """Грубое единственное число для сравнения фраз: «swarms» → «swarm»."""
+    if len(word) > 3 and word.endswith("es") and word[-3:] not in ("ses", "zes"):
+        return word[:-2] if word[-3] in "xshc" else word[:-1]
+    if len(word) > 3 and word.endswith("s") and not word.endswith("ss"):
+        return word[:-1]
+    return word
+
+
+def phrase_tokens(text: str) -> list[str]:
+    """Текст в токенах для поиска точной фразы: дефис и слэш — разделители,
+    «&» — то же, что «and», множественное число приведено к единственному."""
+    low = text.lower().replace("&", " and ")
+    return [_singular(w) for w in re.findall(r"[a-zа-я0-9]+", low)]
+
+
+def _contains_phrase(haystack: list[str], phrase: list[str]) -> bool:
+    n = len(phrase)
+    if not n or len(haystack) < n:
+        return False
+    return any(haystack[i:i + n] == phrase for i in range(len(haystack) - n + 1))
+
+
+def publisher_of(doc: SourceDoc) -> str:
+    """Издатель документа — то, что делает подтверждения независимыми.
+
+    В `source_name` издатель стоит после «·» («Google News · Forbes»). У
+    GitHub и Hugging Face издатель — владелец репозитория или модели: без
+    этого шесть разных репозиториев схлопнулись бы в один «github.com», и
+    настоящий сигнал выглядел бы как одиночная находка.
+    """
+    name = (doc.source_name or "").strip()
+    if " · " in name:
+        return name.split(" · ", 1)[1].strip().lower()
+    low = name.lower()
+    m = re.search(r"https?://([^/]+)(?:/([^/?#]+))?", doc.url or "")
+    if low.startswith(("github", "hugging")) and m and m.group(2):
+        return f"{low.split()[0]}:{m.group(2).lower()}"
+    if m:
+        return m.group(1).lower().removeprefix("www.")
+    return low
+
+
+def pool_index(docs: list[SourceDoc]) -> list[tuple[str, list[str], list[str], str]]:
+    """Пул документов, разобранный на токены один раз на прогон.
+
+    Имена проверяются по всему пулу (200–500 документов), кандидатов —
+    несколько десятков; без общей подготовки токенов это десятки тысяч
+    повторных разборов одного и того же текста.
+    Элемент: (ключ дубликата, токены заголовка, токены аннотации, издатель).
+    """
+    return [(_title_key(d)[:60], phrase_tokens(d.title), phrase_tokens(d.snippet), publisher_of(d))
+            for d in docs]
+
+
+def name_evidence(name: str, docs: list[SourceDoc] | None = None,
+                  index: list[tuple[str, list[str], list[str], str]] | None = None) -> dict:
+    """Сколько документов пула содержат ТОЧНУЮ фразу имени.
+
+    Считается по всему собранному пулу, а не по восьми подтверждениям
+    кандидата: вопрос «устоявшееся ли это имя» решается всей выборкой.
+    Дубликаты снимаются по нормализованному заголовку, как в `unique_works`.
+    """
+    idx = index if index is not None else pool_index(docs or [])
+    phrase = phrase_tokens(_strip_parens(name))
+    out = {"doc_n": 0, "doc_pub": 0, "solo_head": False, "pool": len(idx)}
+    if not phrase:
+        return out
+    seen: set[str] = set()
+    pubs: set[str] = set()
+    head_only = True
+    for key, title, snippet, pub in idx:
+        if key and key in seen:
+            continue
+        if not _contains_phrase(title + snippet, phrase):
+            continue
+        seen.add(key)
+        pubs.add(pub)
+        out["doc_n"] += 1
+        if out["doc_n"] == 1:
+            # Имя стоит в самом начале заголовка или аннотации — признак того,
+            # что оно вырезано из шапки, а не названо как термин.
+            head_only = (title[:len(phrase)] == phrase or snippet[:len(phrase)] == phrase)
+    out["doc_pub"] = len(pubs)
+    out["solo_head"] = bool(out["doc_n"] == 1 and head_only)
+    return out
+
+
+def belongs_to_topic(name: str, topic_words: set[str]) -> bool:
+    """Имя содержит слово самого направления, поэтому «не по направлению» — ошибка.
+
+    Классификатор отправлял «humanoid robots» в «не относится к запрошенному
+    направлению» по запросу о робототехнике: в его промпте гуманоидные
+    платформы приведены примером чужой отрасли для промышленного ИИ. Жюри
+    видит робота, исключённого из робототехники, и перестаёт верить всему
+    блоку исключений. Слова-обёртки («technologies», «solutions») в расчёт
+    не идут — иначе вердикт снимался бы у всех подряд.
+    """
+    stems = {_stem(w) for w in topic_words if w not in GENERIC_WORDS and len(w) > 2}
+    if not stems:
+        return False
+    words = {_stem(w) for w in re.findall(r"[a-z0-9][a-z0-9]+", name.lower().replace("-", " "))}
+    return bool(stems & words)
+
+
+def headline_penalty(name: str) -> int:
+    """Штраф за признаки газетной шапки. 0 — нормальный термин, ≥2 — подозрение.
+
+    Проверено на 100 канонических названиях организаторов: штраф 0 у 98,
+    1 у двух («zero-shot sim-to-real» и «P&ID generation»), ≥2 — ни у одного.
+    Аббревиатуры, записанные заглавными, считаются конкретными словами:
+    иначе «P&ID generation» получил бы штраф «только слова-обёртки».
+    """
+    raw = _strip_parens(name).strip()
+    words = re.findall(r"[A-Za-z0-9&/-]+", raw)
+    low = [w.lower() for w in words]
+    h = 0
+    if len(words) >= 6:
+        h += 2
+    elif len(words) == 5:
+        h += 1
+    if AMPERSAND_RX.search(raw):          # « & » как отдельный союз, но не «P&ID»
+        h += 2
+    if {"and", "or"} & set(low):
+        h += 2
+    if SEPARATOR_RX.search(raw):
+        h += 2
+    if (set(low) & HEADLINE_VERBS) or (low and low[0] in HEADLINE_QUESTIONS):
+        h += 2
+    if low and low[0] in HEADLINE_START:
+        h += 2
+    if YEAR_RX.search(raw):
+        h += 2
+    if low and low[-1] in HEADLINE_TAIL:
+        h += 2
+    # Аббревиатура заглавными («P&ID», «RAG») — конкретное слово, а не обёртка.
+    specific = [w for w in words
+                if (w.isupper() and len(w) > 1)
+                or (w.lower() not in GENERIC_WORDS and w.lower() not in MERGE_DROP and len(w) > 2)]
+    if not specific:
+        h += 3
+    elif len(words) >= 4 and len(specific) * 3 <= len(words):
+        h += 1
+    return h
+
+
+def index_support(feats: dict) -> tuple[float, int]:
+    """Терминность по индексам: (максимум упоминаний точной фразы, число индексов).
+
+    `{источник}_total` — логарифм числа документов с точной фразой за 8 лет,
+    поэтому обратное преобразование даёт сами упоминания.
+    """
+    counts = [math.expm1(float(feats.get(f"{k}_total", 0.0) or 0.0)) for k in INDEX_SOURCES]
+    idx_max = max(counts) if counts else 0.0
+    idx_src = sum(1 for c in counts if c >= NAME_IDX_MIN)
+    return idx_max, idx_src
+
+
+def name_check(name: str, stats: dict, feats: dict) -> tuple[str | None, bool]:
+    """Решающее правило проверки названия: (причина исключения, штраф ранга).
+
+    A — имя встречается не больше чем в одном документе и ни в одном индексе;
+    B — имя похоже на заголовок, и независимого подтверждения нет;
+    C — имя вырезано из шапки единственного документа (только штраф ранга).
+    Любое из двух подтверждений — два независимых документа или статья
+    в Википедии — отменяет исключение.
+    """
+    stats = stats or {}
+    doc_n = int(stats.get("doc_n", 0))
+    doc_pub = int(stats.get("doc_pub", 0))
+    idx_max, idx_src = index_support(feats)
+    doc_ok = doc_n >= NAME_DOC_N and doc_pub >= NAME_DOC_PUB
+    idx_ok = idx_max >= NAME_IDX_MIN and idx_src >= 1
+    idx_strong = idx_max >= NAME_IDX_STRONG and idx_src >= NAME_IDX_STRONG_SRC
+    in_wiki = bool(feats.get("wiki_exists_en") or feats.get("wiki_exists_ru"))
+
+    # A. Правило работает только при непустом пуле: при офлайн-расчёте без
+    # документов оно сняло бы три настоящих сигнала организаторов.
+    if stats.get("pool") and doc_n <= 1 and not idx_ok and not in_wiki:
+        return ("название встречается только в одном документе и ни в одном индексе источников — "
+                "это заголовок публикации, а не устоявшееся название технологии"), False
+    if headline_penalty(name) >= NAME_HEADLINE_REJECT and not (doc_ok or idx_strong):
+        return ("похоже на заголовок статьи, а не на название технологии: "
+                "независимого подтверждения имени нет"), False
+    return None, bool(doc_n == 1 and stats.get("solo_head") and not in_wiki)
 
 
 class EvidenceCache:
@@ -602,12 +941,55 @@ def estimate_trend(feats: dict) -> int:
     return trend_by_rule(trend_signals(feats), TREND_RULE)
 
 
-def exclusion_reason(name: str, pred, feats: dict, docs: list[SourceDoc]) -> str | None:
+def _fresh_papers(papers: list[SourceDoc], feats: dict, today: date) -> bool:
+    """Научный вал ранней стадии, а не «тема одной статьи».
+
+    Три условия сразу, и каждое закрывает свой способ обмануться:
+      * не меньше FRESH_PAPER_MIN разных работ от FRESH_PAPER_MIN независимых
+        издателей — иначе одна статья, выложенная на Zenodo пять раз на двух
+        языках, читается как пять подтверждений;
+      * все вышли за последние FRESH_PAPER_MONTHS месяцев;
+      * точная фраза либо вообще не встречается в индексе публикаций, либо
+        появилась там не раньше двух лет назад — иначе смягчение возвращает
+        в выдачу зрелые темы вроде «facial biometrics in mfa», у которых
+        свежи только результаты поиска, а сам термин науке известен шесть лет.
+    """
+    if len(papers) < FRESH_PAPER_MIN or len({publisher_of(d) for d in papers}) < FRESH_PAPER_MIN:
+        return False
+    oa_total = float(feats.get("openalex_total", 0.0) or 0.0)
+    if oa_total > 0 and float(feats.get("openalex_first_age", 0.0) or 0.0) > 2:
+        return False
+    edge = today.toordinal() - int(FRESH_PAPER_MONTHS * 30.44)
+    for d in papers:
+        iso = (d.published or "")[:10]
+        try:
+            y, m, day = (int(x) for x in iso.split("-"))
+            if date(y, m, day).toordinal() < edge:
+                return False
+        except ValueError:                     # дата неизвестна — свежесть не доказана
+            return False
+    return True
+
+
+# Причины, по которым кандидат снят именно как зрелый. По ним работает
+# наследование зрелости: потомок зрелого понятия не занимает место в ТОП.
+MATURE_PREFIXES = ("зрелая технология", "массовый продукт", "тренд прошёл пик",
+                   "массовая технология", "давно в науке")
+
+
+def exclusion_reason(name: str, pred, feats: dict, docs: list[SourceDoc],
+                     name_stats: dict | None = None, today: date | None = None) -> str | None:
     """Почему кандидат не слабый сигнал — формулировка для интерфейса.
 
     Правила до проверки вероятности модели — жёсткие: они снимают мусор,
     которому модель как раз даёт высокую вероятность (у заголовка одной
     статьи и у нишевого серийного продукта признаки одинаково разрежены).
+    Жёсткими сделаны и три правила зрелости из четырёх: их пороги подобраны
+    так, чтобы на разметке организаторов не снялось ни одного слабого
+    сигнала (см. константы MATURE_*). Четвёртое, «по Википедии», осталось
+    под воротами вероятности: на тех же данных любой его порог, снимающий
+    хоть что-то из выдачи, снимает и сигналы организаторов — они считают
+    слабым сигналом и swarm robotics со статьёй 2004 года.
     """
     solid = [d for d in docs if d.trust_level <= 2]
     if len(docs) < 2 or (not solid and len(docs) < 3):
@@ -617,27 +999,39 @@ def exclusion_reason(name: str, pred, feats: dict, docs: list[SourceDoc]) -> str
     if all(d.source_type == REPORT for d in docs):
         return "недостаточно подтверждений: только цитаты из аналитических отчётов, нет первичных источников"
 
-    # 1. Академический мусор. Препринт и журнальная версия одной работы —
+    # 1. Название: имя технологии или кусок шапки одной статьи. Проверка
+    # свободна от сети и от LLM и стоит раньше всех содержательных правил:
+    # если имя не имя, обсуждать его зрелость бессмысленно.
+    name_reason, _ = name_check(name, name_stats or {}, feats)
+    if name_reason:
+        return name_reason
+
+    # 2. Академический мусор. Препринт и журнальная версия одной работы —
     # одна публикация; если вне науки кандидат не подтверждён ничем, это
     # тема статьи, а не сигнал рынка — исключаем при любой вероятности.
+    # Исключение из исключения: две и больше свежих работ при высокой
+    # вероятности — это ранняя стадия, а не «тема статьи»: сенсорные кожи
+    # и тактильные скины год-полтора живут только в публикациях. Такой
+    # кандидат остаётся в выдаче, но ранг ему понижает правило
+    # «нет практических подтверждений» (см. run_query).
     papers_raw = [d for d in docs if d.source_type in (PUBLICATION, PREPRINT)]
     papers = unique_works(papers_raw)
     practical = [d for d in docs if d.source_type in PRACTICAL_KINDS]
     if papers and not practical:
         n = len(papers)
-        merged = (f"; препринт и журнальная версия считаются одной работой "
-                  f"({len(papers_raw)} документа → {n})") if len(papers_raw) > n else ""
-        return (f"единичная научная работа: {n} {_ru_plural(n, 'публикация', 'публикации', 'публикаций')} "
-                f"и ни одного подтверждения вне науки — нет ни новостей, ни кода, "
-                f"ни компаний, ни патентов{merged}")
+        early = (pred.probability >= FRESH_PAPER_PROB
+                 and _fresh_papers(papers, feats, today or date.today()))
+        if not early:
+            merged = (f"; препринт и журнальная версия считаются одной работой "
+                      f"({len(papers_raw)} документа → {n})") if len(papers_raw) > n else ""
+            return (f"единичная научная работа: {n} {_ru_plural(n, 'публикация', 'публикации', 'публикаций')} "
+                    f"и ни одного подтверждения вне науки — нет ни новостей, ни кода, "
+                    f"ни компаний, ни патентов{merged}")
 
-    words = name.split()
-    if len(words) == 1 and (re.search(r"[a-z][A-Z]", name) or name.isupper()):
-        return "название конкретной системы или продукта, а не класс технологии"
     if STANDARD_RX.search(name):
         return "стандарт или протокол, а не зарождающаяся технология"
 
-    # 2. Зрелость. «Commercial robotic mowers» модель оценивает в 0,94:
+    # 3. Зрелость. «Commercial robotic mowers» модель оценивает в 0,94:
     # узкое название редко встречается в счётчиках источников, признаки
     # выглядят «свежими». Рынок при этом сформирован — решаем по названию
     # и по паре «много новостей за год + давняя статья в Википедии».
@@ -653,25 +1047,168 @@ def exclusion_reason(name: str, pred, feats: dict, docs: list[SourceDoc]) -> str
                 f"{int(wiki_age)} лет, новостей за год около "
                 f"{int(round(2.718281828 ** news_year - 1))}")
 
+    # 4. Зрелость по счётчикам — независимо от вероятности модели. Пороги
+    # проверены по отдельности на 100 сигналах организаторов (снимают 0)
+    # и на 156 негативах (снимают 21, 6 и 21 соответственно).
+    oa_older = feats.get("openalex_older_share", 0.0)
+    oa_growth = feats.get("openalex_growth", 0.0)
+    if (total_papers >= MATURE_OA_TOTAL and oa_older >= MATURE_OA_OLDER
+            and oa_growth <= MATURE_OA_GROWTH):
+        return (f"давно в науке и не растёт: публикаций около "
+                f"{int(round(2.718281828 ** total_papers - 1))}, "
+                f"{int(round(oa_older * 100))} % упоминаний старше четырёх лет, "
+                f"рост за два года {oa_growth:+.1f}")
+    if (feats.get("w_older_share", 0.0) >= MATURE_W_OLDER
+            and feats.get("total_volume", 0.0) >= MATURE_W_VOLUME
+            and feats.get("n_old", 0.0) >= MATURE_W_OLD_SRC):
+        return (f"зрелая технология: {int(round(feats.get('w_older_share', 0.0) * 100))} % упоминаний "
+                f"старше четырёх лет, {int(feats.get('n_old', 0))} источника знают её дольше шести лет")
+    if (feats.get("breadth", 0.0) >= MATURE_BREADTH and total_papers >= MATURE_BREADTH_OA
+            and oa_growth <= MATURE_BREADTH_GROWTH):
+        return (f"массовая технология: найдена в {int(feats.get('breadth', 0))} источниках, "
+                f"публикаций около {int(round(2.718281828 ** total_papers - 1))}, "
+                f"рост за два года {oa_growth:+.1f}")
+
     # Явно зрелые (низкая вероятность) исключаем с причиной; пограничные
     # оставляем в выдаче с честной уверенностью — жюри видит вероятность.
     if pred.label == 1 or pred.probability >= LOW_CONFIDENCE:
         return None
+    # Правило по Википедии остаётся здесь: у организаторов статья старше
+    # шести лет есть у пяти слабых сигналов из ста (swarm robotics — 22 года,
+    # photonic computing — 21), поэтому жёстким оно стоило бы 4 их сигналов.
     if wiki_age >= 6 and total_papers >= 6:
         return (f"зрелая технология: статья в Википедии {int(wiki_age)} лет, "
                 f"публикаций около {int(round(2.718 ** total_papers))}")
-    if feats.get("openalex_older_share", 0) >= 0.5 and feats.get("openalex_growth", 0) <= 0:
+    if oa_older >= 0.5 and oa_growth <= 0:
         return "тренд прошёл пик: больше половины упоминаний старше четырёх лет, роста нет"
-    if feats.get("news_365d", 0) >= 2.0 and total_papers < 1.5 and feats.get("github_total", 0) < 1.5:
+    if news_year >= 2.0 and total_papers < 1.5 and feats.get("github_total", 0) < 1.5:
         return "хайп: много новостей, но нет ни публикаций, ни кода, ни патентов"
-    if feats.get("breadth", 0) >= 8 and feats.get("openalex_total", 0) >= 7:
-        return "массовая технология: присутствует во всех типах источников с большим объёмом"
     # Называем фактор, который сильнее всего тянет к «зрелым» (отрицательный вклад).
     neg = [p for p in pred.predictors if p["contribution"] < 0]
     if neg:
         top = min(neg, key=lambda p: p["contribution"])
         return f"модель отнесла к зрелым: главный фактор — {top['ru']} ({top['value']})"
     return "модель отнесла к зрелым технологиям"
+
+
+def rank_included(included: list[dict], name_stats: dict[str, dict]) -> None:
+    """Ранг позиции и понижения к нему; проставляет `rank_score` и `rank_penalty`.
+
+    Ранг — вероятность модели, балл по методике организаторов и разнообразие
+    подтверждений (сколько типов источников подтверждают сигнал). Понижения
+    отвечают на три претензии к прежней выдаче: имя из шапки одного документа,
+    позиция без единого практического подтверждения и «бумажный» кандидат.
+    """
+    for r in included:
+        kinds = {d["source_type"] for d in r["documents"]}
+        r["evidence_kinds"] = len(kinds)
+        r["rank_score"] = round(r["probability"] * 0.5 + r["score"] / 7 * 0.3 + min(len(kinds), 4) / 4 * 0.2, 4)
+        notes: list[str] = []
+        # Имя, вырезанное из шапки единственного документа (правило C проверки
+        # названия): исключать рано — на полном пуле оно ещё может набрать
+        # подтверждения, но и головы списка занимать не должно.
+        if name_check(r["name_en"], name_stats.get(r["name_en"], {}), r.get("features") or {})[1]:
+            r["rank_score"] = round(r["rank_score"] * NAME_SOLO_RANK, 4)
+            notes.append("имя встречается только в шапке одного документа")
+        # Требование банковского жюри: позиция ТОП не может опираться только на
+        # научные статьи. Практическое подтверждение — новость, код, компания,
+        # патент или модель; абзац аналитического отчёта им не считается: он
+        # совпадает по общим словам почти с любым кандидатом направления.
+        # На 406 строках прежних прогонов таких позиций 17, и это ровно те
+        # имена, что вызывали вопросы у жюри («mqtt enabled iot architecture»,
+        # «edge computing based mathematical model»).
+        hands_on = [d for d in r["documents"]
+                    if d["source_type"] in PRACTICAL_KINDS and d["source_type"] != REPORT]
+        if not hands_on:
+            r["rank_score"] = round(r["rank_score"] * NO_PRACTICE_RANK, 4)
+            notes.append("нет практических подтверждений: только научные статьи и отчёты")
+        # Понижение для «бумажных» кандидатов: чем больше доля публикаций
+        # и препринтов среди подтверждений, тем ниже ранг. Академический вал
+        # сам по себе не делает технологию слабым сигналом (см. §5
+        # методологии); при доле 1,0 балл падает вдвое, при 0,5 — на четверть.
+        papers = sum(1 for d in r["documents"] if d["source_type"] in (PUBLICATION, PREPRINT))
+        share = papers / max(len(r["documents"]), 1)
+        if share >= 0.5:
+            r["paper_share"] = round(share, 2)
+            notes.append("подтверждения преимущественно научные")
+            r["rank_score"] = round(r["rank_score"] * (1.0 - PAPER_SHARE_PENALTY * share), 4)
+        if notes:
+            r["rank_penalty"] = "; ".join(notes)
+
+
+def inherit_maturity(rows: list[dict], name_stats: dict[str, dict], area_words: set[str]) -> int:
+    """Наследование зрелости: уточнение снятого зрелого понятия не идёт в ТОП.
+
+    В одном ответе жюри видело «agricultural robotics — зрелая технология,
+    статья в Википедии 19 лет» среди исключённых и «agricultural swarm
+    robotics» в ТОП: одно и то же понятие по обе стороны решения. Если более
+    короткое родительское имя снято в этом же прогоне как зрелое, потомок
+    остаётся только с собственным основанием — его имя должно быть
+    подтверждено двумя независимыми документами.
+
+    Основание именно документное, а не «потомок моложе по счётчикам»:
+    у организаторов уточнения зрелых понятий — настоящие слабые сигналы
+    (deposit token, tokenized collateral, local currency stablecoin), и по
+    признакам новизны они от «agricultural swarm robotics» не отличаются.
+    Отличает их то, что о них пишут отдельно.
+    Возвращает число снятых строк; причины проставляет на месте.
+    """
+    mature: list[tuple[set[str], str]] = []
+    for r in rows:
+        if r.get("exclusion_reason", "") and str(r["exclusion_reason"]).startswith(MATURE_PREFIXES):
+            core = set(_core_words(r["name_en"], area_words))
+            if core:
+                mature.append((core, r["name_en"]))
+    if not mature:
+        return 0
+    n = 0
+    for r in rows:
+        if r.get("exclusion_reason"):
+            continue
+        st = name_stats.get(r["name_en"], {})
+        if st.get("doc_n", 0) >= NAME_DOC_N and st.get("doc_pub", 0) >= NAME_DOC_PUB:
+            continue                              # своё основание есть — оставляем
+        core = set(_core_words(r["name_en"], area_words))
+        for parent_core, parent in mature:
+            if parent_core < core and len(parent.split()) < len(r["name_en"].split()):
+                r["exclusion_reason"] = (
+                    f"уточнение зрелой технологии «{parent}», снятой в этом же ответе: "
+                    f"отдельного подтверждения у названия нет — оно встречается "
+                    f"меньше чем в двух независимых документах")
+                n += 1
+                break
+    return n
+
+
+def select_top(included: list[dict], top: int, area_words: set[str]) -> list[dict]:
+    """ТОП без двойников одного понятия.
+
+    Склейка `merge_similar` работает по именам кандидатов и до расчёта
+    признаков; уточнения одного понятия она намеренно не трогает, иначе
+    зонтичный термин съел бы настоящий сигнал. Но занимать в ТОП-15 три места
+    одним концептом (swarm robotics — agricultural swarm robotics — robot
+    swarms) тоже нельзя: для жюри это выглядит как отсутствие разнообразия.
+    Поэтому уточнение, чьё ядро — надмножество уже взятой позиции, уходит в
+    конец списка и попадает в ТОП только если мест не хватило.
+    """
+    chosen: list[tuple[set[str], str]] = []
+    picked: list[dict] = []
+    deferred: list[dict] = []
+    for r in included:
+        core = set(_core_words(r["name_en"], area_words))
+        parent = next((n for c, n in chosen if c < core and len(core - c) <= 2), None) if core else None
+        if parent is not None:
+            r["duplicate_of"] = parent
+            note = f"то же понятие, что «{parent}», только уже"
+            r["rank_penalty"] = f"{r['rank_penalty']}; {note}" if r.get("rank_penalty") else note
+            deferred.append(r)
+            continue
+        if core:                      # пустое ядро — надмножество любого, в сравнение не берём
+            chosen.append((core, r["name_en"]))
+        picked.append(r)
+        if len(picked) >= top:
+            break
+    return (picked + deferred)[:top]
 
 
 def facts_line(feats: dict) -> str:
@@ -769,10 +1306,15 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
         # терминов: иначе «open banking» или «biometric authentication» становятся
         # «пустыми» именами, а зрелые они или нет — решает модель, не фильтр.
         area_words = set(re.findall(r"[a-z0-9]+", (q.get("topic_en", "") + " " + q.get("area", "") + " " + text).lower()))
+        topic_words = set(re.findall(r"[a-z0-9]+", (q.get("topic_en", "") or "").lower()))
         kept = []
         for c in cands:
             cat = cats.get(c["name_en"], "")
-            if cat == "не_по_направлению":
+            # Вердикт «не по направлению» снимаем, если в имени стоит слово
+            # самого направления: «humanoid robots» в запросе о робототехнике.
+            if cat == OFFTOPIC and belongs_to_topic(c["name_en"], topic_words):
+                cat = TECH
+            if cat == OFFTOPIC:
                 reason = "не относится к запрошенному направлению"
             elif cat and cat != TECH:
                 reason = f"шум: не технология, а {cat.replace('_', ' ')}"
@@ -824,16 +1366,24 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
 
     timings["признаки и подтверждения"] = round(time.time() - t0 - sum(timings.values()), 1)
 
+    # Проверка названия идёт по ВСЕМУ пулу собранных документов, а не по восьми
+    # подтверждениям кандидата: вопрос «устоявшееся ли это имя» решается
+    # выборкой целиком. Пул разбирается на токены один раз.
+    index = pool_index(docs)
+    name_stats = {c["name_en"]: name_evidence(c["name_en"], index=index) for c in cands}
+
     rows = []
     t_clf = time.time()
     n_signal = 0
+    today = date.today()
     for c in cands:
         name = c["name_en"]
         feats = feats_all.get(name, {})
         pred = model.predict(feats)
         n_signal += pred.label
         ed = evidence.get(name, [])
-        reason = exclusion_reason(name, pred, feats, ed)
+        stats_name = name_stats.get(name, {})
+        reason = exclusion_reason(name, pred, feats, ed, name_stats=stats_name, today=today)
         stage = estimate_stage(ed, feats)
         trend = estimate_trend(feats)
         rows.append({
@@ -846,7 +1396,13 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
             "exclusion_reason": reason,
             "documents": [d.to_dict() for d in ed],
             "features": feats,
+            "name_evidence": {"documents": stats_name.get("doc_n", 0),
+                              "publishers": stats_name.get("doc_pub", 0)},
         })
+
+    inherited = inherit_maturity(rows, name_stats, area_words_early)
+    if inherited:
+        say(f"Снято как уточнения зрелых технологий: {inherited}")
 
     info = dict(model_info or {})
     classifier = {
@@ -869,28 +1425,19 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
     excluded = [r for r in rows if r["exclusion_reason"]] + noise
     # Ранг: вероятность модели, балл по методике и разнообразие подтверждений
     # (сколько типов источников подтверждают сигнал — новости, код, патенты…).
-    for r in included:
-        kinds = {d["source_type"] for d in r["documents"]}
-        r["evidence_kinds"] = len(kinds)
-        r["rank_score"] = round(r["probability"] * 0.5 + r["score"] / 7 * 0.3 + min(len(kinds), 4) / 4 * 0.2, 4)
-        # Понижение для «бумажных» кандидатов: чем больше доля публикаций
-        # и препринтов среди подтверждений, тем ниже ранг. Академический вал
-        # сам по себе не делает технологию слабым сигналом (см. §5
-        # методологии); при доле 1,0 балл падает на 40 %, при 0,5 — на 20 %.
-        papers = sum(1 for d in r["documents"] if d["source_type"] in (PUBLICATION, PREPRINT))
-        share = papers / max(len(r["documents"]), 1)
-        if share >= 0.5:
-            r["paper_share"] = round(share, 2)
-            r["rank_penalty"] = "подтверждения преимущественно научные"
-            r["rank_score"] = round(r["rank_score"] * (1.0 - 0.4 * share), 4)
+    rank_included(included, name_stats)
     # При равном ранге — по названию: тот же запрос обязан давать тот же ТОП.
     included.sort(key=lambda r: (-r["rank_score"], r["name_en"]))
-    top_rows = included[:top]
+    top_rows = select_top(included, top, area_words_early)
 
     say(f"Пишу карточки для {len(top_rows)} сигналов")
     def card(r):
         try:
-            return r["name_en"], llm.write_card(r["name_en"], r["name_ru"], r["documents"], facts_line(r["features"]))
+            # Стадию и тренд отдаём в промпт как данность: объяснение в карточке
+            # не должно противоречить вердикту методики.
+            return r["name_en"], llm.write_card(r["name_en"], r["name_ru"], r["documents"],
+                                                facts_line(r["features"]),
+                                                r["stage_ru"], r["trend_ru"], r["trend"])
         except Exception as e:
             log.warning("карточка «%s»: %s", r["name_en"], e)
             return r["name_en"], {}
@@ -901,6 +1448,9 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
         c = cards.get(r["name_en"]) or {}
         r["card"] = {k: c.get(k, "") for k in ("description", "advantage", "case", "explanation",
                                                "reports_assessment")}
+        # Что система сама считает неподтверждённым в тексте карточки: пусть это
+        # видит и жюри, а не только лог.
+        r["card"]["card_warnings"] = c.get("card_warnings") or []
         r["report_sources"] = sum(1 for d in r["documents"] if d.get("source_type") == REPORT)
         for d, s in zip(r["documents"], c.get("sources_ru") or []):
             d["summary_ru"] = s

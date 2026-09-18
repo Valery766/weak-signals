@@ -1,0 +1,191 @@
+"""Числа в документации совпадают с метриками моделей.
+
+Правило проекта: метрики в README, `docs/methodology.md`, `docs/tz-compliance.md`
+и `docs/api.md` должны совпадать с `data/model/*-metrics.json`. При
+переобучении их легко забыть, и жюри увидит в документе одно число, а в
+`/api/model` другое. Тест ловит именно это — без сети и без ключей.
+
+Проверяются те числа, которые вынесены в тексты как утверждения: порог обеих
+моделей, число признаков на входе, вложенные точности, recall на 100 сигналах
+организаторов, доля ложных сигналов, устойчивость к свежей новости и число
+нарушений знака.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+DOCS = ROOT / "docs"
+
+
+def metrics(name: str) -> dict:
+    return json.loads((ROOT / "data" / "model" / f"{name}-metrics.json").read_text())
+
+
+def text(path: Path) -> str:
+    return path.read_text(encoding="utf-8")
+
+
+def ru(x: float, digits: int = 2) -> str:
+    """Число в том виде, в каком оно написано в русском тексте: 0,38."""
+    return f"{x:.{digits}f}".replace(".", ",")
+
+
+@pytest.fixture(scope="module")
+def m1() -> dict:
+    return metrics("stage1")
+
+
+@pytest.fixture(scope="module")
+def m2() -> dict:
+    return metrics("stage2")
+
+
+def test_порог_рабочей_модели_везде_одинаков(m1):
+    порог = ru(round(m1["threshold"], 2))
+    for path in (ROOT / "README.md", DOCS / "methodology.md", DOCS / "tz-compliance.md"):
+        assert порог in text(path), f"{path.name}: нет порога {порог}"
+    # В api.md пороги написаны как в JSON-ответе: 0.38.
+    assert f'{round(m1["threshold"], 2)}' in text(DOCS / "api.md")
+
+
+def test_старый_порог_не_остался_в_текстах(m1):
+    """0,48 — порог до 18.09.2026; он не должен встречаться как текущий."""
+    assert round(m1["threshold"], 2) != 0.48
+    rx = re.compile(r"(?<![\d,.])0[.,]48(?![\d])")
+    for path in (ROOT / "README.md", DOCS / "methodology.md", DOCS / "tz-compliance.md",
+                 DOCS / "api.md"):
+        assert not rx.search(text(path)), path.name
+
+
+def test_число_признаков_на_входе(m1, m2):
+    assert m1["n_features"] == m2["n_features"]
+    n = str(m1["n_features"])
+    assert f"{n} признак" in text(DOCS / "methodology.md")
+    assert f"{n} признак" in text(DOCS / "tz-compliance.md")
+
+
+def test_recall_на_100_сигналах(m1):
+    """96 из 100 — число проверки организаторов; оно есть и в README, и в ТЗ-таблице."""
+    распознано = int(round(m1["recall_on_100_signals"] * 100))
+    assert f"{распознано} из 100" in text(ROOT / "README.md")
+    assert f"{распознано} из 100" in text(DOCS / "tz-compliance.md")
+    assert f"{распознано} из 100" in text(DOCS / "notes" / "2026-09-18-stage2-quality.md")
+
+
+def test_вложенные_точности_в_методологии(m1, m2):
+    body = text(DOCS / "methodology.md")
+    assert ru(round(m1["nested_cv"]["mean"]["accuracy"], 3), 3) in body
+    assert ru(round(m2["nested_cv"]["mean"]["accuracy"], 3), 3) in body
+    assert ru(round(m1["nested_loao"]["mean"]["accuracy"], 3), 3) in body
+
+
+def test_худшая_область_вложенного_loao(m1, m2):
+    body = text(DOCS / "methodology.md")
+    for m in (m1, m2):
+        worst = min(v["accuracy"] for v in m["nested_loao"]["areas"].values())
+        assert ru(round(worst, 3), 3) in body
+
+
+def test_вложенная_точность_в_tz(m1):
+    body = text(DOCS / "tz-compliance.md")
+    assert ru(round(m1["nested_cv"]["mean"]["accuracy"], 3), 3) in body
+    assert ru(round(m1["nested_loao"]["mean"]["accuracy"], 3), 3) in body
+
+
+def test_устойчивость_к_свежей_новости(m1):
+    """Во всех трёх сценариях теряется 0 сигналов — так и написано в документации."""
+    check = m1["fresh_document_check"]["сценарии"]
+    assert all(v["потеряно"] == 0 for v in check.values())
+    всего = m1["fresh_document_check"]["выше_порога"]
+    body = text(DOCS / "tz-compliance.md")
+    assert f"ни один из {всего}" in body
+    assert f"0 из {всего}" in text(DOCS / "notes" / "2026-09-18-stage2-quality.md")
+
+
+def test_потеря_прежнего_варианта_совпадает_с_таблицей(m1):
+    """«45 из 99» в методологии — строка «как было» из таблицы вариантов."""
+    было = m1["variants"]["как было: с новостными признаками"]["устойчивость"]["одна свежая новость"]
+    rx = re.compile(rf"{было['потеряно']}\s+(?:сигнал\w+\s+)?из\s+{было['из']}")
+    for path in (DOCS / "methodology.md", ROOT / "README.md",
+                 DOCS / "notes" / "2026-09-18-stage2-quality.md"):
+        assert rx.search(text(path)), path.name
+
+
+def test_нарушений_знака_у_рабочей_модели_нет(m1, m2):
+    assert m1["sign_violations"] == []
+    assert len(m2["sign_violations"]) == 5
+    body = text(DOCS / "methodology.md")
+    assert "таких пять" in body                       # про альтернативную модель
+    assert "| Признаков со знаком против смысла | 0 | 5 |" in body
+
+
+def test_проверка_на_данных_организаторов_воспроизводится(m1):
+    """Сама проверка, а не только её число: модель из репозитория на признаках
+    из репозитория даёт 96 сигналов из 100 и 23 ложных из 156. Сети не нужно."""
+    from ws.model import Stage1Model
+
+    model = Stage1Model.load(str(ROOT / "data" / "model" / "stage1.joblib"))
+    rows = [json.loads(line) for line in
+            (ROOT / "data" / "features" / "stage1.jsonl").read_text().splitlines() if line.strip()]
+    pos = [r for r in rows if r["label"] == 1]
+    neg = [r for r in rows if r["label"] == 0]
+    assert (len(pos), len(neg)) == (100, 156)
+    сигналов = sum(1 for r in pos if model.predict(r["features"]).probability >= model.threshold)
+    ложных = sum(1 for r in neg if model.predict(r["features"]).probability >= model.threshold)
+    assert сигналов == int(round(m1["recall_on_100_signals"] * 100)) == 96
+    assert ложных == 23
+
+    доля = ru(round(ложных / len(neg), 3), 3)
+    for path in (ROOT / "README.md", DOCS / "tz-compliance.md",
+                 DOCS / "notes" / "2026-09-18-stage2-quality.md"):
+        assert f"{ложных} ({доля})" in text(path), path.name
+
+
+def test_порог_альтернативной_модели(m2):
+    порог = ru(round(m2["threshold"], 2))
+    assert порог in text(DOCS / "methodology.md")
+    assert порог in text(DOCS / "tz-compliance.md")
+
+
+def test_пороги_правил_зрелости_совпадают_с_кодом():
+    """Числа правил зрелости в методологии — те же, что константы в stage2.py."""
+    from ws import stage2
+    body = text(DOCS / "methodology.md")
+    assert ru(stage2.MATURE_OA_TOTAL, 1) in body
+    assert ru(stage2.MATURE_W_OLDER, 2) in body
+    assert str(stage2.MATURE_BREADTH) in body
+    assert ru(stage2.NAME_SOLO_RANK, 2) in body
+
+
+def test_ссылки_на_файлы_из_документации_существуют():
+    """Пути вида `docs/...md` и `tests/...py` в документации должны вести к файлам."""
+    rx = re.compile(r"`((?:docs|tests|scripts|tools|data)/[A-Za-z0-9_./-]+\.(?:md|py|json|jsonl))`")
+    пропало: list[str] = []
+    for path in (ROOT / "README.md", DOCS / "methodology.md", DOCS / "tz-compliance.md",
+                 DOCS / "api.md", DOCS / "SOURCES.md",
+                 DOCS / "notes" / "2026-09-18-stage2-quality.md"):
+        for ref in set(rx.findall(text(path))):
+            if not (ROOT / ref).exists():
+                пропало.append(f"{path.name} → {ref}")
+    assert not пропало, "ссылки на несуществующие файлы: " + "; ".join(sorted(пропало))
+
+
+def test_абляция_контекста_совпадает_с_отчётом():
+    """Числа абляции И-объёма в методологии и SOURCES берутся из отчёта модели."""
+    report = text(DOCS / "model-report.md")
+    строка = next(l for l in report.splitlines() if l.startswith("| контекст И-объёма"))
+    полная = next(l for l in report.splitlines() if l.startswith("| — (полный набор)"))
+    без_acc, без_auc = строка.split("|")[2].strip(), строка.split("|")[6].strip()
+    с_acc, с_auc = полная.split("|")[2].strip(), полная.split("|")[6].strip()
+    ожидаем = (f"accuracy {без_acc.replace('.', ',')} и ROC-AUC {без_auc.replace('.', ',')}",
+               f"{с_acc.replace('.', ',')} и {с_auc.replace('.', ',')}")
+    for path in (DOCS / "methodology.md", DOCS / "SOURCES.md"):
+        body = text(path)
+        for фрагмент in ожидаем:
+            assert фрагмент in body, f"{path.name}: нет «{фрагмент}»"

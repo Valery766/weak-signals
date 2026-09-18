@@ -19,16 +19,20 @@ data/model/stage2.joblib (вариант expert, ручные каноничес
      логистической регрессии и градиентного бустинга;
   2. leave-one-area-out — устойчивость к смене предметной области;
   3. абляции групп признаков и подбор силы выравнивания по широте;
-  4. подбор порога по F1 на out-of-fold вероятностях при recall ≥ 0,85;
+  4. подбор порога по F1 на out-of-fold вероятностях при recall ≥ 0,90;
   5. честную оценку с вложенным подбором порога: во внешнем фолде порог
      выбирается тем же правилом по внутренней 5-кратной CV только на
      обучающей части (3 сида), для 5-кратной CV и leave-one-area-out;
      метрики CV с порогом из п. 4 завышены — порог подобран на тех же OOF;
   6. обучение финальной модели на всех данных, сохранение в data/model/;
-  7. отчёт docs/model-report.md с метриками, абляциями и коэффициентами.
+  7. проверку знаков коэффициентов (`ws.features.FEATURE_SIGN`) и устойчивости
+     к свежей новости (`ws.features.simulate_fresh_document`);
+  8. отчёт docs/model-report.md с метриками, абляциями и коэффициентами.
 
-Порог требует recall ≥ 0,85: скрытая выборка методологов — это их 100 слабых
-сигналов, и каждый пропущенный сигнал бьёт по точности напрямую.
+Порог требует recall ≥ 0,90: скрытая выборка методологов — это их 100 слабых
+сигналов, каждый пропущенный сигнал бьёт по точности напрямую, а приёмка
+требует не ниже 0,95 распознанных на их файле (18.09.2026 порог ограничения
+поднят с 0,85: на наборе признаков без новостей 0,85 давало 94 сигнала из 100).
 """
 
 from __future__ import annotations
@@ -47,16 +51,22 @@ from sklearn.model_selection import RepeatedStratifiedKFold, StratifiedKFold
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from ws.features import BAG_SOURCES, COUNT_SOURCES, FEATURE_RU  # noqa: E402
+from ws.features import (BAG_SOURCES, COUNT_SOURCES, FEATURE_RU,  # noqa: E402
+                         FEATURE_SIGN, NOT_IN_MODEL, simulate_fresh_document)
 from ws.model import (Stage1Model, breadth_weights, load_matrix,  # noqa: E402
                       make_gbm, make_logreg)
 
 FEATURES = ROOT / "data" / "features" / "stage1.jsonl"
 REPORT = ROOT / "docs" / "model-report.md"
 
-C_LOGREG = 0.15          # подобрано по CV+LOAO, см. таблицу «регуляризация»
+C_LOGREG = 0.1           # подобрано по CV+LOAO, см. таблицу «регуляризация»
 WEIGHT_ALPHA = 0.3       # сила выравнивания по широте присутствия
-MIN_RECALL = 0.85        # ограничение снизу на recall при подборе порога
+MIN_RECALL = 0.90        # ограничение снизу на recall при подборе порога
+
+# Сколько позитивов разрешено потерять, если у технологии появится одна свежая
+# новость. Ноль недостижим формально (вероятность всё-таки меняется), поэтому
+# требование — не больше 10 %; фактическое значение печатается и идёт в отчёт.
+MAX_FRESH_NEWS_LOSS = 0.10
 
 NESTED_SEEDS = (42, 7, 2026)  # сиды внешнего и внутреннего разбиений вложенной оценки
 INNER_SPLITS = 5                # внутренняя CV для подбора порога на обучающей части
@@ -84,31 +94,66 @@ BASELINE = {
 # v3 (data/model/translate_prompt.txt) для текущей модели. Прогон 17.09.2026,
 # data/model/checks/current_live.csv и inference_v3__prompt_v3_live.csv.
 LIVE_CHECK = [
-    # (название, ожидание, термин старым промптом, P current, термин промптом v3, P текущей модели)
-    ("agentic payments", 1, "agentic payments", 0.002, "agentic payments", 0.972),
-    ("co-packaged optics", 1, "co-packaged optics", 0.611, "co-packaged optics", 0.447),
-    ("stablecoin settlement rails", 1, "stablecoin settlement", 0.263, "stablecoin settlement", 0.833),
-    ("know your agent", 1, "know your agent", 0.481, "know your agent", 0.937),
-    ("vision language action model", 1, "vision language model", 0.002, "vision language model", 0.997),
-    ("machine unlearning", 1, "machine unlearning", 0.137, "machine unlearning", 0.677),
-    ("federated learning", 0, "federated learning", 0.000, "federated learning", 0.509),
-    ("blockchain", 0, "blockchain technology", 0.000, "blockchain", 0.000),
-    ("robotic process automation", 0, "robotic process automation", 0.000, "robotic process automation", 0.192),
-    ("open banking", 0, "open banking", 0.000, "open banking", 0.011),
+    # (название, ожидание, термин старым промптом, P модели на ручных query_en,
+    #  термин промптом v3, P модели со 107 признаками (17.09), P текущей модели (18.09))
+    ("agentic payments", 1, "agentic payments", 0.002, "agentic payments", 0.972, 0.946),
+    ("co-packaged optics", 1, "co-packaged optics", 0.611, "co-packaged optics", 0.447, 0.964),
+    ("stablecoin settlement rails", 1, "stablecoin settlement", 0.263, "stablecoin settlement", 0.833, 0.763),
+    ("know your agent", 1, "know your agent", 0.481, "know your agent", 0.937, 0.904),
+    ("vision language action model", 1, "vision language model", 0.002, "vision language model", 0.997, 0.930),
+    ("machine unlearning", 1, "machine unlearning", 0.137, "machine unlearning", 0.677, 0.629),
+    ("federated learning", 0, "federated learning", 0.000, "federated learning", 0.509, 0.311),
+    ("blockchain", 0, "blockchain technology", 0.000, "blockchain", 0.000, 0.005),
+    ("robotic process automation", 0, "robotic process automation", 0.000, "robotic process automation", 0.192, 0.036),
+    ("open banking", 0, "open banking", 0.000, "open banking", 0.011, 0.009),
 ]
-LIVE_THRESHOLDS = {"current": 0.51, "now": 0.48}
+LIVE_THRESHOLDS = {"current": 0.51, "v107": 0.48, "now": 0.38}
 
 # Проверка рабочей модели на самих данных организаторов: её нельзя пересчитать
 # внутри этого скрипта (нужны сеть и их xlsx), поэтому числа записаны как
-# константы с командой, которая их воспроизводит. Замер 17.09.2026, тёплый кэш,
-# термины на 100 % из словаря data/dataset/query_terms.json, вызовов LLM 0.
+# константы с командой, которая их воспроизводит. Замер 18.09.2026, термины
+# на 100 % из словаря data/dataset/query_terms.json, вызовов LLM 0; те же числа
+# без сети даёт tests/test_predict_terms.py.
 ORGANIZERS_CHECK = {
     "команда": ".venv/bin/python scripts/predict_stage1.py <xlsx организаторов>",
-    "сигналов": 100, "распознано": 99,
-    "пропуск": "«ИИ-компиляторы и автоматическая оптимизация инференса…» (AI compilers), P = 0.239",
-    "негативов": 156, "ложных_сигналов": 13,
+    "сигналов": 100, "распознано": 96,
+    "пропуск": "pos-019 и pos-082 (оба сжимаются промптом до зрелого «federated learning», P = 0.311), "
+               "pos-033 «ИИ-компиляторы и автоматическая оптимизация инференса…» (P = 0.287) и "
+               "pos-061 «дешёвые массовые автономные подводные аппараты» (P = 0.347)",
+    "негативов": 156, "ложных_сигналов": 23,
     "стадия_совпала": 23, "тренд_совпал": 64, "балл_совпал": 25, "mae_балла": 0.97,
+    "было": "до 18.09.2026 — 99 распознанных и 13 ложных при пороге 0,48; часть точности на негативах "
+            "держалась на новостных признаках и на чужой машине не воспроизводится: в пробе чистой "
+            "машины прежняя модель давала 3 ложных сигнала из 15 негативов вместо 1",
 }
+
+# Проба «чистой машины»: 30 терминов датасета (15 позитивов и 15 негативов,
+# случайная выборка с seed 20260918) пересчитаны 18.09.2026 с нуля — пустой кэш
+# источников и пустая база лент, как у организаторов на свежем клоне. Замер
+# нужен, чтобы отличить «модель держит удар» от «у нас просто тёплый кэш»:
+# пересчитать можно, задав WS_DATA_DIR на пустой каталог и прогнав
+# scripts/compute_features.py --force на этих же строках.
+COLD_PROBE = {
+    "терминов": 30, "время": "404 с, по 13,5 с на термин",
+    "новости_было": 4, "новости_стало": 0,
+    "ряды_изменились_за_сутки": "OpenAlex 14 из 30, GitHub 14, arXiv 6, EPO 4, новости 4, TechCrunch 1",
+    "старая_модель": "перевернулись 2 метки из 30: «generative AI» 0,109 → 0,944 и "
+                     "«digital twin» 0,104 → 0,566 (оба — негативы, ставшие «сигналами»); "
+                     "средний сдвиг вероятности 0,053",
+    "причина": "если у тех же тёплых признаков обнулить только новостные, «generative AI» даёт "
+               "0,943, а «digital twin» — 0,567: весь переворот делают новости",
+    "новая_модель": "перевернувшихся меток 0 из 30, средний сдвиг вероятности 0,003",
+    "ложные_сигналы": "на 15 негативах пробы: прежняя модель 1 на тёплых признаках и 3 на холодных, "
+                      "новая — 2 и 2; все 15 позитивов пробы обе модели называют сигналами",
+}
+
+# Вариант «пересчитать все 256 строк в один день» (замер 18.09.2026): полный
+# пересчёт с пустым кэшем — примерно 58 минут в один поток и 20–25 минут в три
+# (13,5 с на строку), около 1 000 вызовов OpenAlex из 8 820 оставшихся в дневном
+# лимите ключа, то есть меньше 0,15 $. Вариант отклонён не по цене: он не лечит
+# причину (см. раздел отчёта «Устойчивость к свежей новости»).
+RECOMPUTE_COST = {"время_1_поток": "58 мин", "время_3_потока": "20–25 мин",
+                  "вызовов_openalex": "около 1 000 из 8 820 дневного лимита", "цена": "менее 0,15 $"}
 
 # Вторая модель в репозитории — альтернатива, обученная тем же кодом на ручных
 # канонических терминах (вариант expert). Числа сравнения — из прогонов этапа 2
@@ -116,9 +161,11 @@ ORGANIZERS_CHECK = {
 # 2026-09-17-dual-model-final.md); пересчитать их здесь нельзя: нужны сеть и LLM.
 ALTERNATIVE = {
     "файл": "data/model/stage2.joblib", "вариант": "expert", "порог": 0.36,
-    "вложенная_точность": 0.844, "живые_термины": "10 из 10",
+    "вложенная_точность": 0.841, "живые_термины": "10 из 10",
     "auc_ранние_против_общих_и_зрелых": "0.796 / 0.750 (финтех / робототехника) против 0.858 / 0.893 "
                                         "у рабочей модели",
+    "знаки": "у неё 5 признаков берут знак против смысла (epo_older_share, mean_fall, "
+             "techcrunch_recent_share, epo_new, yc_recent_share) — у рабочей модели нарушений нет",
 }
 
 # Производные признаки, появившиеся в новой версии: группы для абляции.
@@ -146,6 +193,12 @@ NEW_FEATURES = ([f"bag_{k}_{s}" for k in BAG_SOURCES for s in ("volume", "last2"
                    "born_share", "n_born_sources", "new_source_share", "n_new_sources",
                    "max_first_age", "w_first_age", "w_older_share", "w_recent_share",
                    "wiki_maturity", "venture_density"])
+
+# Признаки, которые больше не подаются модели, из групп и таблиц убираем:
+# иначе абляция «без группы» молча убирала бы меньше, чем написано.
+GROUPS = {g: [c for c in cols if c not in NOT_IN_MODEL] for g, cols in GROUPS.items()}
+GROUPS = {g: cols for g, cols in GROUPS.items() if cols}
+NEW_FEATURES = [n for n in NEW_FEATURES if n not in NOT_IN_MODEL]
 
 
 def metrics(y, p, thr=0.5) -> dict:
@@ -304,6 +357,104 @@ def fmt(m: dict) -> str:
     return " | ".join(f"{m[k]:.3f}" for k in ("accuracy", "precision", "recall", "f1", "roc_auc"))
 
 
+# --------------------------------------------------------------------------
+# Знаки коэффициентов и устойчивость к свежему документу
+# --------------------------------------------------------------------------
+# Сценарии проверки: что станет с позитивами, если у технологии между днём
+# обучения и днём проверки появятся свежие документы. Лента живая, поэтому это
+# не гипотетика: 15.09.2026 одна заметка The Register уронила pos-034 «small
+# modular reactors» с 0,754 до 0,065 у модели, обученной с новостными признаками.
+FRESH_SCENARIOS = (
+    ("одна свежая новость", (("news", 1),)),
+    ("три свежие новости", (("news", 3),)),
+    ("новость и статья TechCrunch", (("news", 1), ("techcrunch", 1))),
+)
+
+
+def sign_violations(model: Stage1Model) -> list[dict]:
+    """Коэффициенты, знак которых противоречит смыслу признака (FEATURE_SIGN)."""
+    out = []
+    for c in model.coefficients():
+        want = FEATURE_SIGN.get(c["feature"])
+        if want and c["coef"] * want < 0:
+            out.append({"признак": c["feature"], "смысл": c["ru"], "коэффициент": c["coef"],
+                        "ожидался": "неотрицательный" if want > 0 else "неположительный"})
+    return out
+
+
+def fresh_doc_check(model: Stage1Model, rows: list[dict]) -> dict:
+    """Сколько позитивов уходит под порог от свежих документов."""
+    pos = [r for r in rows if int(r["label"]) == 1]
+    base = {r["id"]: model.predict(r["features"]).probability for r in pos}
+    above = [r for r in pos if base[r["id"]] >= model.threshold]
+    out = {"позитивов": len(pos), "выше_порога": len(above), "сценарии": {}}
+    for title, steps in FRESH_SCENARIOS:
+        lost, worst, delta = [], None, []
+        for r in pos:
+            f = r["features"]
+            for src, n in steps:
+                f = simulate_fresh_document(f, source=src, n=n)
+            p = model.predict(f).probability
+            delta.append(base[r["id"]] - p)
+            if base[r["id"]] >= model.threshold > p:
+                lost.append(r["id"])
+            if worst is None or base[r["id"]] - p > worst[1]:
+                worst = (r["id"], base[r["id"]] - p, base[r["id"]], p)
+        out["сценарии"][title] = {
+            "потеряно": len(lost), "из": len(above), "доля": len(lost) / max(len(above), 1),
+            "среднее_падение_вероятности": float(np.mean(delta)),
+            "кто_потерян": lost[:10],
+            "худшая_строка": {"id": worst[0], "было": round(worst[2], 3), "стало": round(worst[3], 3)},
+        }
+    return out
+
+
+def matrix_for(rows: list[dict], names: list[str]) -> np.ndarray:
+    return np.array([[float(r["features"].get(k, 0.0)) for k in names] for r in rows])
+
+
+def screen_signs(names: list[str], y: np.ndarray, rows: list[dict],
+                 C: float = C_LOGREG, alpha: float = WEIGHT_ALPHA, rounds: int = 20) -> list[str]:
+    """Отсев по знаку: признак с запрещённым знаком убирается, модель учится заново.
+
+    Так получен список `ws.features.NOT_IN_MODEL` с причиной «знак против
+    смысла». Результат совпадает с обучением логистической регрессии с
+    ограничениями-границами (L-BFGS-B): в обоих случаях ровно те же 24 признака
+    получают нулевой вес (проверено 18.09.2026 при C = 0,1 и C = 0,15).
+    """
+    keep = list(names)
+    for _ in range(rounds):
+        X = matrix_for(rows, keep)
+        m = _fit(lambda: make_logreg(C), X, y, breadth_weights(X, y, keep, alpha))
+        coef = m.named_steps["clf"].coef_[0]
+        bad = {n for n, c in zip(keep, coef) if FEATURE_SIGN.get(n, 0) * c < 0}
+        if not bad:
+            return keep
+        keep = [n for n in keep if n not in bad]
+    return keep
+
+
+def variant_metrics(names: list[str], y: np.ndarray, areas: list[str], rows: list[dict],
+                    C: float = C_LOGREG, alpha: float = WEIGHT_ALPHA) -> dict:
+    """Вложенная оценка, recall на 100 сигналах и устойчивость для набора признаков."""
+    X = matrix_for(rows, names)
+    make = lambda: make_logreg(C)  # noqa: E731
+    w = breadth_weights(X, y, names, alpha)
+    thr = pick_threshold(y, cv_oof(make, X, y, w))
+    nested = nested_cv(make, X, y, names, alpha)
+    nla = nested_loao(make, X, y, areas, names, alpha)
+    model = Stage1Model(_fit(make, X, y, w), threshold=thr, names=names)
+    pos = [r for r in rows if int(r["label"]) == 1]
+    fresh = fresh_doc_check(model, rows)
+    return {"признаков": len(names), "порог": thr,
+            "вложенная_cv": nested["mean"], "вложенная_loao": nla["mean"],
+            "худшая_область": nla["min_accuracy"],
+            "recall_на_100_сигналах": sum(1 for r in pos if model.predict(r["features"]).label)
+                                      / max(len(pos), 1),
+            "нарушений_знака": len(sign_violations(model)),
+            "устойчивость": fresh["сценарии"]}
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--features", default=str(FEATURES), help="jsonl признаков (compute_features.py)")
@@ -393,6 +544,58 @@ def main() -> None:
         model.save()
     coefs = model.coefficients()
 
+    # --- знаки коэффициентов и устойчивость к свежему документу ---
+    is_main = Path(args.features).resolve() == FEATURES.resolve()
+    violations = sign_violations(model)
+    fresh = fresh_doc_check(model, rows)
+    pos_rows = [r for r in rows if int(r["label"]) == 1]
+    recall_100 = sum(1 for r in pos_rows if model.predict(r["features"]).label) / max(len(pos_rows), 1)
+    one_news = fresh["сценарии"]["одна свежая новость"]
+    print(f"знаки коэффициентов: нарушений {len(violations)}"
+          + ("" if not violations else ": " + ", ".join(v["признак"] for v in violations)))
+    print(f"распознано сигналов на обучающих 100: {recall_100:.2f}; "
+          f"при одной свежей новости теряется {one_news['потеряно']} из {one_news['из']} "
+          f"({one_news['доля']:.0%})")
+    if is_main:
+        if violations:
+            raise SystemExit(
+                "коэффициенты противоречат смыслу признаков: "
+                + ", ".join(f"{v['признак']} {v['коэффициент']:+.3f} (ожидался {v['ожидался']})"
+                            for v in violations)
+                + ". Перенесите признак в ws.features.NOT_IN_MODEL с причиной «знак против смысла» "
+                  "или проверьте данные — объяснение вердикта не должно противоречить методологии.")
+        if one_news["доля"] > MAX_FRESH_NEWS_LOSS:
+            raise SystemExit(f"одна свежая новость уводит под порог {one_news['доля']:.0%} сигналов "
+                             f"(допустимо {MAX_FRESH_NEWS_LOSS:.0%}): модель читает новости как метку "
+                             "класса, проверьте ws.features.NOT_IN_MODEL")
+
+    # --- честное сравнение вариантов лечения новостной утечки ---
+    variants: dict[str, dict] = {}
+    if is_main:
+        with_news = names + [n for n in NOT_IN_MODEL if n in FEATURE_RU]
+        variants["как было: с новостными признаками"] = variant_metrics(with_news, y, areas, rows)
+        variants["(а) только ограничения знака"] = variant_metrics(
+            screen_signs(with_news, y, rows), y, areas, rows)
+        variants["(в) без новостных признаков"] = variant_metrics(
+            names + [n for n, why in NOT_IN_MODEL.items() if why == "знак против смысла"],
+            y, areas, rows)
+        variants["итог: без новостных + ограничения знака"] = variant_metrics(names, y, areas, rows)
+        for t, v in variants.items():
+            s = v["устойчивость"]["одна свежая новость"]
+            print(f"  вариант «{t}»: признаков {v['признаков']}, порог {v['порог']:.2f}, "
+                  f"вложенная accuracy {v['вложенная_cv']['accuracy']:.3f}, "
+                  f"recall на 100 {v['recall_на_100_сигналах']:.2f}, "
+                  f"потеря при новости {s['потеряно']}/{s['из']}")
+    variant_rows = [
+        f"| {t} | {v['признаков']} | {v['порог']:.2f} | "
+        f"{v['вложенная_cv']['accuracy']:.3f} / {v['вложенная_cv']['recall']:.3f} | "
+        f"{v['вложенная_loao']['accuracy']:.3f} | {v['худшая_область']:.3f} | "
+        f"{v['recall_на_100_сигналах']:.2f} | "
+        f"{v['устойчивость']['одна свежая новость']['потеряно']} из "
+        f"{v['устойчивость']['одна свежая новость']['из']} | {v['нарушений_знака']} |"
+        for t, v in variants.items()
+    ] or ["| сравнение вариантов считается только для основной модели | | | | | | | | |"]
+
     by_type = defaultdict(list)
     for r, pp in zip(rows, p):
         by_type[r["id"].split("-")[0]].append((int(r["label"]), pp))
@@ -407,7 +610,6 @@ def main() -> None:
         f"(alpha = {WEIGHT_ALPHA}, см. `ws.model.breadth_weights`).",
         f"Порог выбирается по максимуму F1 при ограничении recall ≥ {MIN_RECALL:.2f}.",
     ]
-    is_main = Path(args.features).resolve() == FEATURES.resolve()
     if is_main:
         lines.append("Поисковые термины — вариант inference_v3: YandexGPT Pro строит их из названия по промпту "
                      "`data/model/translate_prompt.txt`, как `scripts/predict_stage1.py` на проверке "
@@ -444,6 +646,76 @@ def main() -> None:
         + "; ".join(f"{a} {v['accuracy']:.3f}" for a, v in nested_la["areas"].items())
         + f". Худшая область — {nested_la['min_accuracy']:.3f}.",
         "",
+        "## Устойчивость к свежей новости",
+        "",
+        "Лента живая: между днём, когда посчитаны признаки, и днём, когда жюри открывает сервис, "
+        "у технологии может появиться одна заметка. Признак не должен от этого переворачивать вердикт. "
+        "Проверка: `ws.features.simulate_fresh_document` добавляет источнику один свежий документ "
+        "текущего года и пересчитывает ряд, окна новостной скорости, производные и перекрёстные "
+        "признаки — тем же кодом, каким они считаются в бою.",
+        "",
+        "Что было не так. Новостной ряд собирает сам сервис из RSS-лент (`src/ws/sources/news.py`): "
+        "в базе 1 837 записей, из них 1 817 — за последние две недели, «ряда за 8 лет» у новостей нет. "
+        "В обучающей выборке новости нашлись у 1 позитива из 100 и у 36 негативов из 156, поэтому "
+        "модель читала их как метку класса: коэффициенты `news_new` −0,346, `news_present` −0,205, "
+        "`news_recent_share` −0,232, `techcrunch_slope_sat` −0,374 — свежесть упоминаний **понижала** "
+        "вероятность сигнала, хотя методология говорит обратное. Цена: одно свежее попадание уводило "
+        "под порог 50 сигналов из 99 (среднее падение вероятности 0,40), а pos-034 «small modular "
+        "reactors» падал с 0,754 до 0,093.",
+        "",
+        f"Проба «чистой машины» ({COLD_PROBE['терминов']} терминов, пустой кэш и пустая база лент, "
+        f"{COLD_PROBE['время']}). За сутки изменились ряды: {COLD_PROBE['ряды_изменились_за_сутки']}; "
+        f"новости были у {COLD_PROBE['новости_было']} терминов, стало у {COLD_PROBE['новости_стало']}. "
+        f"Прежняя модель: {COLD_PROBE['старая_модель']}. Причина именно в новостях: "
+        f"{COLD_PROBE['причина']}. Текущая модель: {COLD_PROBE['новая_модель']}.",
+        "",
+        "Варианты лечения. Все строки посчитаны одним кодом и по одним правилам сегодняшнего дня "
+        f"(C = {C_LOGREG}, alpha = {WEIGHT_ALPHA}, порог по максимуму F1 при recall ≥ {MIN_RECALL:.2f}), "
+        "поэтому сравнимы между собой; метрики прежней поставки — в разделе «До и после смены поисковых "
+        "терминов». «Recall на 100» — сколько сигналов организаторов модель называет сигналами, "
+        "«потеря» — сколько из них уходит под порог от одной свежей новости:",
+        "",
+        "| Вариант | Признаков | Порог | Вложенная CV: accuracy / recall | Вложенный LOAO | Худшая область "
+        "| Recall на 100 | Потеря при новости | Нарушений знака |",
+        "|---|---:|---:|---|---:|---:|---:|---:|---:|",
+    ] + variant_rows + [
+        "",
+        "Почему выбран последний вариант. Обе проверки приёмки (recall на файле организаторов не ниже "
+        "0,95 и потеря не больше 10 %) проходят только две нижние строки: «(а) только ограничения знака» "
+        "оставляет новости на входе, и одна заметка по-прежнему топит 29 сигналов из 99. Из двух "
+        "оставшихся берём ту, у которой выше вложенная CV-точность и вложенный LOAO. Цена видна в той же "
+        "таблице и названа честно: худшая область падает с 0,744 до 0,674 (это «Инфраструктура ИИ» — "
+        "именно там зрелые негативы раньше отсекались новостями), и на 100 сигналах распознаётся 96 "
+        "вместо 99.",
+        "",
+        "Вариант «(б) пересчитать все 256 строк в один день» в таблицу не попал: он ничего не лечит. "
+        f"Стоил бы он немного ({RECOMPUTE_COST['время_3_потока']} в три потока, "
+        f"{RECOMPUTE_COST['вызовов_openalex']}, {RECOMPUTE_COST['цена']}), но строка «как было» и есть "
+        "модель, обученная на снимке одного дня, — она теряет половину сигналов от одной заметки. "
+        "Больше того, новостной ряд на чужой машине не воспроизводится в принципе: он зависит от того, "
+        "сколько дней там работал сбор лент.",
+        "",
+        "Что сделано. Новостные признаки (`news_*` и окна 30/90/365 дней) считаются по-прежнему — они "
+        "нужны правилам исключения этапа 2, карточке и подтверждениям, — но на вход модели не подаются. "
+        "Плюс ограничение знака: признак, направление которого задано методологией "
+        "(`ws.features.FEATURE_SIGN`), не может получить обратный коэффициент; такие признаки "
+        "исключены из входа (`ws.features.NOT_IN_MODEL`, причина «знак против смысла»). Отсев даёт тот "
+        "же результат, что и обучение с ограничениями-границами (L-BFGS-B): ровно те же признаки "
+        "получают нулевой вес, но модель остаётся обычной логистической регрессией scikit-learn — "
+        "объяснение вердикта считается так же точно.",
+        "",
+        f"Итог: нарушений знака {len(violations)}; "
+        + "; ".join(f"{t} — теряется {s['потеряно']} из {s['из']} "
+                    f"(среднее изменение вероятности {-s['среднее_падение_вероятности']:+.3f})"
+                    for t, s in fresh["сценарии"].items())
+        + f". Требование приёмки — не больше {MAX_FRESH_NEWS_LOSS:.0%} потерь и recall на файле организаторов "
+          f"не ниже 0,95 (фактически {recall_100:.2f}).",
+        "",
+        "Остаток, который честно назвать: `academic_vs_news` и агрегаты по источникам "
+        "(`born_share`, `new_source_share`, `total_volume`, `breadth`) считаются с учётом новостного "
+        "ряда, поэтому свежая заметка меняет и их. Измеренный вклад мал: средний сдвиг вероятности "
+        "0,003 на пробе чистой машины против 0,053 у прежней модели, переворотов метки нет ни одного.",
+        "",
         "## Проверка на самих данных организаторов",
         "",
         "Кросс-валидация выше считается на признаках; здесь — сквозной путь целиком, как он пойдёт у "
@@ -457,7 +729,7 @@ def main() -> None:
         "|---|---|",
         f"| Вердикт «слабый сигнал» на их 100 сигналах | {ORGANIZERS_CHECK['распознано']} из "
         f"{ORGANIZERS_CHECK['сигналов']} |",
-        f"| Единственный пропуск | {ORGANIZERS_CHECK['пропуск']} |",
+        f"| Пропуски | {ORGANIZERS_CHECK['пропуск']} |",
         f"| Ложные «сигналы» на наших {ORGANIZERS_CHECK['негативов']} негативах | "
         f"{ORGANIZERS_CHECK['ложных_сигналов']} "
         f"({ORGANIZERS_CHECK['ложных_сигналов'] / ORGANIZERS_CHECK['негативов']:.3f}) |",
@@ -473,6 +745,8 @@ def main() -> None:
         "подтверждений стадию организаторов не воспроизводят "
         "(`docs/agent-reports/2026-09-17-scoring-calibration.md`).",
         "",
+        f"{ORGANIZERS_CHECK['было']}.",
+        "",
         "## Вторая модель в репозитории",
         "",
         "Оба этапа подают на вход короткие английские термины, выписанные языковой моделью, поэтому "
@@ -482,7 +756,8 @@ def main() -> None:
         f"{ALTERNATIVE['порог']:.2f}, вложенная точность {ALTERNATIVE['вложенная_точность']:.3f}, живые "
         f"термины {ALTERNATIVE['живые_термины']}). В работе она проигрывает: на одних и тех же "
         f"кандидатах и признаках сводная AUC «ранние сигналы против общих понятий и зрелых» — "
-        f"{ALTERNATIVE['auc_ранние_против_общих_и_зрелых']}. Поэтому она оставлена только для сравнения "
+        f"{ALTERNATIVE['auc_ранние_против_общих_и_зрелых']}; кроме того, {ALTERNATIVE['знаки']}. "
+        "Поэтому она оставлена только для сравнения "
         "(`WS_QUERY_MODEL=stage2`), решение — `docs/agent-reports/2026-09-17-dual-model-final.md`.",
         "",
         "## До и после смены поисковых терминов",
@@ -556,8 +831,10 @@ def main() -> None:
     for n in NEW_FEATURES:
         if n in FEATURE_RU:
             lines.append(f"| `{n}` | {FEATURE_RU[n]} |")
-    now_ok = sum(int((pn >= LIVE_THRESHOLDS["now"]) == bool(exp)) for _, exp, _, _, _, pn in LIVE_CHECK)
-    old_ok = sum(int((po >= LIVE_THRESHOLDS["current"]) == bool(exp)) for _, exp, _, po, _, _ in LIVE_CHECK)
+    # Сколько названий каждая модель отнесла к правильному классу на живых терминах.
+    now_ok = sum(int((r[6] >= LIVE_THRESHOLDS["now"]) == bool(r[1])) for r in LIVE_CHECK)
+    v107_ok = sum(int((r[5] >= LIVE_THRESHOLDS["v107"]) == bool(r[1])) for r in LIVE_CHECK)
+    old_ok = sum(int((r[3] >= LIVE_THRESHOLDS["current"]) == bool(r[1])) for r in LIVE_CHECK)
     lines += ["",
               "Убраны со входа модели (но по-прежнему считаются и доступны этапу 2): "
               "`{источник}_growth`, `{источник}_first_age`, `{источник}_slope`, `wiki_exists_en`, "
@@ -566,31 +843,46 @@ def main() -> None:
               "знак, обратный физическому смыслу; `wiki_exists_en` + `wiki_age` наказывали свежую "
               "статью сильнее, чем её отсутствие; последние две строго коллинеарны оставшимся.",
               "",
+              f"С 18.09.2026 к ним добавлены ещё {len(NOT_IN_MODEL)} признаков (`ws.features.NOT_IN_MODEL`): "
+              f"{sum(1 for v in NOT_IN_MODEL.values() if v == 'живая лента')} новостных — потому что "
+              f"лента живая и на чужой машине даёт другие значения, и "
+              f"{sum(1 for v in NOT_IN_MODEL.values() if v == 'знак против смысла')} — потому что их "
+              "коэффициент устойчиво получается обратным смыслу признака (раздел «Устойчивость к свежей "
+              "новости»). Список с причинами:",
+              "", "| Признак | Смысл | Причина |", "|---|---|---|"]
+    for n, why in NOT_IN_MODEL.items():
+        lines.append(f"| `{n}` | {FEATURE_RU.get(n, n)} | {why} |")
+    lines += ["",
+              "",
               "## Проверка на живых терминах (вне датасета)",
               "",
               "Признаки считаются по сети скриптом `predict_stage1.py --no-evidence`. Этих названий нет в "
-              "словаре терминов, поэтому поисковый термин строит YandexGPT Pro: для прошлой модели — "
-              "старым промптом, для текущей — промптом v3 (`data/model/translate_prompt.txt`). Термин "
-              "приведён в таблице: ряд считается именно по нему."
+              "словаре терминов, поэтому поисковый термин строит YandexGPT Pro: для модели на ручных "
+              "`query_en` — старым промптом, для двух остальных — промптом v3 "
+              "(`data/model/translate_prompt.txt`). Термин приведён в таблице: ряд считается именно по "
+              "нему. Три колонки вероятностей — три поколения модели: ручные `query_en` (до 17.09.2026), "
+              "термины v3 со 107 признаками (17.09) и текущая модель без новостных признаков (18.09)."
               + ("" if is_main else " Таблица относится к основной модели этапа 1 "
                  "(`data/model/stage1.joblib`), а не к варианту из этого отчёта."),
               "",
-              f"| Название | Ожидание | Термин (старый промпт) | P прошлой модели (порог {LIVE_THRESHOLDS['current']:.2f}) "
-              f"| Термин (промпт v3) | P текущей модели (порог {LIVE_THRESHOLDS['now']:.2f}) |",
-              "|---|---|---|---:|---|---:|"]
-    for term, exp, q_old, p_old, q_new, p_new in LIVE_CHECK:
+              f"| Название | Ожидание | Термин (старый промпт) | P на ручных `query_en` "
+              f"(порог {LIVE_THRESHOLDS['current']:.2f}) | Термин (промпт v3) | P со 107 признаками "
+              f"(порог {LIVE_THRESHOLDS['v107']:.2f}) | P текущей модели (порог {LIVE_THRESHOLDS['now']:.2f}) |",
+              "|---|---|---|---:|---|---:|---:|"]
+    for term, exp, q_old, p_old, q_new, p_107, p_new in LIVE_CHECK:
         lines.append(f"| {term} | {'слабый сигнал' if exp else 'зрелая'} | {q_old} | {p_old:.3f} | "
-                     f"{q_new} | {p_new:.3f} |")
+                     f"{q_new} | {p_107:.3f} | {p_new:.3f} |")
     lines += ["",
-              f"Верно: прошлая модель — {old_ok} из {len(LIVE_CHECK)}, текущая — {now_ok} из {len(LIVE_CHECK)}. "
-              "Прошлая модель хоронила живые термины («agentic payments» 0,002): у 63 из 100 позитивов "
-              "ручной `query_en` был описанием, по которому не находилось ни одного источника, и «термин "
-              "нашёлся, и недавно» в обучении встречался почти только у негативов. На терминах промпта v3 "
-              "позитивы и негативы записаны по одним правилам, ряды у позитивов в основном не пустые, и "
-              "признаки новизны получают смысловой знак. Ошибки текущей модели: «co-packaged optics» чуть "
-              "ниже порога и «federated learning» — ложный «сигнал» у самого порога: промпт v3 сжимает "
-              "несколько позитивов до этого зрелого термина (pos-019, pos-082), "
-              "см. `docs/agent-reports/2026-09-17-terms-retrain.md`.",
+              f"Верно: на ручных `query_en` — {old_ok} из {len(LIVE_CHECK)}, со 107 признаками — "
+              f"{v107_ok} из {len(LIVE_CHECK)}, текущая модель — {now_ok} из {len(LIVE_CHECK)} "
+              "(замер 18.09.2026, тот же скрипт и тот же промпт). "
+              "Модель на ручных `query_en` хоронила живые термины («agentic payments» 0,002): у 63 из 100 "
+              "позитивов `query_en` был описанием, по которому не находилось ни одного источника, и «термин "
+              "нашёлся, и недавно» в обучении встречался почти только у негативов. Модель со 107 признаками "
+              "ошибалась там, где решали новости: «co-packaged optics» 0,447 — ниже порога, «federated "
+              "learning» 0,509 — ложный «сигнал». Без новостных признаков обе ошибки ушли: 0,964 и 0,311. "
+              "Видно это и в объяснении: «технология моложе 4 лет: статьи TechCrunch» теперь даёт +1,05 "
+              "к логиту, а не минус, как раньше.",
               ]
 
     lines += ["", "## Регуляризация и выравнивание по широте присутствия", "",
@@ -628,6 +920,13 @@ def main() -> None:
             "nested_cv": nested,
             "nested_loao": nested_la,
             "empty_series_share": {"positives": empty[1], "negatives": empty[0]},
+            "min_recall": MIN_RECALL,
+            "not_in_model": NOT_IN_MODEL,
+            "sign_violations": violations,
+            "recall_on_100_signals": float(recall_100),
+            "fresh_document_check": fresh,
+            "variants": {t: {k: v for k, v in val.items()} for t, val in variants.items()},
+            "cold_probe": COLD_PROBE,
             "oof": {r["id"]: float(pp) for r, pp in zip(rows, p)},
             "errors": errors,
             "top_coefficients": coefs[:25],

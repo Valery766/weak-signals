@@ -39,7 +39,7 @@ from dotenv import load_dotenv  # noqa: E402
 
 load_dotenv(ROOT / ".env")
 
-from ws.features import derived, feature_names  # noqa: E402
+from ws.features import cross_features, derived, feature_names  # noqa: E402
 from ws.sources.base import DATA, clean_term  # noqa: E402
 from ws.sources.registry import build_extractor  # noqa: E402
 
@@ -137,10 +137,13 @@ def main() -> None:
     def one(row: dict) -> tuple[str, dict]:
         f = cache_file(row)
         if f.exists() and not args.force:
-            # Производные признаки пересчитываем из кэша: они считаются из
-            # рядовых, сети не требуют, и обновляются вместе с features.py.
+            # Производные и перекрёстные признаки пересчитываем из кэша: они
+            # считаются из рядовых, сети не требуют, и обновляются вместе с
+            # features.py. Порядок тот же, что в FeatureExtractor.extract, —
+            # иначе обучающие признаки разошлись бы с живым расчётом.
             feats = json.loads(f.read_text())["features"]
             feats.update(derived(feats))
+            feats.update(cross_features(feats))
             return row["id"], feats
         before = counter.n
         feats = ex.extract(query(row))

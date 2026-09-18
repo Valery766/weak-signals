@@ -5,6 +5,13 @@ export function percent(p: number | undefined, digits = 0): string {
   return `${(p * 100).toFixed(digits)} %`;
 }
 
+/** Число по-русски: целое как есть, дробное — не больше `digits` знаков. */
+export function ruNumber(value: number | null | undefined, digits = 2): string {
+  if (value === null || value === undefined || Number.isNaN(value)) return '—';
+  if (Number.isInteger(value)) return value.toLocaleString('ru-RU');
+  return value.toLocaleString('ru-RU', { maximumFractionDigits: digits });
+}
+
 export function seconds(s: number | undefined): string {
   if (s === undefined || s === null) return '—';
   return s >= 60 ? `${Math.floor(s / 60)} мин ${Math.round(s % 60)} с` : `${s.toFixed(1)} с`;

@@ -11,11 +11,14 @@
 
 Словарь признаков шире входа модели: `series_features()` считает сырые
 рядовые признаки (объём, рост, наклон, возраст ряда),
-`derived()` строит из них производные, а на вход классификатора идут только
-ключи из `FEATURE_RU` (см. `feature_names()`). Сырые «рост» и «возраст ряда»
-в этот список не входят: в обучающей выборке они смешивают динамику ряда
-с фактом «источник ничего не нашёл» — подробности
-в docstring `derived()` и в `docs/methodology.md`, раздел 3.
+`derived()` строит из них производные, а на вход классификатора идёт
+`feature_names()` = `MODEL_FEATURES`. Не подаются модели три группы:
+сырые «рост» и «возраст ряда» (в обучающей выборке они смешивают динамику
+ряда с фактом «источник ничего не нашёл»), новостные признаки (лента живая:
+один свежий документ меняет их, и на чужой машине они другие) и признаки,
+которые берут знак, противоречащий смыслу (см. `FEATURE_SIGN` и
+`NOT_IN_MODEL`). Подробности — в docstring `derived()`, в
+`docs/methodology.md`, раздел 3, и в `docs/model-report.md`.
 """
 
 from __future__ import annotations
@@ -192,6 +195,64 @@ def derived(f: dict[str, float]) -> dict[str, float]:
     return out
 
 
+def cross_features(f: dict[str, float]) -> dict[str, float]:
+    """Перекрёстные признаки: где технология «живёт».
+
+    Считаются из уже посчитанных объёмов, поэтому одинаковы и в живом расчёте
+    (`FeatureExtractor.extract`), и при проверке устойчивости
+    (`simulate_fresh_document`): формула одна, разойтись им негде.
+    """
+    tot = {k: math.expm1(f.get(f"{k}_total", 0.0)) for k in COUNT_SOURCES}
+    n365 = math.expm1(f.get("news_365d", 0.0))
+    papers = tot["openalex"] + tot["arxiv"]
+    newsy = tot["news"] + tot["techcrunch"] + n365
+    code = tot["github"] + tot["huggingface"]
+    return {
+        "breadth": float(sum(1 for v in tot.values() if v > 0) + (1.0 if f.get("wiki_exists_en") else 0.0)),
+        "academic_vs_news": _log1p(papers) - _log1p(newsy),
+        "code_vs_papers": _log1p(code) - _log1p(papers),
+        "venture": _log1p(tot["yc"] + tot["techcrunch"]),
+    }
+
+
+def simulate_fresh_document(f: dict[str, float], source: str = "news", n: int = 1) -> dict[str, float]:
+    """Признаки после появления n свежих документов в источнике (текущий год).
+
+    Проверка устойчивости вердикта: лента живая, и между днём обучения и днём
+    проверки у технологии может появиться одна заметка. Вердикт от этого
+    переворачиваться не должен — правило записано тестом
+    `tests/test_news_leak.py` и разделом отчёта «Устойчивость к свежей новости».
+
+    Пересчитывает ряд источника (объём, доли, рост, возраст, наклон), для
+    новостей — ещё и окна 30/90/365 дней с ускорением, затем производные и
+    перекрёстные признаки. Сети не требует.
+    """
+    g = dict(f)
+    total = math.expm1(f.get(f"{source}_total", 0.0)) + n
+    last2 = math.expm1(f.get(f"{source}_last2", 0.0)) + n
+    prev2 = _prev2(f, source)
+    older = f.get(f"{source}_older_share", 0.0) * math.expm1(f.get(f"{source}_total", 0.0))
+    was_empty = math.expm1(f.get(f"{source}_total", 0.0)) <= 0
+    g[f"{source}_total"] = _log1p(total)
+    g[f"{source}_last2"] = _log1p(last2)
+    g[f"{source}_recent_share"] = last2 / total if total else 0.0
+    g[f"{source}_older_share"] = older / total if total else 0.0
+    g[f"{source}_growth"] = math.log((last2 + 1) / (prev2 + 1))
+    g[f"{source}_first_age"] = 0.0 if was_empty else f.get(f"{source}_first_age", 0.0)
+    g[f"{source}_active_years"] = f.get(f"{source}_active_years", 0.0) + (1.0 if was_empty else 0.0)
+    # Наклон последних 4 лет: прибавка целиком приходится на последний год.
+    g[f"{source}_slope"] = f.get(f"{source}_slope", 0.0) + n * 1.5 / (5.0 * max(last2 / 4.0, 1.0))
+    if source == "news":
+        n30 = math.expm1(f.get("news_30d", 0.0)) + n
+        n90 = math.expm1(f.get("news_90d", 0.0)) + n
+        n365 = math.expm1(f.get("news_365d", 0.0)) + n
+        g["news_30d"], g["news_90d"], g["news_365d"] = _log1p(n30), _log1p(n90), _log1p(n365)
+        g["news_accel"] = math.log((n30 * 12 + 1) / (n365 + 1))
+    g.update(derived(g))
+    g.update(cross_features(g))
+    return g
+
+
 # Доля объёма ряда, по накоплению которой считается «возраст» технологии
 # в источнике. Год первого ненулевого значения для этого не годится: у
 # «agentic payments» ряд GitHub 2, 0, 0, 0, 3, 3, 445, 446 — два случайных
@@ -243,7 +304,8 @@ def series_features(prefix: str, counts: dict[int, int], years: list[int]) -> di
     }
 
 
-# Русские описания признаков — они же список входов модели (feature_names).
+# Русские описания признаков. Это словарь ОПИСАНИЙ, а не список входов модели:
+# вход модели — `feature_names()` (см. MODEL_FEATURES и NOT_IN_MODEL ниже).
 #
 # Сырые `{источник}_growth`, `{источник}_first_age`, `{источник}_slope`,
 # `wiki_exists_en`, `wiki_age`, `max_growth`, `mean_growth` по-прежнему
@@ -310,6 +372,81 @@ for _k, _ru in BAG_SOURCES.items():
     FEATURE_RU[f"bag_{_k}_last2"] = f"тот же объём за последние 2 года: {_ru} (лог.)"
     FEATURE_RU[f"bag_{_k}_recent_share"] = f"доля последних 2 лет в объёме по всем словам названия: {_ru}"
     FEATURE_RU[f"phrase_share_{_k}"] = f"насколько название устоялось как термин: доля фразы в этом объёме, {_ru} (лог.)"
+
+
+# --------------------------------------------------------------------------
+# Знак коэффициента по смыслу признака
+# --------------------------------------------------------------------------
+# У части признаков направление задано методологией, а не данными: свежесть,
+# рождение ряда и рост могут только повышать вероятность сигнала, а доля старых
+# упоминаний, возраст ряда, зрелость по Википедии и «устоявшаяся фраза» —
+# только понижать. Обратный знак означает, что признак работает не как замер
+# стадии, а как метка класса нашей выборки, и объяснение вердикта на защите
+# будет противоречить методологии («упоминание свежее — значит, не сигнал»).
+#
+# +1 — коэффициент обязан быть неотрицательным, −1 — неположительным.
+# Признаки, которых здесь нет, знака не имеют (объём, присутствие, контекст).
+# Проверку делает `scripts/train_stage1.py` после обучения; признак, который
+# раз за разом берёт запрещённый знак, переносится в NOT_IN_MODEL.
+FEATURE_SIGN: dict[str, int] = {}
+for _k in COUNT_SOURCES:
+    FEATURE_SIGN[f"{_k}_new"] = +1              # ряд родился недавно
+    FEATURE_SIGN[f"{_k}_recent_share"] = +1     # объём пришёлся на последние 2 года
+    FEATURE_SIGN[f"{_k}_slope_sat"] = +1        # ряд растёт
+    FEATURE_SIGN[f"{_k}_older_share"] = -1      # упоминания старше 4 лет
+FEATURE_SIGN.update({
+    "birth_growth": +1, "rise_index": +1, "born_share": +1, "n_born_sources": +1,
+    "new_source_share": +1, "n_new_sources": +1, "n_growing": +1,
+    "mean_recent_share": +1, "w_recent_share": +1, "news_accel": +1,
+    "mean_older_share": -1, "w_older_share": -1, "mean_fall": -1, "fall_index": -1,
+    "hype_growth": -1, "min_first_age": -1, "max_first_age": -1, "w_first_age": -1,
+    "n_old": -1, "wiki_maturity": -1,
+})
+for _k in BAG_SOURCES:
+    FEATURE_SIGN[f"phrase_share_{_k}"] = -1     # чем устойчивее фраза, тем зрелее термин
+
+
+# --------------------------------------------------------------------------
+# Что считается, но на вход модели не подаётся
+# --------------------------------------------------------------------------
+# Две причины, обе измерены 18.09.2026 на data/features/stage1.jsonl
+# (docs/model-report.md, раздел «Устойчивость к свежей новости»).
+#
+# 1. «живая лента» — признак меняется от одного свежего документа и на чужой
+#    машине получается другим. Это все новостные признаки: ряд `news_*` и окна
+#    `news_30d/90d/365d`. Ряд новостей собирается самим сервисом из RSS
+#    (src/ws/sources/news.py), в базе 1 837 записей, из них 1 817 — за
+#    последние две недели, то есть «ряда за 8 лет» у новостей нет. В обучающей
+#    выборке новости нашлись у 1 позитива из 100 и у 36 негативов из 156,
+#    поэтому модель читала их как метку класса: одно свежее попадание роняло
+#    вероятность позитива в среднем на 0,40 и уводило под порог 50 сигналов
+#    из 99, а на чистой машине с пустой базой лент «generative AI» получал
+#    0,94 вместо 0,11 и «digital twin» 0,57 вместо 0,10.
+# 2. «знак против смысла» — признак из FEATURE_SIGN, который на этой выборке
+#    устойчиво берёт запрещённый знак (проверено отсевом: обучаем, убираем
+#    нарушителей, повторяем, пока нарушений нет; тот же набор даёт обучение
+#    логистической регрессии с ограничениями-границами L-BFGS-B). Причина
+#    общая: у позитивов ряды чаще пустые, и «свежесть» подменяет собой
+#    «источник вообще что-то нашёл» — роль присутствия уже играет
+#    `{источник}_present`.
+NOT_IN_MODEL: dict[str, str] = {}
+NOT_IN_MODEL.update({f"news_{_s}": "живая лента"
+                     for _s in ("total", "last2", "present", "new", "recent_share",
+                                "older_share", "active_years", "slope_sat")})
+NOT_IN_MODEL.update({_n: "живая лента" for _n in ("news_30d", "news_90d", "news_365d", "news_accel")})
+NOT_IN_MODEL.update({_n: "знак против смысла" for _n in (
+    "openalex_recent_share", "openalex_slope_sat",
+    "arxiv_new", "arxiv_recent_share", "arxiv_older_share", "arxiv_slope_sat",
+    "github_new", "github_recent_share", "github_slope_sat",
+    "huggingface_new", "huggingface_recent_share", "huggingface_slope_sat",
+    "techcrunch_slope_sat",
+    "rise_index", "n_born_sources", "n_new_sources", "n_growing",
+    "min_first_age", "mean_recent_share", "w_older_share", "w_recent_share",
+    "wiki_maturity", "phrase_share_techcrunch", "phrase_share_github",
+)})
+
+# Вход модели: порядок из FEATURE_RU, без NOT_IN_MODEL.
+MODEL_FEATURES: list[str] = [_n for _n in FEATURE_RU if _n not in NOT_IN_MODEL]
 
 
 @dataclass
@@ -400,15 +537,7 @@ class FeatureExtractor:
         f.update(derived(f))
 
         # Перекрёстные признаки: где технология «живёт».
-        papers = totals.get("openalex", 0) + totals.get("arxiv", 0)
-        newsy = totals.get("news", 0) + totals.get("techcrunch", 0) + n365
-        code = totals.get("github", 0) + totals.get("huggingface", 0)
-        f.update({
-            "breadth": float(sum(1 for v in totals.values() if v > 0) + (1 if prof.get("exists_en") else 0)),
-            "academic_vs_news": _log1p(papers) - _log1p(newsy),
-            "code_vs_papers": _log1p(code) - _log1p(papers),
-            "venture": _log1p(totals.get("yc", 0) + totals.get("techcrunch", 0)),
-        })
+        f.update(cross_features(f))
         return f
 
     # --- много терминов --------------------------------------------------
@@ -424,8 +553,13 @@ class FeatureExtractor:
 
 
 def feature_names() -> list[str]:
-    """Стабильный порядок признаков для матрицы обучения."""
-    return list(FEATURE_RU.keys())
+    """Стабильный порядок признаков на входе модели.
+
+    Шире словаря признаков: `extract()` считает и то, что модели не подаётся
+    (сырые ряды, новости, зрелость по Википедии) — это нужно этапу 2, правилам
+    исключения и тексту объяснений. Список входов — MODEL_FEATURES.
+    """
+    return list(MODEL_FEATURES)
 
 
 def to_vector(feats: dict[str, float]) -> list[float]:

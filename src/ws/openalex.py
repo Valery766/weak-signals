@@ -8,6 +8,17 @@
   получение одной сущности — бесплатно
 Отсюда стратегия: скачиваем корпус области ОДИН раз постранично по 200 записей,
 все временные ряды по терминам считаем локально, без запроса на каждый термин.
+
+Кончился бюджет — источник НЕДОСТУПЕН, и это говорится вслух. Прежний откат
+«перехожу в анонимный пул» больше не спасает: с сентября 2026 анонимный пул
+отвечает тем же `HTTP 429 Insufficient budget` (проверено 17.09.2026), то есть
+откат только маскировал отказ. Молчаливый отказ опаснее ошибки: пустой ряд
+неотличим от «о технологии никто не пишет», в признаки уходят нули, а ряд
+arXiv по умолчанию идёт через индекс OpenAlex — обнуляются сразу два самых
+сильных положительных предиктора модели. Поэтому вместо отката —
+`OpenAlexUnavailable`, предупреждение в лог и запрет на дальнейшие запросы
+в этом прогоне (нули в кэш при этом не попадают: коннекторы кэшируют только
+успешные ответы, см. `ws.sources.openalex_src`).
 """
 
 from __future__ import annotations
@@ -41,8 +52,18 @@ WORK_FIELDS = ",".join([
 ANON_PAUSE_S = float(os.getenv("OPENALEX_ANON_PAUSE_S", "0.15"))
 
 
+class OpenAlexUnavailable(RuntimeError):
+    """Источник не ответил: запросы платные, а бюджета нет.
+
+    Отдельный тип нужен, чтобы вызывающий отличал два разных факта:
+    «OpenAlex ответил, публикаций нет» (пустой ряд — это результат) и
+    «OpenAlex не ответил» (ряда нет вовсе, и нули писать нельзя ни в
+    признаки, ни в кэш).
+    """
+
+
 def _budget_exhausted(headers) -> bool:
-    """429 из-за денег, а не из-за частоты: у ключа не осталось ни дневного,
+    """429 из-за денег, а не из-за частоты: не осталось ни дневного,
     ни предоплаченного бюджета (заголовки OpenAlex x-ratelimit-*-usd)."""
     def num(name: str) -> float:
         try:
@@ -52,6 +73,21 @@ def _budget_exhausted(headers) -> bool:
     daily, prepaid = num("x-ratelimit-remaining-usd"), num("x-ratelimit-prepaid-remaining-usd")
     known = [v for v in (daily, prepaid) if v == v]      # без NaN
     return bool(known) and all(v <= 0 for v in known)
+
+
+def _no_budget(resp) -> bool:
+    """Тот самый отказ «денег нет»: по заголовкам или по тексту ответа.
+
+    Анонимный пул заголовки x-ratelimit-*-usd отдаёт не всегда, но в теле
+    пишет «Insufficient budget. This request costs $0.001 but you only have
+    $0 remaining», поэтому смотрим и туда.
+    """
+    if _budget_exhausted(getattr(resp, "headers", {}) or {}):
+        return True
+    try:
+        return "insufficient budget" in (resp.text or "").lower()
+    except Exception:  # noqa: BLE001 — тело может быть нечитаемым, это не повод падать
+        return False
 
 
 class OpenAlex:
@@ -64,6 +100,9 @@ class OpenAlex:
         })
         self.calls = 0
         self.cost_usd = 0.0
+        # Пусто — источник рабочий; иначе здесь причина недоступности на
+        # русском, и она же уходит в лог, в предупреждение прогона и в CSV.
+        self.unavailable = ""
 
     def _params(self, extra: dict) -> dict:
         p = dict(extra)
@@ -73,7 +112,18 @@ class OpenAlex:
             p["mailto"] = self.mailto
         return p
 
+    def _mark_unavailable(self, reason: str) -> None:
+        """Пометить источник недоступным до конца прогона и сказать об этом вслух."""
+        if not self.unavailable:
+            self.unavailable = reason
+            log.warning("OpenAlex недоступен: %s", reason)
+
     def _get(self, path: str, params: dict, retries: int = 4) -> dict:
+        # Бюджет кончился один раз — кончился для всего прогона. Без этого
+        # 100 терминов × десяток запросов упираются в один и тот же 429 с
+        # паузами, а результат всё равно один: источника нет.
+        if self.unavailable:
+            raise OpenAlexUnavailable(f"OpenAlex {path} не ответил: {self.unavailable}")
         last = None
         for attempt in range(retries):
             try:
@@ -89,16 +139,17 @@ class OpenAlex:
                     if not self.api_key and ANON_PAUSE_S:
                         time.sleep(ANON_PAUSE_S)
                     return r.json()
-                if r.status_code == 429 and self.api_key and _budget_exhausted(r.headers):
-                    # Бюджет ключа (дневной и предоплаченный) кончился посреди расчёта.
-                    # Без этого перехода запрос падал бы, источник возвращал пустой
-                    # ряд, и в признаки молча попадали нули. Анонимный пул медленнее,
-                    # но отдаёт те же данные; переключаемся для всего клиента.
-                    log.warning("OpenAlex: бюджет ключа исчерпан (сброс через %s с) — перехожу в анонимный пул",
-                                r.headers.get("x-ratelimit-reset", "?"))
-                    self.api_key = ""
-                    last = "HTTP 429 (бюджет ключа)"
-                    continue
+                if r.status_code == 429 and _no_budget(r):
+                    # Денег нет: ни у ключа, ни у анонимного пула (с сентября
+                    # 2026 он отвечает тем же «Insufficient budget»). Отката
+                    # нет — честно помечаем источник недоступным.
+                    where = "ключа OPENALEX_API_KEY" if self.api_key else "анонимного пула (ключ не задан)"
+                    self._mark_unavailable(
+                        f"HTTP 429 «Insufficient budget» — исчерпан бюджет {where}"
+                        f" (сброс через {r.headers.get('x-ratelimit-reset', '?')} с)."
+                        " Пополните бюджет ключа и повторите прогон: научные признаки"
+                        " (публикации OpenAlex и препринты arXiv) без него не считаются")
+                    raise OpenAlexUnavailable(f"OpenAlex {path} не ответил: {self.unavailable}")
                 if r.status_code in (429, 500, 502, 503, 504):
                     time.sleep(2 ** attempt)
                     last = f"HTTP {r.status_code}"
@@ -110,14 +161,24 @@ class OpenAlex:
         raise RuntimeError(f"OpenAlex {path} не ответил: {last}")
 
     def remaining(self) -> dict:
-        """Остаток дневного лимита (по заголовкам последнего ответа)."""
+        """Остаток дневного лимита (по заголовкам последнего ответа).
+
+        Этой командой проверяют готовность стенда перед прогоном, поэтому она
+        отвечает не только цифрами: `доступен: False` и причина — когда денег
+        уже нет.
+        """
         r = self.client.get(BASE + "/works", params=self._params({"per_page": 1}))
         self.calls += 1
         h = r.headers
+        if r.status_code == 429 and _no_budget(r):
+            self._mark_unavailable(f"HTTP 429 «Insufficient budget» — бюджет "
+                                   f"{'ключа' if self.api_key else 'анонимного пула'} исчерпан")
         return {
             "limit": h.get("x-ratelimit-limit"),
             "remaining": h.get("x-ratelimit-remaining"),
             "remaining_usd": h.get("x-ratelimit-remaining-usd"),
+            "доступен": not self.unavailable,
+            "причина": self.unavailable or None,
         }
 
     def year_counts(self, search: str, field: str = "title_and_abstract.search") -> dict[int, int]:

@@ -1,0 +1,350 @@
+"""Яндекс.Поиск (Yandex Cloud Search API v2) — русскоязычный веб-поиск.
+
+Зачем источник нужен. Все остальные коннекторы смотрят на англоязычный мир:
+OpenAlex, arXiv, EPO, GitHub, Hugging Face, Y Combinator и TechCrunch по-русски
+не отвечают вовсе, а русские RSS-ленты (`news.py`) показывают только последние
+20–250 записей каждой ленты, то есть почти ничего до накопления базы. Из-за
+этого российская часть картины — пилоты банков, отраслевые обзоры, публикации
+НИУ и регуляторов — в выдачу почти не попадала. Яндекс.Поиск закрывает именно
+её: один запрос возвращает до восьми страниц из русского индекса с датой,
+доменом и подсвеченным фрагментом текста.
+
+Как устроен запрос. POST на `/v2/web/search` с заголовком `Api-Key`, ответ —
+JSON с единственным полем `rawData`: base64 от XML Яндекс.Поиска. Внутри XML
+у каждого `<doc>` есть `<url>`, `<domain>`, `<title>`, `<modtime>`, иногда
+`<headline>`, а также `<passage>` с подсветкой `<hlword>` — из них и собирается
+`SourceDoc` общего контракта (`base.Source`).
+
+Уровень доверия ставим по домену, шкала из `base.py`: 1 — наука и регуляторы,
+2 — деловые и профильные СМИ, 3 — блоги и корпоративные площадки (habr, vc.ru,
+сайты вендоров и банков), 4 — агрегаторы и соцсети. Незнакомый домен получает 3
+и тип «блог/пресс-релиз»: это сознательно осторожная оценка — такой документ
+не может стать единственным неакадемическим подтверждением сигнала (список
+`stage2.PRACTICAL_KINDS`), как и требует ТЗ от блогов и агрегаторов.
+
+Деньги. Запрос стоит 0,49 ₽, поэтому у источника есть жёсткий лимит обращений
+(`WS_YANDEX_SEARCH_MAX`, по умолчанию 40 — по числу кандидатов этапа 2,
+то есть около 20 ₽ на запрос) и счётчик расхода в логе. Повторы
+берутся из дискового кэша и не стоят ничего. Без ключа (`YC_API_KEY`,
+`YC_FOLDER_ID`) и при любой ошибке источник молчит: пишет предупреждение и
+возвращает пустой список, пайплайн от этого не падает.
+
+Чего источник не умеет. Ряда упоминаний по годам у веб-поиска нет: `modtime` —
+дата последнего изменения страницы, а не публикации, и выдача ограничена
+первыми восемью группами. Поэтому в признаки модели (`features.COUNT_SOURCES`)
+источник не входит — только в сбор кандидатов и подтверждения; `year_counts`
+оставлен ради контракта и считает лишь то, что уже лежит в кэше.
+"""
+
+from __future__ import annotations
+
+import base64
+import logging
+import os
+import threading
+import time
+import xml.etree.ElementTree as ET
+from datetime import datetime
+
+import httpx
+
+from ._http import PAUSE, RETRIES, RETRY_CODES, TIMEOUT, USER_AGENT
+from .base import (BLOG, CODE, ENCYCLOPEDIA, NEWS, PREPRINT, PUBLICATION, SOCIAL,
+                   DiskCache, SourceDoc, clean_term)
+
+log = logging.getLogger("ws.sources.yandex")
+
+ENDPOINT = "https://searchapi.api.cloud.yandex.net/v2/web/search"
+
+# Цена одного обращения к Search API v2 (веб-поиск, рублей с НДС).
+PRICE_RUB = 0.49
+# Сколько обращений разрешено на один пользовательский запрос.
+MAX_REQUESTS = int(os.getenv("WS_YANDEX_SEARCH_MAX") or 40)
+# Бюджет открывается заново, если с первого обращения окна прошло столько
+# секунд: сервис держит коннекторы одним экземпляром на весь процесс
+# (`app.runtime`), и без окна источник замолчал бы после первого же запроса
+# пользователя. Явный `reset()` делает то же самое сразу.
+BUDGET_WINDOW_S = float(os.getenv("WS_YANDEX_SEARCH_WINDOW_S") or 900)
+# Групп на странице (одна группа = один домен, один документ в группе).
+GROUPS = int(os.getenv("WS_YANDEX_SEARCH_GROUPS") or 8)
+
+# --- уровни доверия и типы документов по домену ---------------------------
+# Ключ — домен; совпадением считается он сам или любой его поддомен
+# («secrets.tbank.ru» → «tbank.ru»). Порядок групп = порядок проверки.
+
+SCIENCE = ("cyberleninka.ru", "elibrary.ru", "nature.com", "science.org", "sciencedirect.com",
+           "springer.com", "link.springer.com", "ieee.org", "ieeexplore.ieee.org", "acm.org",
+           "dl.acm.org", "mdpi.com", "pubmed.ncbi.nlm.nih.gov", "doi.org", "scopus.com",
+           "hse.ru", "msu.ru", "spbu.ru", "itmo.ru", "skoltech.ru", "mipt.ru", "unecon.ru")
+PREPRINTS = ("arxiv.org", "biorxiv.org", "medrxiv.org")
+# Регуляторы, министерства и ведомства: первоисточник, но не «аналитический
+# отчёт» — тип REPORT намеренно не ставим, иначе такие страницы попадут в поле
+# карточки «оценки в аналитических отчётах», где им не место.
+OFFICIAL = ("cbr.ru", "government.ru", "kremlin.ru", "gov.ru", "minfin.gov.ru",
+            "economy.gov.ru", "digital.gov.ru", "minobrnauki.gov.ru", "nalog.gov.ru",
+            "fips.ru", "rospatent.gov.ru", "gost.ru", "eaeunion.org")
+MEDIA = ("rbc.ru", "kommersant.ru", "vedomosti.ru", "tass.ru", "ria.ru", "interfax.ru",
+         "forbes.ru", "iz.ru", "lenta.ru", "gazeta.ru", "rg.ru", "expert.ru",
+         "cnews.ru", "tadviser.ru", "comnews.ru", "osp.ru", "itweek.ru", "3dnews.ru",
+         "ixbt.com", "nplus1.ru", "hightech.fm", "naked-science.ru", "scientificrussia.ru",
+         "poisknews.ru", "incrussia.ru", "rb.ru", "banki.ru", "frankmedia.ru",
+         "plusworld.ru", "futurebanking.ru", "bosfera.ru", "profile.ru",
+         "reuters.com", "bloomberg.com", "ft.com", "wsj.com", "cnbc.com", "economist.com",
+         "techcrunch.com", "wired.com", "technologyreview.com", "spectrum.ieee.org",
+         "theregister.com", "venturebeat.com", "theverge.com")
+ENCYC = ("wikipedia.org", "ruwiki.ru", "bigenc.ru", "wikimedia.org")
+CODE_HOSTS = ("github.com", "gitlab.com", "huggingface.co", "gitverse.ru", "sourcecraft.dev")
+BLOGS = ("habr.com", "vc.ru", "medium.com", "dev.to", "telegra.ph", "livejournal.com",
+         "blogspot.com", "wordpress.com", "substack.com", "tproger.ru", "dou.ua")
+AGGREGATORS = ("dzen.ru", "zen.yandex.ru", "news.mail.ru", "mail.ru", "rambler.ru",
+               "news.yandex.ru", "t.me", "vk.com", "ok.ru", "x.com", "twitter.com",
+               "facebook.com", "instagram.com", "linkedin.com", "youtube.com", "rutube.ru",
+               "reddit.com", "pikabu.ru", "quora.com", "tiktok.com", "otzovik.com", "vk.ru",
+               "irecommend.ru", "smart-lab.ru", "yaplakal.com")
+
+# Домен → (уровень доверия, тип документа). Первое совпадение выигрывает.
+DOMAIN_RULES: tuple[tuple[tuple[str, ...], int, str], ...] = (
+    (PREPRINTS, 1, PREPRINT),
+    (SCIENCE, 1, PUBLICATION),
+    (OFFICIAL, 1, PUBLICATION),
+    (ENCYC, 2, ENCYCLOPEDIA),
+    (MEDIA, 2, NEWS),
+    (CODE_HOSTS, 3, CODE),
+    (AGGREGATORS, 4, SOCIAL),
+    (BLOGS, 3, BLOG),
+)
+# Незнакомый домен: осторожная оценка, а не «новость».
+DEFAULT_TRUST, DEFAULT_TYPE = 3, BLOG
+
+
+def domain_profile(domain: str) -> tuple[int, str]:
+    """Уровень доверия и тип документа по домену страницы."""
+    d = (domain or "").strip().lower().rstrip(".")
+    if d.startswith("www."):
+        d = d[4:]
+    if not d:
+        return DEFAULT_TRUST, DEFAULT_TYPE
+    for hosts, trust, kind in DOMAIN_RULES:
+        for host in hosts:
+            if d == host or d.endswith("." + host):
+                return trust, kind
+    # Университеты и ведомства узнаём и по зоне, а не только по списку.
+    if d.endswith((".gov.ru", ".gov", ".edu", ".edu.ru", ".ac.ru")):
+        return 1, PUBLICATION
+    return DEFAULT_TRUST, DEFAULT_TYPE
+
+
+def _text(node: ET.Element | None) -> str:
+    """Текст узла вместе с подсветкой `<hlword>`, в одну строку."""
+    if node is None:
+        return ""
+    return " ".join("".join(node.itertext()).split())
+
+
+def _date(modtime: str | None) -> str | None:
+    """`20260624T170540` → `2026-06-24`; мусор и абсурдные годы — None."""
+    raw = (modtime or "").strip()
+    if len(raw) < 8:
+        return None
+    try:
+        d = datetime.strptime(raw[:8], "%Y%m%d")
+    except ValueError:
+        return None
+    if not 1990 <= d.year <= datetime.now().year + 1:
+        return None
+    return d.strftime("%Y-%m-%d")
+
+
+def parse_xml(xml: str) -> list[dict]:
+    """Документы из XML Яндекс.Поиска. Ошибка разбора — пустой список."""
+    try:
+        root = ET.fromstring(xml)
+    except ET.ParseError as e:
+        log.warning("Яндекс.Поиск: XML не разобран (%s)", e)
+        return []
+    err = root.find("./response/error")
+    if err is not None:
+        log.warning("Яндекс.Поиск: ответ с ошибкой %s «%s»",
+                    err.get("code", "?"), (err.text or "").strip())
+        return []
+    out: list[dict] = []
+    for doc in root.findall(".//doc"):
+        url = (doc.findtext("url") or "").strip()
+        if not url:
+            continue
+        title = _text(doc.find("title"))
+        passages = [p for p in (_text(p) for p in doc.findall(".//passage")) if p]
+        # `headline` есть не всегда, `extended-text` — тоже; порядок от самого
+        # точного к самому общему, чтобы фрагмент не оказался пустым.
+        snippet = " ".join(passages[:2]) or _text(doc.find("headline")) \
+            or _text(doc.find("properties/extended-text")) or title
+        lang = (doc.findtext("properties/lang") or "").strip().lower()[:5]
+        out.append({
+            "title": title or url,
+            "url": url,
+            "domain": (doc.findtext("domain") or "").strip().lower(),
+            "published": _date(doc.findtext("modtime")),
+            "snippet": snippet[:600],
+            # Язык страницы по ответу поиска; запрос идёт по русскому индексу,
+            # поэтому по умолчанию ru (в русской выдаче попадаются и en-страницы).
+            "language": lang or "ru",
+        })
+    return out
+
+
+class YandexSearch:
+    """Коннектор к Яндекс.Поиску по общему контракту `base.Source`."""
+
+    name = "Яндекс.Поиск"
+    source_type = NEWS
+    trust_level = DEFAULT_TRUST
+
+    def __init__(self, api_key: str | None = None, folder_id: str | None = None,
+                 ttl_hours: float = 12, max_requests: int | None = None,
+                 groups: int | None = None, timeout: float = TIMEOUT):
+        self.api_key = api_key if api_key is not None else (os.getenv("YC_API_KEY") or "")
+        self.folder_id = folder_id if folder_id is not None else (os.getenv("YC_FOLDER_ID") or "")
+        self.cache = DiskCache("yandex", ttl_hours)
+        self.max_requests = MAX_REQUESTS if max_requests is None else int(max_requests)
+        self.groups = GROUPS if groups is None else int(groups)
+        self.timeout = timeout
+        self.enabled = bool(self.api_key and self.folder_id)
+        self._lock = threading.Lock()
+        self._spent = 0                 # сетевых обращений в текущем окне бюджета
+        self._window_start = 0.0
+        self._limit_logged = False
+        if not self.enabled:
+            log.info("Яндекс.Поиск выключен: нет YC_API_KEY или YC_FOLDER_ID")
+
+    # --- расход ----------------------------------------------------------
+    @property
+    def requests_made(self) -> int:
+        """Сетевых обращений в текущем окне бюджета."""
+        return self._spent
+
+    @property
+    def spent_rub(self) -> float:
+        """Потрачено рублей в текущем окне бюджета."""
+        return round(self._spent * PRICE_RUB, 2)
+
+    def reset(self) -> None:
+        """Открыть бюджет заново — вызывается в начале пользовательского запроса."""
+        with self._lock:
+            self._spent = 0
+            self._window_start = 0.0
+            self._limit_logged = False
+
+    def _take_slot(self, term: str) -> int:
+        """Занять оплачиваемое обращение: его номер в окне или 0, если бюджет исчерпан."""
+        with self._lock:
+            now = time.monotonic()
+            if self._window_start and now - self._window_start > BUDGET_WINDOW_S:
+                self._spent, self._window_start, self._limit_logged = 0, 0.0, False
+            if self._spent >= self.max_requests:
+                if not self._limit_logged:
+                    log.warning("Яндекс.Поиск: лимит %d обращений на запрос исчерпан "
+                                "(потрачено %.2f ₽), дальше молчим; «%s» пропущен",
+                                self.max_requests, self.spent_rub, term)
+                    self._limit_logged = True
+                return 0
+            if not self._window_start:
+                self._window_start = now
+            self._spent += 1
+            return self._spent
+
+    # --- сеть ------------------------------------------------------------
+    def _post(self, body: dict) -> dict | None:
+        """POST с повторами по правилам `_http`: таймаут, до трёх попыток."""
+        last = ""
+        for attempt in range(RETRIES):
+            try:
+                r = httpx.post(ENDPOINT, json=body, timeout=self.timeout,
+                               headers={"Authorization": f"Api-Key {self.api_key}",
+                                        "User-Agent": USER_AGENT,
+                                        "Content-Type": "application/json"})
+                if r.status_code == 200:
+                    return r.json()
+                last = f"HTTP {r.status_code}: {r.text[:200]}"
+                if r.status_code not in RETRY_CODES:
+                    break
+            except Exception as e:  # noqa: BLE001 — сеть: любой отказ терпим
+                last = f"{type(e).__name__}: {e}"
+            if attempt < RETRIES - 1:
+                time.sleep(PAUSE * (attempt + 1))
+        log.warning("Яндекс.Поиск не ответил (%s)", last)
+        return None
+
+    def _fetch(self, term: str) -> list[dict]:
+        """Документы по термину: кэш → бюджет → сеть → разбор XML."""
+        key = f"v2|ru|{self.groups}|{term}"
+        hit = self.cache.get(key)
+        if hit is not None:
+            return hit
+        if not self.enabled:
+            return []
+        slot = self._take_slot(term)
+        if not slot:
+            return []
+        # Составной термин ищем фразой: иначе поиск подмешивает страницы, где
+        # слова названия встречаются порознь («агентные» + «платежи»).
+        query = f'"{term}"' if " " in term else term
+        body = {"query": {"searchType": "SEARCH_TYPE_RU", "queryText": query},
+                "folderId": self.folder_id,
+                "responseFormat": "FORMAT_XML",
+                "groupSpec": {"groupMode": "GROUP_MODE_DEEP",
+                              "groupsOnPage": str(self.groups), "docsInGroup": "1"}}
+        data = self._post(body)
+        raw = (data or {}).get("rawData")
+        if not raw:
+            if data is not None:
+                log.warning("Яндекс.Поиск: в ответе нет rawData («%s»)", term)
+            return []
+        try:
+            xml = base64.b64decode(raw).decode("utf-8", "replace")
+        except Exception as e:  # noqa: BLE001
+            log.warning("Яндекс.Поиск: rawData не раскодирован («%s»): %s", term, e)
+            return []
+        items = parse_xml(xml)
+        log.info("Яндекс.Поиск «%s»: %d документов, обращение %d из %d, %.2f ₽ (всего %.2f ₽)",
+                 term, len(items), slot, self.max_requests, PRICE_RUB, self.spent_rub)
+        self.cache.set(key, items)
+        return items
+
+    # --- контракт источника ----------------------------------------------
+    def search(self, term: str, limit: int = 20) -> list[SourceDoc]:
+        """Страницы русского индекса по термину, в порядке релевантности."""
+        term = clean_term(term)
+        if len(term) < 3:
+            return []
+        docs: list[SourceDoc] = []
+        seen: set[str] = set()
+        for it in self._fetch(term):
+            if it["url"] in seen:
+                continue
+            seen.add(it["url"])
+            trust, kind = domain_profile(it["domain"])
+            docs.append(SourceDoc(
+                title=it["title"], url=it["url"], published=it["published"],
+                source_name=f"Яндекс.Поиск · {it['domain']}" if it["domain"] else self.name,
+                source_type=kind, language=it["language"], trust_level=trust,
+                snippet=it["snippet"] or it["title"],
+                extra={"domain": it["domain"], "engine": "yandex-search-api-v2"}))
+            if len(docs) >= limit:
+                break
+        return docs
+
+    def year_counts(self, term: str, years: list[int]) -> dict[int, int]:
+        """Ряда по годам у веб-поиска нет — считаем только по уже собранному.
+
+        В признаки модели (`features.COUNT_SOURCES`) источник не входит:
+        `modtime` — дата изменения страницы, а не публикации, и выдача
+        ограничена первой страницей. Метод оставлен ради общего контракта и
+        новых обращений не оплачивает: берёт то, что лежит в дисковом кэше.
+        """
+        out = {y: 0 for y in years}
+        key = f"v2|ru|{self.groups}|{clean_term(term)}"
+        for it in (self.cache.get(key) or []):
+            y = int((it.get("published") or "0000")[:4] or 0)
+            if y in out:
+                out[y] += 1
+        return out

@@ -8,6 +8,8 @@
 
 from __future__ import annotations
 
+from datetime import date
+
 import pytest
 
 from ws import stage2
@@ -193,20 +195,6 @@ def test_exclusion_standard(doc, prediction, market_docs):
     assert reason == "стандарт или протокол, а не зарождающаяся технология"
 
 
-def test_exclusion_named_system(prediction, market_docs):
-    """Имя конкретной системы («ForensicNet») — не класс технологии.
-
-    Правило смотрит на регистр букв, а `LLM.extract_technologies` приводит имена
-    кандидатов к нижнему регистру, поэтому в живом конвейере эта ветка не
-    срабатывает — второй assert фиксирует именно это (подробности в отчёте
-    docs/agent-reports/2026-09-17-tests.md). Если регистр начнут сохранять,
-    тест останется зелёным, а вторую строку нужно будет поменять на причину.
-    """
-    assert stage2.exclusion_reason("ForensicNet", prediction(0.9), {}, market_docs) == \
-        "название конкретной системы или продукта, а не класс технологии"
-    assert stage2.exclusion_reason("forensicnet", prediction(0.9), {}, market_docs) is None
-
-
 def test_exclusion_mature_by_wikipedia(doc, prediction, market_docs):
     """Низкая вероятность плюс давняя статья в Википедии — зрелая, с числами в причине."""
     feats = {"wiki_age": 9.0, "openalex_total": 7.0}
@@ -307,3 +295,408 @@ def test_merge_parenthetical_and_specialisation():
     got = {m["name_en"]: sorted(m["docs"]) for m in merged}
     assert got["know your agent"] == [0, 1]
     assert "agent identity standard" in got
+
+
+# --------------------------------------------------------------------------
+# 8. Правила зрелости, не зависящие от вероятности модели
+# --------------------------------------------------------------------------
+# Пороги подобраны так, чтобы ни одно правило не сняло ни одного из 100 слабых
+# сигналов организаторов (data/features/stage2.jsonl, канонические термины).
+# Ровно поэтому правило «по Википедии» осталось под воротами вероятности:
+# у пяти сигналов организаторов статья старше шести лет, у swarm robotics —
+# 22 года. Замеры и цены правил — docs/methodology.md, раздел 5.
+
+
+def test_mature_long_in_science_is_hard_rule(prediction, market_docs):
+    """«Давно в науке и не растёт» работает при любой вероятности модели."""
+    feats = {"openalex_total": 9.2, "openalex_older_share": 0.38, "openalex_growth": 0.21}
+    reason = stage2.exclusion_reason("algorithmic load planning", prediction(0.95), feats, market_docs)
+    assert reason and reason.startswith("давно в науке и не растёт")
+    assert "38 %" in reason and "рост за два года +0.2" in reason
+
+
+def test_mature_long_in_science_keeps_organizers_signal(prediction, market_docs):
+    """Запас порога: у самого «научного» сигнала организаторов openalex_total 7,93."""
+    feats = {"openalex_total": 7.93, "openalex_older_share": 0.40, "openalex_growth": 0.37}
+    assert stage2.exclusion_reason("swarm robotics", prediction(0.64), feats, market_docs) is None
+
+
+def test_mature_by_older_share_survives_silent_openalex(prediction, market_docs):
+    """Страховка на случай, когда OpenAlex молчит: считаем по всем источникам."""
+    feats = {"openalex_total": 0.0, "w_older_share": 0.49, "total_volume": 14.6, "n_old": 3.0}
+    reason = stage2.exclusion_reason("collaborative robotics", prediction(0.33), feats, market_docs)
+    assert reason and reason.startswith("зрелая технология: 49 % упоминаний старше четырёх лет")
+    # У сигналов организаторов взвешенная доля старых упоминаний не выше 0,39.
+    near = dict(feats, w_older_share=0.39)
+    assert stage2.exclusion_reason("collaborative robotics", prediction(0.33), near, market_docs) is None
+
+
+def test_mature_mass_technology_by_breadth(prediction, market_docs):
+    """Массовая технология: найдена везде, публикаций десятки тысяч, роста нет."""
+    feats = {"breadth": 5.0, "openalex_total": 9.96, "openalex_growth": 0.9,
+             "openalex_older_share": 0.13}
+    reason = stage2.exclusion_reason("edge ai applications", prediction(0.5), feats, market_docs)
+    assert reason and reason.startswith("массовая технология: найдена в 5 источниках")
+
+
+def test_mature_by_wikipedia_stays_behind_probability_gate(prediction, market_docs):
+    """Жёстким это правило делать нельзя: организаторы зовут слабым сигналом
+    и swarm robotics со статьёй 2004 года."""
+    feats = {"wiki_exists_en": 1.0, "wiki_age": 22.0, "openalex_total": 7.93}
+    assert stage2.exclusion_reason("swarm robotics", prediction(0.64), feats, market_docs) is None
+    reason = stage2.exclusion_reason("swarm robotics", prediction(0.05), feats, market_docs)
+    assert reason and reason.startswith("зрелая технология: статья в Википедии 22 лет")
+
+
+# --------------------------------------------------------------------------
+# 9. Проверка названия: имя технологии или кусок шапки одной статьи
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("name, penalty", [
+    ("agentic commerce", 0),                       # канонический термин
+    ("robot foundation model", 0),
+    ("P&ID generation", 0),                        # «&» внутри аббревиатуры не штрафуется
+    ("zero-shot sim-to-real", 0),
+    ("ai & insurtech innovations", 5),             # союз, хвост-рубрика, обёртки
+    ("ai enabled robotic system for refurbishment", 3),   # длина плюс одни обёртки
+    ("cv and robotics for fish farms", 4),         # союз «and» и длина
+    ("Transforming crypto asset management", 2),   # глагол заголовка
+    ("The future of payments", 2),                 # артикль в начале заголовка
+])
+def test_headline_penalty(name, penalty):
+    assert stage2.headline_penalty(name) == penalty
+
+
+def test_name_evidence_counts_documents_and_publishers(doc):
+    """Точная фраза, устойчивая к дефису, множественному числу и «&»."""
+    pool = [doc("Agentic payments arrive at checkout", source_name="Google News · Forbes"),
+            doc("Agentic-payment rails for banks", source_name="Google News · Reuters"),
+            doc("Всё про платежи", source_name="Google News · Forbes"),
+            doc("Agentic payments arrive at checkout", source_name="Google News · Yahoo")]
+
+    st = stage2.name_evidence("agentic payments", pool)
+
+    assert st["doc_n"] == 2                 # четвёртый документ — дубль по заголовку
+    assert st["doc_pub"] == 2               # Forbes и Reuters
+    assert st["solo_head"] is False
+    assert st["pool"] == 4
+
+
+def test_name_evidence_marks_name_cut_from_the_headline(doc):
+    """Имя — начало заголовка единственного документа (правило C)."""
+    pool = [doc("AI-Driven Algorithmic Engine: transforming crypto asset management",
+                source_name="OpenAlex · Journal"),
+            doc("Рынок криптоактивов", source_name="Google News · Forbes")]
+    st = stage2.name_evidence("ai driven algorithmic engine", pool)
+    assert st == {"doc_n": 1, "doc_pub": 1, "solo_head": True, "pool": 2}
+
+
+def test_publisher_of_separates_repositories_of_one_site(doc):
+    """Шесть репозиториев GitHub — шесть издателей, а не один github.com."""
+    a = doc("Proof of reserves attestations", source_name="GitHub",
+            url="https://github.com/chainsafe/por")
+    b = doc("Proof of reserves attestations", source_name="GitHub",
+            url="https://github.com/ledger/por")
+    assert stage2.publisher_of(a) != stage2.publisher_of(b)
+    assert stage2.publisher_of(doc("Новость", source_name="Google News · Forbes")) == "forbes"
+
+
+def test_name_check_rejects_title_of_a_single_article():
+    """Правило A: имя есть ровно в одном документе и ни в одном индексе."""
+    stats = {"doc_n": 1, "doc_pub": 1, "solo_head": True, "pool": 300}
+    reason, penalty = stage2.name_check("ai driven algorithmic engine", stats, {"openalex_total": 0.69})
+    assert reason and reason.startswith("название встречается только в одном документе")
+    assert penalty is False
+
+
+def test_name_check_rejects_headline_without_confirmation():
+    """Правило B: признаки заголовка и ни одного независимого подтверждения."""
+    stats = {"doc_n": 1, "doc_pub": 1, "solo_head": False, "pool": 300}
+    feats = {"github_total": 1.39}          # 3 упоминания в одном индексе — ИНД есть, СИЛЬН.ИНД нет
+    reason, _ = stage2.name_check("ai & insurtech innovations", stats, feats)
+    assert reason and reason.startswith("похоже на заголовок статьи")
+
+
+@pytest.mark.parametrize("name, stats, feats", [
+    # Два независимых документа отменяют обе проверки.
+    ("cloud native embedded finance platform", {"doc_n": 2, "doc_pub": 2, "pool": 300}, {}),
+    # Статья в Википедии отменяет правило A.
+    ("agentic commerce", {"doc_n": 1, "doc_pub": 1, "pool": 300}, {"wiki_exists_en": 1.0}),
+    # Устоявшийся термин: 1974 публикации в индексе.
+    ("agentic commerce", {"doc_n": 1, "doc_pub": 1, "pool": 300}, {"openalex_total": 7.59}),
+    # Офлайн-расчёт без пула документов: правило A не применяется.
+    ("neuromorphic ip", {"doc_n": 0, "doc_pub": 0, "pool": 0}, {}),
+])
+def test_name_check_passes_confirmed_names(name, stats, feats):
+    assert stage2.name_check(name, stats, feats)[0] is None
+
+
+def test_name_check_soft_penalty_for_name_from_one_headline():
+    """Правило C — только штраф ранга, не исключение."""
+    stats = {"doc_n": 1, "doc_pub": 1, "solo_head": True, "pool": 300}
+    reason, penalty = stage2.name_check("all optical edge computing", stats, {"openalex_total": 3.0})
+    assert reason is None and penalty is True
+
+
+def test_name_check_runs_before_maturity(doc, prediction, market_docs):
+    """Причина исключения называет именно название, а не зрелость."""
+    stats = {"doc_n": 1, "doc_pub": 1, "solo_head": True, "pool": 300}
+    reason = stage2.exclusion_reason("ai driven algorithmic engine", prediction(0.99), {},
+                                     market_docs, name_stats=stats)
+    assert reason and reason.startswith("название встречается только в одном документе")
+
+
+# --------------------------------------------------------------------------
+# 10. Смягчение правила «единичная научная работа»
+# --------------------------------------------------------------------------
+
+
+def _papers(doc, n, published="2026-08-01", venue="OpenAlex · Журнал {}"):
+    return [doc(f"Работа {i} про тактильные сенсорные покрытия", source_type=PUBLICATION,
+                source_name=venue.format(i), trust_level=1, published=published,
+                url=f"https://example.org/p{i}") for i in range(n)]
+
+
+def test_fresh_science_at_high_probability_stays(doc, prediction):
+    """Три свежие работы от трёх издателей при вероятности 0,95 — ранняя стадия."""
+    feats = {"openalex_total": 0.0}
+    reason = stage2.exclusion_reason("tactile sensing skin", prediction(0.95), feats,
+                                     _papers(doc, 3), name_stats={"doc_n": 3, "doc_pub": 3, "pool": 300},
+                                     today=date(2026, 9, 18))
+    assert reason is None
+
+
+def test_one_work_republished_is_still_one_work(doc, prediction):
+    """Одна статья, выложенная пять раз одним издателем, смягчения не даёт."""
+    papers = [doc(f"Security architecture of the AI-native fintech {i}", source_type=PUBLICATION,
+                  source_name="OpenAlex · Zenodo", trust_level=1, published="2026-08-29",
+                  url=f"https://example.org/z{i}") for i in range(5)]
+    reason = stage2.exclusion_reason("continuous coherence security", prediction(0.89), {},
+                                     papers, name_stats={"doc_n": 3, "doc_pub": 3, "pool": 300},
+                                     today=date(2026, 9, 18))
+    assert reason and reason.startswith("единичная научная работа")
+
+
+def test_mature_term_with_fresh_search_results_is_not_softened(doc, prediction):
+    """Свежи только результаты поиска, а термин науке известен шесть лет."""
+    feats = {"openalex_total": 3.83, "openalex_first_age": 6.0}
+    reason = stage2.exclusion_reason("facial biometrics in mfa", prediction(0.91), feats,
+                                     _papers(doc, 5), name_stats={"doc_n": 3, "doc_pub": 3, "pool": 300},
+                                     today=date(2026, 9, 18))
+    assert reason and reason.startswith("единичная научная работа")
+
+
+def test_old_papers_are_not_softened(doc, prediction):
+    """Публикации старше 18 месяцев — по-прежнему «тема статьи»."""
+    reason = stage2.exclusion_reason("tactile sensing skin", prediction(0.95), {},
+                                     _papers(doc, 3, published="2024-01-01"),
+                                     name_stats={"doc_n": 3, "doc_pub": 3, "pool": 300},
+                                     today=date(2026, 9, 18))
+    assert reason and reason.startswith("единичная научная работа")
+
+
+def test_low_probability_is_not_softened(doc, prediction):
+    """Смягчение работает только при высокой вероятности модели."""
+    reason = stage2.exclusion_reason("tactile sensing skin", prediction(0.4, label=0), {},
+                                     _papers(doc, 3), name_stats={"doc_n": 3, "doc_pub": 3, "pool": 300},
+                                     today=date(2026, 9, 18))
+    assert reason and reason.startswith("единичная научная работа")
+
+
+# --------------------------------------------------------------------------
+# 11. Направление, ТОП без двойников и практические подтверждения
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("name, topic, belongs", [
+    ("humanoid robots", {"robotics"}, True),            # робот в запросе о робототехнике
+    ("space robotics", {"robotics"}, True),
+    ("drone swarm defence", {"robotics"}, False),       # слова направления в имени нет
+    ("autonomous driving", {"robotics"}, False),
+    ("deepfake detection", {"fintech", "innovations"}, False),
+    # Слова-обёртки направления в расчёт не идут, иначе вердикт снимался бы у всех.
+    ("quantum proofing", {"fintech", "innovations"}, False),
+])
+def test_belongs_to_topic(name, topic, belongs):
+    assert stage2.belongs_to_topic(name, topic) is belongs
+
+
+def test_select_top_moves_narrower_twin_out_of_the_top():
+    """Одно понятие не занимает два места в ТОП: уточнение уходит в конец."""
+    rows = [{"name_en": "swarm robotics", "rank_score": 0.9},
+            {"name_en": "agricultural swarm robotics", "rank_score": 0.8},
+            {"name_en": "robot foundation model", "rank_score": 0.7}]
+
+    top = stage2.select_top(rows, top=2, area_words={"robotics"})
+
+    assert [r["name_en"] for r in top] == ["swarm robotics", "robot foundation model"]
+    assert rows[1]["duplicate_of"] == "swarm robotics"
+    assert "то же понятие" in rows[1]["rank_penalty"]
+
+
+def test_select_top_takes_the_twin_when_there_is_nothing_else():
+    """Если позиций не хватает, уточнение всё-таки попадает в ТОП — с пометкой."""
+    rows = [{"name_en": "swarm robotics", "rank_score": 0.9},
+            {"name_en": "agricultural swarm robotics", "rank_score": 0.8}]
+    top = stage2.select_top(rows, top=15, area_words={"robotics"})
+    assert [r["name_en"] for r in top] == ["swarm robotics", "agricultural swarm robotics"]
+    assert top[1]["duplicate_of"] == "swarm robotics"
+
+
+def test_merge_similar_glues_swarm_robotics_and_robot_swarms():
+    """«swarm robotics» и «robot swarms» — одно понятие: основа слова направления
+    считается так же, как основа слова имени."""
+    cands = [{"name_en": "swarm robotics", "docs": [0]},
+             {"name_en": "robot swarms", "docs": [1]},
+             {"name_en": "collaborative robots", "docs": [2]},
+             {"name_en": "collaborative robotics", "docs": [3]}]
+    merged = stage2.merge_similar(cands, {"robotics", "robots"})
+    assert len(merged) == 2
+    assert sorted(merged[0]["docs"]) == [0, 1] and sorted(merged[1]["docs"]) == [2, 3]
+    assert merged[0]["aliases"] == ["swarm robotics"]      # длинный вариант — в синонимы
+    assert merged[1]["aliases"] == ["collaborative robotics"]
+
+
+def test_merge_similar_keeps_umbrella_term_apart_from_its_specialisation():
+    """«stablecoins» не поглощает «stablecoin settlement rails»: зрелое имя
+    не должно вытеснять настоящий сигнал (уточнения разбираются по документам)."""
+    merged = stage2.merge_similar([{"name_en": "stablecoins", "docs": [0]},
+                                   {"name_en": "stablecoin settlement rails", "docs": [1]}],
+                                  {"fintech"})
+    assert [c["name_en"] for c in merged] == ["stablecoins", "stablecoin settlement rails"]
+
+
+# --------------------------------------------------------------------------
+# 12. Наследование зрелости
+# --------------------------------------------------------------------------
+
+
+def test_inherit_maturity_removes_child_of_mature_parent():
+    """«agricultural robotics» снята как зрелая — «agricultural swarm robotics»
+    не занимает место в ТОП того же ответа."""
+    rows = [{"name_en": "agricultural robotics",
+             "exclusion_reason": "зрелая технология: статья в Википедии 19 лет, публикаций около 2879"},
+            {"name_en": "agricultural swarm robotics", "exclusion_reason": None},
+            {"name_en": "robot foundation model", "exclusion_reason": None}]
+    stats = {"agricultural swarm robotics": {"doc_n": 1, "doc_pub": 1},
+             "robot foundation model": {"doc_n": 1, "doc_pub": 1}}
+
+    assert stage2.inherit_maturity(rows, stats, {"robotics"}) == 1
+
+    assert rows[1]["exclusion_reason"].startswith("уточнение зрелой технологии «agricultural robotics»")
+    assert rows[2]["exclusion_reason"] is None        # другое понятие — не трогаем
+
+
+def test_inherit_maturity_spares_child_with_its_own_documents():
+    """Уточнения зрелых понятий бывают настоящими сигналами: «stablecoins»
+    зрелые, а «stablecoin settlement rails» — нет. Спасает документная ветка."""
+    rows = [{"name_en": "stablecoins",
+             "exclusion_reason": "зрелая технология: статья в Википедии 8 лет, публикаций около 4151"},
+            {"name_en": "stablecoin settlement rails", "exclusion_reason": None}]
+    stats = {"stablecoin settlement rails": {"doc_n": 4, "doc_pub": 3}}
+
+    assert stage2.inherit_maturity(rows, stats, {"fintech"}) == 0
+    assert rows[1]["exclusion_reason"] is None
+
+
+def test_inherit_maturity_ignores_non_maturity_reasons():
+    """Родитель снят как шум или как заголовок — наследовать нечего."""
+    rows = [{"name_en": "agricultural robotics",
+             "exclusion_reason": "шум: не технология, а область применения"},
+            {"name_en": "agricultural swarm robotics", "exclusion_reason": None}]
+    assert stage2.inherit_maturity(rows, {"agricultural swarm robotics": {"doc_n": 0}}, {"robotics"}) == 0
+    assert rows[1]["exclusion_reason"] is None
+
+
+# --------------------------------------------------------------------------
+# 13. Практические подтверждения и реестр источников
+# --------------------------------------------------------------------------
+
+
+def test_yandex_is_registered_as_evidence_source():
+    """Поиск Яндекса — источник подтверждений; реестр пропускает недоступные."""
+    assert "yandex" in stage2.EVIDENCE
+    assert "yandex" in stage2.NEWSY
+
+
+def test_evidence_works_without_the_yandex_connector(doc, list_source):
+    """Пока коннектора нет, ключ просто не встречается в реестре источников."""
+    base = [doc("Stripe launches agentic payments")]
+    news = list_source([doc("Visa pilots agentic payments")])
+    out = stage2.evidence_for({"news": news}, "agentic payments", base, use_cache=False)
+    assert len(out) == 2
+
+
+def test_evidence_uses_the_yandex_connector_when_it_is_registered(doc, list_source):
+    """Когда коннектор появится, подтверждения из него попадут в карточку."""
+    base = [doc("Stripe launches agentic payments")]
+    ya = list_source([doc("Банк тестирует agentic payments", language="ru",
+                          source_name="Яндекс · vedomosti.ru")])
+    out = stage2.evidence_for({"yandex": ya}, "agentic payments", base, use_cache=False)
+    assert [d.source_name for d in out] == ["RSS · Тестовое СМИ", "Яндекс · vedomosti.ru"]
+
+
+def _row(name, docs, probability=0.9, score=5):
+    return {"name_en": name, "probability": probability, "score": score,
+            "documents": docs, "features": {"openalex_total": 7.0}}
+
+
+def test_rank_penalty_for_position_without_practical_evidence(doc):
+    """Позиция ТОП не может опираться только на научные статьи и отчёты."""
+    papers = [doc(f"Статья {i}", source_type=PUBLICATION, source_name=f"OpenAlex · Журнал {i}",
+                  trust_level=1, url=f"https://example.org/p{i}").to_dict() for i in range(4)]
+    report = [doc("Отчёт McKinsey", source_type=REPORT,
+                  source_name="Аналитические отчёты · McKinsey", trust_level=1).to_dict()]
+    paper_row = _row("mqtt enabled iot architecture", papers + report)
+    market = [doc("Стартап привлёк раунд").to_dict(), doc("Вендор запустил продукт").to_dict()]
+    market_row = _row("agentic commerce", market)
+
+    stage2.rank_included([paper_row, market_row], {})
+
+    assert "нет практических подтверждений" in paper_row["rank_penalty"]
+    assert "подтверждения преимущественно научные" in paper_row["rank_penalty"]
+    assert market_row.get("rank_penalty") is None
+    # Понижение обязано вывести «бумажную» позицию из головы списка.
+    assert paper_row["rank_score"] < market_row["rank_score"]
+
+
+def test_report_alone_is_not_a_practical_confirmation(doc):
+    """Абзац отчёта совпадает почти с любым кандидатом направления и практикой
+    не считается, а новость — считается."""
+    papers = [doc(f"Статья {i}", source_type=PUBLICATION, source_name=f"OpenAlex · Журнал {i}",
+                  trust_level=1, url=f"https://example.org/p{i}").to_dict() for i in range(3)]
+    with_news = _row("robot foundation model", papers + [doc("Стартап привлёк раунд").to_dict()])
+    stage2.rank_included([with_news], {})
+    assert "нет практических подтверждений" not in (with_news.get("rank_penalty") or "")
+
+
+def test_rank_penalty_for_name_from_one_headline(doc):
+    """Правило C проверки названия понижает ранг, но не исключает."""
+    docs = [doc("Всё об оптических вычислениях").to_dict(), doc("Стартап привлёк раунд").to_dict()]
+    row = _row("all optical edge computing", docs)
+    stage2.rank_included([row], {"all optical edge computing":
+                                 {"doc_n": 1, "doc_pub": 1, "solo_head": True, "pool": 300}})
+    assert row["rank_penalty"] == "имя встречается только в шапке одного документа"
+    assert row["rank_score"] < _row("x", docs)["probability"]      # ранг действительно понижен
+
+
+def test_select_top_ignores_names_without_a_core():
+    """Имя из одних слов направления даёт пустое ядро — оно не «родитель» всем."""
+    rows = [{"name_en": "robotics", "rank_score": 0.9},
+            {"name_en": "robot foundation model", "rank_score": 0.8},
+            {"name_en": "swarm robotics", "rank_score": 0.7}]
+    top = stage2.select_top(rows, top=15, area_words={"robotics"})
+    assert [r["name_en"] for r in top] == ["robotics", "robot foundation model", "swarm robotics"]
+    assert all("duplicate_of" not in r for r in rows)
+
+
+def test_index_sources_match_the_feature_set():
+    """Индексы проверки названия — ровно те источники, у которых есть фразовый ряд.
+
+    Если в `features.COUNT_SOURCES` добавится источник, пороги терминности
+    (NAME_IDX_*) придётся пересчитать: они сняты с распределения по восьми
+    индексам на 100 названиях организаторов. Тест — напоминание об этом.
+    """
+    from ws.features import COUNT_SOURCES
+    assert set(stage2.INDEX_SOURCES) == set(COUNT_SOURCES)

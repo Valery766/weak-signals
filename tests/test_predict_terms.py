@@ -227,38 +227,187 @@ def test_model_prompt_is_prompt_v3_byte_for_byte(ps):
     assert ps.TRANSLATE_SYSTEM == shipped.read_text(encoding="utf-8").strip()
 
 
-# --- CSV: колонка «Источник термина» ------------------------------------------
+# --- CSV: колонки «Источник термина» и «Источник признаков» -------------------
 
-def test_predictions_csv_has_term_source_column(ps, tmp_path, monkeypatch):
-    pos = json.loads((ROOT / "data/dataset/positives.jsonl").read_text().splitlines()[0])
-    inp = tmp_path / "in.jsonl"
-    inp.write_text("\n".join(json.dumps(d, ensure_ascii=False) for d in (
-        {"name": pos["name"], "area": pos["area"]},
-        {"name": "Совсем новая технология без перевода", "area": "Edge"},
-    )) + "\n")
-    out = tmp_path / "out.csv"
+def _positives(n: int | None = None) -> list[dict]:
+    rows = [json.loads(line) for line in (ROOT / "data/dataset/positives.jsonl").read_text().splitlines()
+            if line.strip()]
+    return rows[:n] if n else rows
 
-    class FakeExtractor:
-        sources: dict = {}
 
-        def extract_many(self, terms, workers=3, progress=None):
-            self.terms = list(terms)
-            return {t: {} for t in terms}
+def _write_input(path: Path, rows: list[dict]) -> Path:
+    path.write_text("\n".join(json.dumps(d, ensure_ascii=False) for d in rows) + "\n", encoding="utf-8")
+    return path
 
-    fake = FakeExtractor()
+
+class FakeExtractor:
+    """Двойник экстрактора: запоминает термины, которые дошли до источников."""
+
+    sources: dict = {}
+
+    def __init__(self, feats: dict | None = None, warn: str = ""):
+        self.terms: list[str] | None = None
+        self.feats = feats or {}
+        self.warn = warn      # сообщение, которое источник пишет в лог «ws»
+
+    def extract_many(self, terms, workers=3, progress=None):
+        import logging
+        self.terms = list(terms)
+        if self.warn:
+            logging.getLogger("ws.sources.openalex_src").warning(self.warn)
+        return {t: dict(self.feats) for t in terms}
+
+
+def _run(ps, monkeypatch, inp: Path, out: Path, *flags, extractor=None, llm=None):
+    """Прогон scripts/predict_stage1.py без сети; возвращает (строки csv, экстрактор)."""
     import ws.sources.registry as registry
-    monkeypatch.setattr(registry, "build_extractor", lambda *a, **k: fake)
-    monkeypatch.setattr(ps, "LLM", lambda: FakeLLM(available=False))
-    monkeypatch.setattr(sys, "argv", ["predict_stage1.py", str(inp), "--out", str(out), "--no-evidence"])
-
+    ex = extractor if extractor is not None else FakeExtractor()
+    monkeypatch.setattr(registry, "build_extractor", lambda *a, **k: ex)
+    monkeypatch.setattr(ps, "LLM", lambda: llm if llm is not None else FakeLLM(available=False))
+    monkeypatch.setattr(sys, "argv", ["predict_stage1.py", str(inp), "--out", str(out), *flags])
     ps.main()
-
     with out.open(newline="") as fh:
-        rows = list(csv.DictReader(fh))
+        return list(csv.DictReader(fh)), ex
+
+
+def test_predictions_csv_has_term_and_features_source_columns(ps, tmp_path, monkeypatch):
+    pos = _positives(1)[0]
+    inp = _write_input(tmp_path / "in.jsonl", [{"name": pos["name"], "area": pos["area"]},
+                                               {"name": "Совсем новая технология без перевода", "area": "Edge"}])
+
+    rows, ex = _run(ps, monkeypatch, inp, tmp_path / "out.csv", "--no-evidence")
+
     assert [r["Источник термина"] for r in rows] == [ps.SOURCE_DICTIONARY, ps.SOURCE_NONE]
+    assert [r["Источник признаков"] for r in rows] == [ps.FEATURES_REPO, ""]
     assert rows[0]["Поисковый термин"] == pos["query_en"] and rows[0]["P(слабый сигнал)"]
     assert rows[1]["Поисковый термин"] == "" and rows[1]["Вердикт"].startswith("не определён")
-    assert fake.terms == [pos["query_en"]], "строка без термина не уходит в источники"
+    assert ex.terms is None, "известное название и строка без термина в источники не ходят"
+
+
+def test_known_names_are_checked_without_network_and_keys(ps, tmp_path, monkeypatch):
+    """Главное обещание README: проверка названий организаторов идёт офлайн.
+
+    Признаки берутся из поставки (`data/features/stage1.jsonl`) по id, который
+    словарь терминов хранит рядом с самим термином, поэтому вероятности
+    совпадают с моделью до знака, а экстрактор не создаётся вовсе (сеть в
+    тестах запрещена conftest.no_network — любой выход в неё покраснеет).
+    """
+    from ws.model import Stage1Model
+
+    pos = _positives(20)
+    inp = _write_input(tmp_path / "in.jsonl", [{"name": r["name"], "area": r["area"]} for r in pos])
+
+    def no_extractor(*a, **k):
+        raise AssertionError("экстрактор не должен строиться: все признаки есть в репозитории")
+
+    import ws.sources.registry as registry
+    monkeypatch.setattr(registry, "build_extractor", no_extractor)
+    monkeypatch.setattr(ps, "LLM", lambda: FakeLLM(available=False))
+    monkeypatch.setattr(sys, "argv", ["predict_stage1.py", str(inp), "--out", str(tmp_path / "o.csv"),
+                                      "--no-evidence"])
+    ps.main()
+
+    with (tmp_path / "o.csv").open(newline="") as fh:
+        rows = list(csv.DictReader(fh))
+    repo = ps.load_repo_features()
+    model = Stage1Model.load()
+    assert {r["Источник признаков"] for r in rows} == {ps.FEATURES_REPO}
+    for row, r in zip(rows, pos):
+        assert row["Поисковый термин"] == r["query_en"]
+        assert row["P(слабый сигнал)"] == f"{model.predict(repo[r['id']]).probability:.3f}"
+        assert row["Подтверждений"] == "", "подтверждения офлайн не ищутся — колонка пустая"
+
+
+def test_offline_run_reproduces_the_organizers_check(ps, tmp_path, monkeypatch):
+    """100 названий организаторов без сети и ключей: 96 «слабых сигналов».
+
+    Это ровно то число, которое стоит в README и docs/model-report.md. Раньше
+    оно держалось на прогретом кэше источников: на чистой машине без бюджета
+    OpenAlex научные ряды обнулялись и вердикты переворачивались.
+
+    Было 99 из 100 — до 18.09.2026, пока модели подавались новостные признаки.
+    Они работали как метка класса (новости нашлись у 1 позитива из 100 и у 36
+    негативов из 156), и одна свежая заметка уводила под порог половину
+    сигналов; три сигнала — цена за то, что вердикт больше не зависит от ленты
+    (`docs/model-report.md`, раздел «Устойчивость к свежей новости»).
+    """
+    pos = _positives()
+    inp = _write_input(tmp_path / "in.jsonl", [{"name": r["name"], "area": r["area"]} for r in pos])
+
+    import ws.sources.registry as registry
+    monkeypatch.setattr(registry, "build_extractor",
+                        lambda *a, **k: pytest.fail("прогон вышел за пределы репозитория"))
+    monkeypatch.setattr(ps, "LLM", lambda: FakeLLM(available=False))
+    monkeypatch.setattr(sys, "argv", ["predict_stage1.py", str(inp), "--out", str(tmp_path / "o.csv"),
+                                      "--no-evidence"])
+    ps.main()
+
+    with (tmp_path / "o.csv").open(newline="") as fh:
+        rows = list(csv.DictReader(fh))
+    assert len(rows) == 100
+    assert {r["Источник признаков"] for r in rows} == {ps.FEATURES_REPO}
+    found = sum(r["Вердикт"] == "слабый сигнал" for r in rows)
+    assert found >= 95, f"распознано {found} сигналов из 100 — ниже требования приёмки"
+    assert found == 96, "число в README и docs/model-report.md должно совпадать с прогоном"
+
+
+def test_recompute_features_goes_to_sources(ps, tmp_path, monkeypatch):
+    """--recompute-features возвращает прежнее поведение: считаем по источникам."""
+    pos = _positives(2)
+    inp = _write_input(tmp_path / "in.jsonl", [{"name": r["name"], "area": r["area"]} for r in pos])
+
+    rows, ex = _run(ps, monkeypatch, inp, tmp_path / "o.csv", "--no-evidence", "--recompute-features",
+                    extractor=FakeExtractor())
+
+    assert ex.terms == [r["query_en"] for r in pos]
+    assert {r["Источник признаков"] for r in rows} == {ps.FEATURES_LIVE}
+
+
+def test_name_outside_the_dictionary_is_computed(ps, tmp_path, monkeypatch):
+    """Неизвестное название считается по источникам и так и помечено."""
+    pos = _positives(1)[0]
+    inp = _write_input(tmp_path / "in.jsonl", [{"name": pos["name"], "area": pos["area"]},
+                                               {"name": "agentic payments", "area": "Финтех"}])
+
+    rows, ex = _run(ps, monkeypatch, inp, tmp_path / "o.csv", "--no-evidence")
+
+    assert ex.terms == ["agentic payments"], "в источники уходит только неизвестное название"
+    assert [r["Источник признаков"] for r in rows] == [ps.FEATURES_REPO, ps.FEATURES_LIVE]
+
+
+def test_computed_rows_are_marked_when_openalex_refused(ps, tmp_path, monkeypatch):
+    """Отказ OpenAlex виден не только в логе, но и в csv — по каждой строке расчёта."""
+    inp = _write_input(tmp_path / "in.jsonl", [{"name": "agentic payments", "area": "Финтех"}])
+    ex = FakeExtractor(warn="OpenAlex ряд «agentic payments»: OpenAlex /works не ответил: "
+                            "HTTP 429 «Insufficient budget» — исчерпан бюджет ключа")
+
+    rows, _ = _run(ps, monkeypatch, inp, tmp_path / "o.csv", "--no-evidence", extractor=ex)
+
+    assert rows[0]["Источник признаков"] == ps.FEATURES_LIVE_DEGRADED
+
+
+def test_dictionary_off_means_features_are_computed_too(ps, tmp_path, monkeypatch):
+    """--no-terms-cache отключает и словарь, и признаки из поставки: всё заново."""
+    pos = _positives(1)[0]
+    inp = _write_input(tmp_path / "in.jsonl", [{"name": pos["name"], "area": pos["area"]}])
+    llm = FakeLLM([{"name": pos["name"], "query_en": pos["query_en"]}])
+
+    rows, ex = _run(ps, monkeypatch, inp, tmp_path / "o.csv", "--no-evidence", "--no-terms-cache", llm=llm)
+
+    assert ex.terms == [pos["query_en"]]
+    assert rows[0]["Источник признаков"] == ps.FEATURES_LIVE
+
+
+def test_repo_features_cover_every_dictionary_name(ps):
+    """Словарь и признаки — одна поставка: у каждого названия есть свой вектор."""
+    terms, meta = ps.load_dictionary(ps.DICTIONARY_PATH)
+    ids = ps.load_dictionary_ids(meta)
+    repo = ps.load_repo_features()
+
+    assert len(ids) == len(terms) == 256
+    assert all(rid in repo for rid in ids.values())
+    model_features = len(__import__("ws.features", fromlist=["feature_names"]).feature_names())
+    assert all(len(repo[rid]) >= model_features for rid in ids.values())
 
 
 def test_dictionary_is_ignored_with_other_prompt(ps, tmp_path, monkeypatch):
@@ -309,11 +458,26 @@ def test_refusal_watch_counts_only_openalex_failures():
     ps = _load_predict()
     w = ps.RefusalWatch()
     w.emit(_record("ws.sources.openalex_src", "OpenAlex ряд «foo»: OpenAlex /works не ответил: HTTP 429"))
-    w.emit(_record("ws.openalex", "OpenAlex: бюджет ключа исчерпан (сброс через 3600 с) — перехожу в анонимный пул"))
     w.emit(_record("ws.sources.arxiv", "arXiv: ряд по «foo» берём через OpenAlex"))
     w.emit(_record("ws.sources.gnews", "Google News «foo» (en): Server error '503 Service Unavailable'"))
     assert w.count == 1
     assert "не ответил" in w.last
+
+
+def test_refusal_watch_hears_unavailability_and_direct_openalex_url():
+    """Две записи, которые раньше проходили мимо счётчика.
+
+    Коннектор arXiv ходит в индекс OpenAlex прямым адресом, и в логе остаётся
+    строчная «api.openalex.org … не ответил», а клиент теперь вместо отката в
+    анонимный пул пишет «OpenAlex недоступен» — оба случая означают, что
+    научных рядов в этом прогоне нет.
+    """
+    ps = _load_predict()
+    w = ps.RefusalWatch()
+    w.emit(_record("ws.sources.arxiv", "https://api.openalex.org/works не ответил (HTTP 429)"))
+    w.emit(_record("ws.openalex", "OpenAlex недоступен: HTTP 429 «Insufficient budget» — "
+                                  "исчерпан бюджет ключа OPENALEX_API_KEY"))
+    assert w.count == 2
 
 
 def test_refusal_watch_hears_child_loggers():

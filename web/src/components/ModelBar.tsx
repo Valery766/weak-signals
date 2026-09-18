@@ -1,8 +1,21 @@
 import { useState } from 'react';
-import type { ModelLogEntry } from '../types';
+import { ruNumber } from '../format';
+import type { ClassifierInfo, ModelLogEntry } from '../types';
 
-/** Плашка «Модель: …» с раскрывающимся логом вызовов LLM. */
-export function ModelBar({ model, log }: { model?: string; log?: ModelLogEntry[] }) {
+/**
+ * Плашка «Модель: …» с раскрывающимся логом вызовов LLM. Рядом — классификатор,
+ * которым считались кандидаты этого запроса: жюри должно видеть не только
+ * генеративную модель карточек, но и модель, принявшую решение.
+ */
+export function ModelBar({
+  model,
+  log,
+  classifier,
+}: {
+  model?: string;
+  log?: ModelLogEntry[];
+  classifier?: ClassifierInfo;
+}) {
   const [open, setOpen] = useState(false);
   const entries = log ?? [];
   const tokensIn = entries.reduce((s, e) => s + (e.tokens_in ?? 0), 0);
@@ -13,7 +26,7 @@ export function ModelBar({ model, log }: { model?: string; log?: ModelLogEntry[]
     <div className="modelbar">
       <div className="modelbar__head">
         <span>
-          Модель: <b>{model || 'не указана'}</b>
+          Модель карточек: <b>{model || 'не указана'}</b>
         </span>
         {entries.length > 0 && (
           <>
@@ -28,6 +41,35 @@ export function ModelBar({ model, log }: { model?: string; log?: ModelLogEntry[]
           </>
         )}
       </div>
+      {classifier?.name && (
+        <div className="modelbar__head" style={{ marginTop: 6 }}>
+          <span>
+            Кандидатов классифицировал: <b>{classifier.name}</b>
+          </span>
+          {classifier.threshold !== undefined && (
+            <>
+              <span className="modelbar__sep">·</span>
+              <span className="muted">порог {ruNumber(classifier.threshold)}</span>
+            </>
+          )}
+          {classifier.scored !== undefined && (
+            <>
+              <span className="modelbar__sep">·</span>
+              <span className="muted">
+                оценено кандидатов: {classifier.scored}
+                {classifier.labelled_signal !== undefined && `, из них слабый сигнал: ${classifier.labelled_signal}`}
+              </span>
+            </>
+          )}
+          {classifier.fallback && <span className="tag-bad">откат: рабочей модели не было</span>}
+          {classifier.file && (
+            <>
+              <span className="modelbar__sep">·</span>
+              <span className="muted" style={{ fontFamily: 'var(--mono)', fontSize: 12 }}>{classifier.file}</span>
+            </>
+          )}
+        </div>
+      )}
       {open && entries.length > 0 && (
         <div className="table-wrap" style={{ marginTop: 10 }}>
           <table className="grid">

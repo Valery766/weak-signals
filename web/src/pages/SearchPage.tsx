@@ -134,7 +134,7 @@ export function SearchPage() {
           </div>
 
           <StatsBar stats={result.stats} />
-          <ModelBar model={result.model} log={result.model_log} />
+          <ModelBar model={result.model} log={result.model_log} classifier={result.stats?.classifier} />
 
           {result.parsed?.terms_en && result.parsed.terms_en.length > 0 && (
             <p className="muted" style={{ fontSize: 13, marginTop: 10 }}>

@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { getJob } from '../api';
+import { CardBlocks, SignalFacts } from '../components/CardBlocks';
 import { DocumentsTable } from '../components/DocumentsTable';
+import { ExcludedTable } from '../components/ExcludedTable';
 import { Predictors } from '../components/Predictors';
-import { scoreHint } from '../components/TrendCard';
-import { percent, ruDateTime, seconds } from '../format';
+import { ruDateTime, ruNumber, seconds } from '../format';
 import { useJobContext } from '../JobContext';
 import { loadLast } from '../session';
 import type { QueryResult } from '../types';
@@ -88,7 +89,14 @@ export function ReportPage() {
         <div className="report__meta">
           <span>Дата: {ruDateTime(when)}</span>
           {result.parsed?.area && <span>Область: {result.parsed.area}</span>}
-          <span>Модель: {result.model ?? '—'}</span>
+          <span>Модель карточек: {result.model ?? '—'}</span>
+          {stats?.classifier?.name && (
+            <span>
+              Классификатор: {stats.classifier.name}
+              {stats.classifier.threshold !== undefined && <>, порог {ruNumber(stats.classifier.threshold)}</>}
+              {stats.classifier.fallback && <> (откат: рабочей модели не было)</>}
+            </span>
+          )}
           <span>Идентификатор запроса: {jobId}</span>
         </div>
       </header>
@@ -136,44 +144,10 @@ export function ReportPage() {
             </div>
           </div>
 
-          <div className="report-facts">
-            <span className="pill">
-              Балл: {t.score} / 7 — {scoreHint(t)}
-            </span>
-            <span className="pill">Вероятность слабого сигнала: {percent(t.probability)}</span>
-            <span className="pill">Документов-подтверждений: {t.documents?.length ?? 0}</span>
-          </div>
+          <SignalFacts trend={t} />
 
-          {t.card?.description && (
-            <div className="block">
-              <h4>Описание</h4>
-              <p>{t.card.description}</p>
-            </div>
-          )}
-          {t.card?.advantage && (
-            <div className="block">
-              <h4>Потенциальное преимущество</h4>
-              <p>{t.card.advantage}</p>
-            </div>
-          )}
-          {t.card?.case && (
-            <div className="block">
-              <h4>Кейс</h4>
-              <p>{t.card.case}</p>
-            </div>
-          )}
-          {t.card?.explanation && (
-            <div className="block block--why">
-              <h4>Почему это слабый сигнал</h4>
-              <p>{t.card.explanation}</p>
-            </div>
-          )}
-          {t.card?.reports_assessment && (
-            <div className="block">
-              <h4>Оценки в аналитических отчётах</h4>
-              <p>{t.card.reports_assessment}</p>
-            </div>
-          )}
+          {/* Текст карточки — тот же компонент, что и на странице поиска. */}
+          <CardBlocks trend={t} />
 
           <div className="block">
             <h4>Ключевые предикторы</h4>
@@ -193,31 +167,7 @@ export function ReportPage() {
           <p className="muted" style={{ fontSize: 13, marginTop: 6 }}>
             Кандидаты, проверенные сервисом и отсеянные с явной причиной.
           </p>
-          <div className="table-wrap" style={{ marginTop: 10 }}>
-            <table className="grid">
-              <thead>
-                <tr>
-                  <th>Технология</th>
-                  <th className="num">Вероятность</th>
-                  <th className="num">Балл</th>
-                  <th>Причина исключения</th>
-                </tr>
-              </thead>
-              <tbody>
-                {result.excluded.map((it, i) => (
-                  <tr key={it.name_en + i}>
-                    <td>
-                      <div style={{ fontWeight: 600 }}>{it.name_ru}</div>
-                      <div className="card__name-en">{it.name_en}</div>
-                    </td>
-                    <td className="num">{percent(it.probability)}</td>
-                    <td className="num">{it.score} / 7</td>
-                    <td className="reason">{it.exclusion_reason}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <ExcludedTable items={result.excluded} />
         </section>
       )}
     </div>

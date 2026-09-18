@@ -9,6 +9,22 @@
                                                 [--model data/model/stage1.joblib]
                                                 [--prompt data/model/translate_prompt.txt]
                                                 [--no-terms-cache] [--no-evidence]
+                                                [--recompute-features]
+
+Признаки берутся так:
+
+1. **Из репозитория** (`data/features/stage1.jsonl`), если название есть в
+   словаре `data/dataset/query_terms.json`: у словаря рядом с терминами лежат
+   идентификаторы строк датасета (`ids`), и по ним находится ровно тот вектор
+   признаков, на котором обучена модель. Для 100 названий организаторов это
+   значит, что проверка идёт без сети и без ключей и повторяется до третьего
+   знака в любой день, чей бы ни был бюджет OpenAlex.
+2. **Расчётом по источникам** — для всего остального. `--recompute-features`
+   заставляет считать по источникам даже известные названия (так проверяется,
+   что репозиторные признаки всё ещё воспроизводятся живыми источниками).
+
+Источник признаков каждой строки пишется в колонку «Источник признаков»
+(«репозиторий» / «расчёт»), чтобы по csv было видно, что именно проверялось.
 
 Модель признаков не понимает русского описания: признаки — ряды упоминаний
 по английскому поисковому термину. Термин берётся так:
@@ -65,6 +81,8 @@ from ws.model import Stage1Model  # noqa: E402
 # как при построении обучающих терминов, иначе не совпадёт ключ кэша LLM.
 PROMPT_PATH = ROOT / "data" / "model" / "translate_prompt.txt"
 DICTIONARY_PATH = ROOT / "data" / "dataset" / "query_terms.json"
+# Признаки обучающей выборки: те же векторы, на которых обучена модель.
+FEATURES_PATH = ROOT / "data" / "features" / "stage1.jsonl"
 BATCH = 25
 MAX_TOKENS = 2500
 
@@ -73,6 +91,11 @@ SOURCE_LLM = "YandexGPT"
 SOURCE_LLM_RETRY = "YandexGPT (повтор)"
 SOURCE_NAME_EN = "откат: английское название"
 SOURCE_NONE = "термин не получен"
+
+# Откуда взялись признаки строки — колонка «Источник признаков».
+FEATURES_REPO = "репозиторий"
+FEATURES_LIVE = "расчёт"
+FEATURES_LIVE_DEGRADED = "расчёт (OpenAlex недоступен)"
 
 
 def load_prompt(path: Path | str | None = None) -> str:
@@ -127,6 +150,43 @@ def load_dictionary(path: Path | str = DICTIONARY_PATH) -> tuple[dict[str, str],
     terms = {normalize_name(k): str(v).strip() for k, v in body.items()
              if isinstance(v, str) and v.strip()}
     return terms, meta
+
+
+def load_dictionary_ids(meta: dict) -> dict[str, str]:
+    """Метаданные словаря → {нормализованное название: id строки датасета}.
+
+    Словарь терминов и признаки обучающей выборки — две половины одной
+    поставки: `ids` связывает название с `id` строки `data/features/stage1.jsonl`.
+    """
+    ids = meta.get("ids")
+    if not isinstance(ids, dict):
+        return {}
+    return {normalize_name(k): str(v) for k, v in ids.items() if isinstance(v, str) and v.strip()}
+
+
+def load_repo_features(path: Path | str = FEATURES_PATH) -> dict[str, dict]:
+    """Готовые признаки обучающей выборки: {id: {признак: значение}}.
+
+    Файла нет или он битый — возвращаем пусто: признаки просто посчитаются по
+    источникам, как раньше. Ронять проверку из-за этого нельзя.
+    """
+    out: dict[str, dict] = {}
+    try:
+        text = Path(path).read_text(encoding="utf-8")
+    except OSError:
+        return out
+    for line in text.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            row = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        rid, feats = row.get("id"), row.get("features")
+        if isinstance(rid, str) and isinstance(feats, dict) and feats:
+            out[rid] = {k: float(v) for k, v in feats.items() if isinstance(v, (int, float))}
+    return out
 
 
 def read_rows(path: Path, name_col: str | None, area_col: str | None) -> list[dict]:
@@ -336,6 +396,12 @@ class RefusalWatch(logging.Handler):
     «технология нигде не встречается», и сигнал получает вердикт «не слабый».
     Ответы из дискового кэша отказов не порождают, поэтому ложных тревог на
     прогретой машине нет.
+
+    Ищем без учёта регистра: коннектор arXiv ходит в индекс OpenAlex по
+    прямому адресу, и в логе остаётся «https://api.openalex.org/works не
+    ответил (HTTP 429)» — раньше такой отказ не считался вовсе. Штатное
+    сообщение о запасном пути arXiv тревогой не считается: в нём нет ни
+    «не ответил», ни кода ошибки.
     """
 
     def __init__(self) -> None:
@@ -345,7 +411,8 @@ class RefusalWatch(logging.Handler):
 
     def emit(self, record: logging.LogRecord) -> None:
         msg = record.getMessage()
-        if "OpenAlex" in msg and ("не ответил" in msg or "429" in msg):
+        low = msg.lower()
+        if "openalex" in low and ("не ответил" in low or "429" in low or "недоступен" in low):
             self.count += 1
             self.last = msg[:200]
 
@@ -381,8 +448,12 @@ def main() -> None:
                     help="не брать термины из словаря data/dataset/query_terms.json: все названия переводит "
                          "YandexGPT (ответы при этом могут прийти из кэша LLM; WS_LLM_CACHE=0 — мимо кэша)")
     ap.add_argument("--no-evidence", action="store_true",
-                    help="не искать документы-подтверждения (быстрее; в колонке «Подтверждений» будут нули, "
-                         "стадия от этого не меняется — правило откалибровано на константу)")
+                    help="не искать документы-подтверждения (быстрее; колонка «Подтверждений» останется "
+                         "пустой, стадия от этого не меняется — правило откалибровано на константу)")
+    ap.add_argument("--recompute-features", action="store_true",
+                    help="считать признаки по источникам даже для названий из словаря "
+                         "(по умолчанию для них берутся готовые признаки data/features/stage1.jsonl — "
+                         "те же, на которых обучена модель: проверка идёт без сети и без ключей)")
     args = ap.parse_args()
 
     from ws.sources.registry import build_extractor
@@ -397,6 +468,7 @@ def main() -> None:
     print(f"промпт перевода: {args.prompt or PROMPT_PATH.relative_to(ROOT)} (sha256 {sha[:12]})")
 
     dictionary: dict[str, str] | None = None
+    known_ids: dict[str, str] = {}
     if args.no_terms_cache:
         print("словарь терминов отключён (--no-terms-cache)")
     elif DICTIONARY_PATH.exists():
@@ -405,6 +477,7 @@ def main() -> None:
             print("словарь терминов построен по другому промпту — не используется")
             dictionary = None
         else:
+            known_ids = load_dictionary_ids(meta)
             print(f"словарь терминов: {DICTIONARY_PATH.relative_to(ROOT)} ({len(dictionary)} назв.)")
 
     llm = LLM()
@@ -423,32 +496,65 @@ def main() -> None:
 
     model = Stage1Model.load(Path(args.model)) if args.model else Stage1Model.load()
     print(f"модель: {args.model or 'data/model/stage1.joblib'} (порог {model.threshold:.2f})")
-    ex = build_extractor()
-    terms = list(dict.fromkeys(q.term for q in resolved.values() if q.term))
-    # Пустой научный ряд сам по себе — не улика: у 31 % позитивов обучающей
-    # выборки публикаций действительно нет, а прогретый кэш отдаёт ряды и при
-    # мёртвом источнике. Улика — именно отказ запроса во время этого прогона.
+
+    # Признаки известных названий берём из поставки: это ровно те векторы, на
+    # которых обучена модель, поэтому проверка воспроизводится в любой день,
+    # без ключей и без интернета. Пересчёт по источникам — --recompute-features.
+    repo_features = {} if args.recompute_features else load_repo_features()
+    from_repo: dict[str, dict] = {}
+    if repo_features and known_ids:
+        for n in dict.fromkeys(names):
+            # Признаки подставляются только к термину из словаря: у термина от
+            # YandexGPT или отката ряды считались бы по другой строке.
+            if resolved[n].source != SOURCE_DICTIONARY:
+                continue
+            feats_row = repo_features.get(known_ids.get(normalize_name(n), ""))
+            if feats_row:
+                from_repo[n] = feats_row
+    if args.recompute_features:
+        print("признаки: пересчёт по источникам для всех строк (--recompute-features)")
+    elif from_repo:
+        print(f"признаки из репозитория: {len(from_repo)} назв. "
+              f"({FEATURES_PATH.relative_to(ROOT)}) — этим строкам не нужны ни ключи, ни интернет")
+
+    # Считаем по источникам только то, чего нет в поставке.
+    terms = list(dict.fromkeys(q.term for n, q in resolved.items() if q.term and n not in from_repo))
+    feats: dict[str, dict] = {}
     watch = RefusalWatch()
-    ws_log = logging.getLogger("ws")
-    ws_log.addHandler(watch)
-    try:
-        feats = ex.extract_many(terms, workers=3, progress=lambda m: print("  " + m))
-    finally:
-        ws_log.removeHandler(watch)
+    if terms:
+        print(f"считаю признаки по источникам: {len(terms)} терминов")
+        ex = build_extractor()
+        # Пустой научный ряд сам по себе — не улика: у 31 % позитивов обучающей
+        # выборки публикаций действительно нет, а прогретый кэш отдаёт ряды и при
+        # мёртвом источнике. Улика — именно отказ запроса во время этого прогона.
+        ws_log = logging.getLogger("ws")
+        ws_log.addHandler(watch)
+        try:
+            feats = ex.extract_many(terms, workers=3, progress=lambda m: print("  " + m))
+        finally:
+            ws_log.removeHandler(watch)
+    else:
+        ex = None
+        print("сеть не нужна: признаки всех строк взяты из репозитория")
     if watch.count:
         print(f"ВНИМАНИЕ: OpenAlex отказал {watch.count} раз ({watch.last}). Ряд arXiv по умолчанию "
               "тоже идёт через индекс OpenAlex, поэтому у затронутых строк обнулились обе группы "
               "научных признаков — а это два самых сильных положительных предиктора модели: "
               "вероятность занижается, и сигнал получает вердикт «не слабый». Чаще всего это "
               "исчерпанный бюджет ключа OPENALEX_API_KEY (HTTP 429 «Insufficient budget»); "
-              "проверьте ключ и повторите прогон — из кэша он пройдёт за секунды.")
+              "проверьте ключ и повторите прогон — из кэша он пройдёт за секунды. "
+              f"В csv такие строки помечены: «{FEATURES_LIVE_DEGRADED}».")
 
     # Стадия по методике организаторов считается по составу подтверждений
     # (новости о запуске/раунде, компании, код, патенты) — как в этапе 2.
     # Балл = стадия + тренд: организаторы подтвердили на Q&A 16.09, что
     # именно так считается балл в датасете.
+    # Подтверждения ищутся только для строк, которые и так считаются по сети:
+    # у строк с признаками из репозитория колонка «Подтверждений» пустая —
+    # «не искали». Стадию это не меняет (правило откалибровано на константу),
+    # а проверка остаётся полностью офлайновой.
     evidence: dict[str, list] = {}
-    if not args.no_evidence:
+    if terms and not args.no_evidence and ex is not None:
         print("  ищу подтверждения для оценки стадии")
         from concurrent.futures import ThreadPoolExecutor
 
@@ -464,19 +570,21 @@ def main() -> None:
 
     out = Path(args.out) if args.out else src.with_suffix(".predictions.csv")
     no_term = 0
+    live_source = FEATURES_LIVE_DEGRADED if watch.count else FEATURES_LIVE
     with out.open("w", newline="") as fh:
         w = csv.writer(fh)
-        w.writerow(["Технология", "Область", "Поисковый термин", "Источник термина", "P(слабый сигнал)",
-                    "Вердикт", "Стадия (1–4)", "Стадия", "Тренд (1–3)", "Тренд", "Балл (2–7)",
-                    "Подтверждений", "Ключевые предикторы"])
+        w.writerow(["Технология", "Область", "Поисковый термин", "Источник термина", "Источник признаков",
+                    "P(слабый сигнал)", "Вердикт", "Стадия (1–4)", "Стадия", "Тренд (1–3)", "Тренд",
+                    "Балл (2–7)", "Подтверждений", "Ключевые предикторы"])
         for r in rows:
             q = resolved[r["name"]]
             if not q.term:
                 no_term += 1
-                w.writerow([r["name"], r["area"], "", q.source, "", "не определён (нет поискового термина)",
-                            "", "", "", "", "", 0, ""])
+                w.writerow([r["name"], r["area"], "", q.source, "", "",
+                            "не определён (нет поискового термина)", "", "", "", "", "", "", ""])
                 continue
-            f = feats.get(q.term, {})
+            repo_f = from_repo.get(r["name"])
+            f = repo_f if repo_f is not None else feats.get(q.term, {})
             p = model.predict(f)
             docs = evidence.get(q.term, [])
             # Стадию всегда считает откалиброванное правило: у строки без
@@ -487,10 +595,12 @@ def main() -> None:
             stage = estimate_stage(docs, f)
             trend = estimate_trend(f)
             preds = "; ".join(f"{x['ru']} = {x['value']} ({x['contribution']:+.2f})" for x in p.predictors[:5])
-            w.writerow([r["name"], r["area"], q.term, q.source, f"{p.probability:.3f}",
+            w.writerow([r["name"], r["area"], q.term, q.source,
+                        FEATURES_REPO if repo_f is not None else live_source,
+                        f"{p.probability:.3f}",
                         "слабый сигнал" if p.label else "не слабый сигнал",
                         stage, STAGE_RU[stage], trend, TREND_RU[trend], stage + trend,
-                        len(docs), preds])
+                        len(docs) if q.term in evidence else "", preds])
     if no_term:
         print(f"ВНИМАНИЕ: без поискового термина {no_term} строк — вердикт «не определён»")
     print(f"готово: {out}")

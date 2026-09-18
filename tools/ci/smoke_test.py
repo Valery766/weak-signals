@@ -86,6 +86,66 @@ assert meta.get("prompt_sha256") == sha, ("словарь терминов по�
                                           f"{meta.get('prompt_sha256')} против {sha}")
 print(f"   {len(REQUIRED)} файлов на месте; словарь терминов и промпт — одна пара (sha256 {sha[:12]})")
 
+step("проверка организаторов без ключей и без интернета")
+# Обещание README: 100 названий организаторов проверяются офлайн. Держится оно
+# на том, что словарь терминов хранит id строки датасета, а признаки этой
+# строки лежат в data/features/stage1.jsonl. Порвётся связь — здесь и увидим,
+# а не на чужой машине без бюджета OpenAlex.
+import csv as _csv  # noqa: E402
+import importlib.util as _ilu  # noqa: E402
+import tempfile as _tmp  # noqa: E402
+
+feature_rows = [_json.loads(line) for line
+                in (ROOT / "data" / "features" / "stage1.jsonl").read_text().splitlines() if line.strip()]
+by_id = {r["id"]: r for r in feature_rows}
+ids = meta.get("ids") or {}
+assert ids, "в словаре терминов нет раздела ids — проверка организаторов пойдёт в сеть"
+no_features = sorted({i for i in ids.values() if i not in by_id})
+assert not no_features, f"нет признаков для {len(no_features)} названий словаря: {no_features[:5]}"
+
+stage1 = Stage1Model.load(ROOT / "data" / "model" / "stage1.joblib")
+positives = [_json.loads(line) for line
+             in (ROOT / "data" / "dataset" / "positives.jsonl").read_text().splitlines() if line.strip()]
+assert len(positives) == 100, f"позитивов в датасете {len(positives)}, ожидалось 100"
+
+spec = _ilu.spec_from_file_location("ws_predict_stage1_smoke", ROOT / "scripts" / "predict_stage1.py")
+predict = _ilu.module_from_spec(spec)
+sys.modules[spec.name] = predict   # dataclass внутри скрипта ищет свой модуль в sys.modules
+spec.loader.exec_module(predict)
+
+import ws.sources.registry as _registry  # noqa: E402
+
+_real_build = _registry.build_extractor
+
+
+def _no_network(*a, **k):
+    raise AssertionError("проверка организаторов полезла в источники: признаков в поставке не хватило")
+
+
+_registry.build_extractor = _no_network
+_argv = sys.argv
+try:
+    with _tmp.TemporaryDirectory() as tmp:
+        inp, out = Path(tmp) / "organizers.jsonl", Path(tmp) / "organizers.csv"
+        inp.write_text("\n".join(_json.dumps({"name": r["name"], "area": r.get("area", "")},
+                                             ensure_ascii=False) for r in positives) + "\n", encoding="utf-8")
+        sys.argv = ["predict_stage1.py", str(inp), "--out", str(out), "--no-evidence"]
+        predict.main()
+        with out.open(newline="") as fh:
+            csv_rows = list(_csv.DictReader(fh))
+finally:
+    _registry.build_extractor = _real_build
+    sys.argv = _argv
+
+sources = {r["Источник признаков"] for r in csv_rows}
+signals = sum(r["Вердикт"] == "слабый сигнал" for r in csv_rows)
+assert len(csv_rows) == 100, f"строк в csv {len(csv_rows)}, ожидалось 100"
+assert sources == {predict.FEATURES_REPO}, f"признаки взяты не из репозитория: {sources}"
+assert signals >= 96, (f"«слабых сигналов» {signals} из 100 — в README и docs/model-report.md стоит 96; "
+                       "либо сломалась поставка признаков, либо модель переобучена и числа надо обновить")
+print(f"   100 названий организаторов офлайн: «слабых сигналов» {signals}, "
+      f"признаки — {predict.FEATURES_REPO}, порог {stage1.threshold:.2f}")
+
 step("API без сети")
 from fastapi.testclient import TestClient  # noqa: E402
 
@@ -97,8 +157,11 @@ for path in ("/api/model", "/api/sources", "/"):
     assert r.status_code == 200, f"{path}: HTTP {r.status_code}"
     print(f"   {path}: 200, {len(r.content)} байт")
 mi = client.get("/api/model").json()
-for key in ("threshold", "coefficients", "models", "query_model"):
+for key in ("threshold", "coefficients", "models", "query_model", "classify_rule", "stage2_rule"):
     assert key in mi, f"/api/model: нет поля {key}"
+# Жюри перепроверяет имя из ТОП через /api/classify: там обязана считать та же
+# модель, что и кандидатов этапа 2, а правило перехода — быть названным вслух.
+assert "route" in mi["stage2_rule"], "/api/model: stage2_rule не объясняет, как повторить число из ТОП"
 for key in ("stage1", "stage2"):
     card = mi["models"][key]
     assert card["загружена"] and card["threshold"] is not None, f"/api/model: модель {key} не загружена"
@@ -119,7 +182,7 @@ step("здоровье сервиса")
 r = client.get("/api/health")
 assert r.status_code in (200, 503), f"/api/health: HTTP {r.status_code}"
 h = r.json()
-for key in ("status", "версия", "база", "модель", "llm", "задания", "настройки"):
+for key in ("status", "версия", "база", "модель", "источники", "llm", "задания", "настройки"):
     assert key in h, f"/api/health: нет поля {key}"
 assert h["база"]["доступна"], f"база недоступна: {h['база']['ошибка']}"
 assert h["модель"]["файл_есть"], "файла модели этапа 1 нет"

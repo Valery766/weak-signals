@@ -1,0 +1,651 @@
+[
+ {
+  "run": "area5-stage2model",
+  "name_en": "adaptive control architecture",
+  "name_ru": "Адаптивная архитектура управления",
+  "stage_ru": "пилот",
+  "trend_ru": "растёт",
+  "trend": 2,
+  "card": {
+   "description": "Адаптивная архитектура управления — это технология, которая позволяет системам автоматически подстраиваться под изменяющиеся условия и требования. Она обеспечивает более эффективное управление и повышает надёжность работы систем [1, 2, 4].",
+   "advantage": "Для банка адаптивная архитектура управления может обеспечить более эффективное управление рисками, повысить надёжность и устойчивость банковских систем к внешним воздействиям, а также улучшить качество обслуживания клиентов.",
+   "case": "В документе [1] описывается применение адаптивной архитектуры управления для компенсации уклонов и рельефа при автономной навигации в средиземноморских теплицах.",
+   "explanation": "Технология находится на ранней стадии развития, о чём свидетельствует небольшое количество упоминаний в источниках и отсутствие широкого обсуждения в аналитических отчётах. Это указывает на то, что адаптивная архитектура управления является слабым сигналом.",
+   "reports_assessment": ""
+  },
+  "documents": [
+   {
+    "title": "An Adaptive Control Architecture for Slope and Terrain Compensation in Autonomous Navigation in Mediterranean Greenhouses",
+    "snippet": "",
+    "source_name": "arXiv",
+    "source_type": "препринт",
+    "published": "2026-09-02",
+    "language": "en",
+    "trust_level": 1
+   },
+   {
+    "title": "Flight Envelope Protection for a Hypersonic Glide Vehicle Using Adaptive Safety-Critical Control",
+    "snippet": "",
+    "source_name": "arXiv",
+    "source_type": "препринт",
+    "published": "2026-07-26",
+    "language": "en",
+    "trust_level": 1
+   },
+   {
+    "title": "Digital Twin System for Multi-Scale Motion Prediction of Unmanned Underwater Vehicles",
+    "snippet": "Unmanned underwater vehicles (UUVs) play a pivotal role in marine applications such as resource exploration, maritime search and rescue. However, communication signal loss remains a critical bottleneck, constraining UUV ",
+    "source_name": "OpenAlex · Journal of Marine Science and Engineering",
+    "source_type": "публикация",
+    "published": "2026-03-17",
+    "language": "en",
+    "trust_level": 1
+   },
+   {
+    "title": "ADAPTIVE CONTROL ARCHITECTURE FOR ELECTRIC MACHINES",
+    "snippet": "",
+    "source_name": "EPO",
+    "source_type": "патент",
+    "published": "2006-05-17",
+    "language": "en",
+    "trust_level": 1
+   },
+   {
+    "title": "AI Index Report 2026",
+    "snippet": "A pilot trial in prostate cancer using adaptive therapy concluded in 2025 with significantly increased survival (Zhang et al., 2022). New trials extended the approach to breast cancer (Mayo Clinic phase II) and ovarian c",
+    "source_name": "Аналитические отчёты · Stanford HAI",
+    "source_type": "отчёт",
+    "published": "2026",
+    "language": "en",
+    "trust_level": 1
+   },
+   {
+    "title": "NIST AI 100-2 E2025. Adversarial Machine Learning: A Taxonomy and Terminology of Attacks and Mitigations",
+    "snippet": "NIST AI 100-2e2025 March 2025 to evaluate potential mitigations. This definition is more general and encompasses the no- tion of adaptive attacks in which knowledge of the mitigations applied to the model or the system i",
+    "source_name": "Аналитические отчёты · NIST",
+    "source_type": "отчёт",
+    "published": "2025-03",
+    "language": "en",
+    "trust_level": 1
+   }
+  ]
+ },
+ {
+  "run": "area5-stage2model",
+  "name_en": "ai powered robotics for scientific lab automation",
+  "name_ru": "Робототехника на базе ИИ для автоматизации научных лабораторий",
+  "stage_ru": "пилот",
+  "trend_ru": "растёт",
+  "trend": 2,
+  "card": {
+   "description": "Робототехника на базе искусственного интеллекта для автоматизации научных лабораторий позволяет автоматизировать ручную работу в лабораториях с помощью роботов, управляемых ИИ. Новым в этой технологии является возможность управления роботами с помощью естественного языка, что делает автоматизацию доступной для каждой лаборатории и каждого эксперимента [1].",
+   "advantage": "Потенциальное преимущество для банка заключается в возможности использования данной технологии для автоматизации процессов, требующих высокой точности и повторяемости, что может повысить эффективность и снизить затраты [1].",
+   "case": "Компания Zeon Systems разрабатывает системы на базе ИИ для автоматизации работы в научных лабораториях. Учёные могут просто описать свой эксперимент на обычном английском языке, а Zeon переведёт его в код и запустит на роботизированных манипуляторах [1].",
+   "explanation": "Это слабый сигнал, так как технология находится на стадии разработки и обсуждения в контексте научных лабораторий, и её применение в банковской сфере пока не очевидно [1].",
+   "reports_assessment": "Аналитические отчёты не содержат прямой оценки данной технологии, но упоминают интеграцию ИИ в промышленную среду через робототехнику [2]."
+  },
+  "documents": [
+   {
+    "title": "Zeon Systems",
+    "snippet": "AI-powered robotics for scientific lab automation.. We’re building AI-powered systems that automate manual work in scientific labs using robotics.\r\n\r\nScientists simply type their experiment in plain English. Zeon transla",
+    "source_name": "Y Combinator",
+    "source_type": "компания",
+    "published": "2025-01-01",
+    "language": "en",
+    "trust_level": 3
+   },
+   {
+    "title": "AI Index Report 2026",
+    "snippet": "227 4.5 Robot Deployments 4 ECONOMY | AI INDEX REPORT 2026 Physical automation through robotics represents one form of AI’s economic integration in industrial environments, particularly in production settings such as man",
+    "source_name": "Аналитические отчёты · Stanford HAI",
+    "source_type": "отчёт",
+    "published": "2026",
+    "language": "en",
+    "trust_level": 1
+   },
+   {
+    "title": "Top 10 Emerging Technologies of 2026",
+    "snippet": "Dubai Future Foundation’s 10 megatrends (2026) 1 Materials revolution – materials innovation reshaping industries, products and everyday consumption 2 Boundless multidimensional data – high- speed, high-volume, high-vari",
+    "source_name": "Аналитические отчёты · World Economic Forum",
+    "source_type": "отчёт",
+    "published": "2026",
+    "language": "en",
+    "trust_level": 1
+   }
+  ]
+ },
+ {
+  "run": "area5-stage2model",
+  "name_en": "autonomous agricultural robotics",
+  "name_ru": "автономная сельскохозяйственная робототехника",
+  "stage_ru": "пилот",
+  "trend_ru": "растёт",
+  "trend": 2,
+  "card": {
+   "description": "Автономная сельскохозяйственная робототехника представляет собой технологии, позволяющие автоматизировать процессы в сельском хозяйстве. Новым в этой области является разработка мультисенсорных систем для навигации и локализации роботов в сложных условиях [2][4].",
+   "advantage": "Внедрение таких технологий может повысить производительность сельского хозяйства и снизить затраты на рабочую силу, что потенциально увеличит прибыльность аграрного сектора [3].",
+   "case": "Проект DT-Loc использует цифровой двойник для локализации автономных роботов, занимающихся посадкой риса в условиях затопленных полей [4].",
+   "explanation": "Технология находится на стадии разработки и тестирования, что делает её слабым сигналом. Интерес к теме растёт, но широкое внедрение и экономическая оценка ещё не проведены [3].",
+   "reports_assessment": ""
+  },
+  "documents": [
+   {
+    "title": "The Navigation Problem at the Center of Autonomous Agricultural Robotics",
+    "snippet": "The Navigation Problem at the Center of Autonomous Agricultural Robotics &nbsp;&nbsp;",
+    "source_name": "Google News · Technology Org",
+    "source_type": "новость",
+    "published": "2026-07-21",
+    "language": "en",
+    "trust_level": 3
+   },
+   {
+    "title": "Multisensor Terrain Awareness for Safe and Sustainable Agricultural Robotics in Challenging Environments",
+    "snippet": "",
+    "source_name": "OpenAlex · Mechanisms and machine science",
+    "source_type": "публикация",
+    "published": "2026-09-15",
+    "language": "en",
+    "trust_level": 1
+   },
+   {
+    "title": "Impact of Agribots on Agricultural Productivity and Market Performance",
+    "snippet": "The present work focuses on the market and agricultural productivity effects of Agribots technology and the relationship between the adoption of this technology and the financial performance of the companies that manufac",
+    "source_name": "OpenAlex",
+    "source_type": "публикация",
+    "published": "2026-09-14",
+    "language": "en",
+    "trust_level": 1
+   },
+   {
+    "title": "Digital Twin-Based Localisation Framework for Autonomous Agricultural Robots: A Multi-Sensor Fusion and Bayesian Estimation Approach",
+    "snippet": "Autonomous rice transplanting helps alleviate workforce shortages and boost agricultural output. Wheel slippage, varied topography, changing environmental conditions, and sensor ambiguity make flooded paddy field localis",
+    "source_name": "OpenAlex · VFAST Transactions on Software Engineering",
+    "source_type": "публикация",
+    "published": "2026-08-29",
+    "language": "en",
+    "trust_level": 1
+   },
+   {
+    "title": "Design and Structure of Autonomous Farming Robot",
+    "snippet": "",
+    "source_name": "OpenAlex",
+    "source_type": "публикация",
+    "published": "2026-04-09",
+    "language": "en",
+    "trust_level": 1
+   },
+   {
+    "title": "When robots take to the field: new opportunities for agriculture - webinar",
+    "snippet": "This webinar explores the role of agricultural robotics and AgTech in the future of farming. It examines the major trends driving technology adoption in agriculture, including sustainability targets, labor shortages, ris",
+    "source_name": "OpenAlex · Organic Eprints (International Centre for Research in Organic Food Systems, and Research Institute of Organic Agriculture)",
+    "source_type": "публикация",
+    "published": "2026-01-01",
+    "language": "it",
+    "trust_level": 1
+   },
+   {
+    "title": "A Verification Methodology for Safety Assurance of Robotic Autonomous Systems",
+    "snippet": "",
+    "source_name": "arXiv",
+    "source_type": "препринт",
+    "published": "2025-06-24",
+    "language": "en",
+    "trust_level": 1
+   },
+   {
+    "title": "AI Index Report 2026",
+    "snippet": "2.7 ROBOTICS AND AUTONOMOUS MOTION | TECHNICAL PERFORMANCE | AI INDEX REPORT 2026 121 2.7 ROBOTICS AND AUTONOMOUS MOTION | TECHNICAL PERFORMANCE | AI INDEX REPORT 2026 Self-driving car development has moved past the rese",
+    "source_name": "Аналитические отчёты · Stanford HAI",
+    "source_type": "отчёт",
+    "published": "2026",
+    "language": "en",
+    "trust_level": 1
+   }
+  ]
+ },
+ {
+  "run": "area5-stage2model",
+  "name_en": "robot swarms",
+  "name_ru": "роевые роботы",
+  "stage_ru": "пилот",
+  "trend_ru": "растёт",
+  "trend": 2,
+  "card": {
+   "description": "Роевые роботы — это группа автономных роботов, способных взаимодействовать друг с другом для выполнения сложных задач. Новым в этой технологии является возможность достижения высокой степени автономности и способности к самоорганизации [1].",
+   "advantage": "Потенциальное преимущество для бизнеса заключается в возможности использования роевых роботов для выполнения задач в сложных и опасных условиях, например, в горнодобывающей промышленности или космических исследованиях [2], [3].",
+   "case": "Концепция использования роевых роботов на Луне, разработанная студентом NJIT, получила финансирование от NASA [3].",
+   "explanation": "Технология находится на стадии разработки и тестирования, первое упоминание в источниках датируется 6 годами назад, и динамика упоминаний в научных публикациях и на GitHub показывает медленный рост, что указывает на то, что это слабый сигнал [по данным источников].",
+   "reports_assessment": ""
+  },
+  "documents": [
+   {
+    "title": "They won't just follow orders: Robot swarms could gain a startling new kind of autonomy",
+    "snippet": "They won't just follow orders: Robot swarms could gain a startling new kind of autonomy &nbsp;&nbsp;",
+    "source_name": "Google News · Science X",
+    "source_type": "новость",
+    "published": "2026-05-01",
+    "language": "en",
+    "trust_level": 2
+   },
+   {
+    "title": "Swarm robots inspired by bees and ants could transform the future of mining",
+    "snippet": "Swarm robots inspired by bees and ants could transform the future of mining &nbsp;&nbsp;",
+    "source_name": "Google News · techxplore.com",
+    "source_type": "новость",
+    "published": "2026-06-25",
+    "language": "en",
+    "trust_level": 3
+   },
+   {
+    "title": "Robot Swarms on the Moon: NJIT Student's Concept Wins $10K From NASA",
+    "snippet": "Robot Swarms on the Moon: NJIT Student's Concept Wins $10K From NASA &nbsp;&nbsp;",
+    "source_name": "Google News · news.njit.edu",
+    "source_type": "новость",
+    "published": "2026-03-02",
+    "language": "en",
+    "trust_level": 3
+   },
+   {
+    "title": "Tiny Swarm Robots Boost Mining Efficiency",
+    "snippet": "Tiny Swarm Robots Boost Mining Efficiency &nbsp;&nbsp;",
+    "source_name": "Google News · Hackster.io",
+    "source_type": "новость",
+    "published": "2026-06-29",
+    "language": "en",
+    "trust_level": 3
+   },
+   {
+    "title": "Freehand Sketching for End-User Programming of Robot Swarms",
+    "snippet": "",
+    "source_name": "arXiv",
+    "source_type": "препринт",
+    "published": "2026-09-10",
+    "language": "en",
+    "trust_level": 1
+   },
+   {
+    "title": "Engineering Predictable Turing Patterns for Spatial Organisation in Swarm Robotics",
+    "snippet": "Biologically inspired reaction-diffusion (Turing) equations can serve as a decentralised tool to create varying spatial patterns across robots in a swarm. The ability to systematically engineer such patterns is the basis",
+    "source_name": "OpenAlex",
+    "source_type": "публикация",
+    "published": "2026-09-14",
+    "language": "en",
+    "trust_level": 1
+   },
+   {
+    "title": "Leveraging design for collective phototaxis in morphological swarm robotics",
+    "snippet": "Morphological computing-the use of a robot’s physical design to facilitate task execution-has emerged as a promising strategy in swarm robotics. Here, through experiments and simulations, we show that its success critica",
+    "source_name": "OpenAlex · Nature Communications",
+    "source_type": "публикация",
+    "published": "2026-09-16",
+    "language": "en",
+    "trust_level": 1
+   },
+   {
+    "title": "Anisotropic shape-shifting robotic matter enabling versatile collective behaviors",
+    "snippet": "Collective robotic systems can exhibit emergent behaviors through local interactions among individual robots, yet most existing platforms rely on sophisticated individuals or complex control strategies to achieve diverse",
+    "source_name": "OpenAlex · Nature Communications",
+    "source_type": "публикация",
+    "published": "2026-08-27",
+    "language": "en",
+    "trust_level": 1
+   }
+  ]
+ },
+ {
+  "run": "area6-stage2model",
+  "name_en": "tokenization of assets",
+  "name_ru": "токенизация активов",
+  "stage_ru": "пилот",
+  "trend_ru": "растёт",
+  "trend": 2,
+  "card": {
+   "description": "Токенизация активов — это процесс преобразования прав на активы в цифровые токены на блокчейне. Это позволяет упростить и ускорить транзакции, а также повысить их прозрачность [6].",
+   "advantage": "Токенизация активов может открыть новые возможности для инвестирования и инноваций, а также упростить процессы международных торговых операций для банка [6].",
+   "case": "Standard Chartered прогнозирует, что объём токенизированных активов достигнет 2 триллионов долларов к 2028 году на фоне бума децентрализованных финансов [1].",
+   "explanation": "Технология находится на стадии развития, и хотя крупные банки, такие как JPMorgan, Citi и Wells Fargo, проявляют интерес к токенизации активов, общий рынок и динамика упоминаний в источниках показывают, что это всё ещё слабый сигнал [2].",
+   "reports_assessment": "Аналитические отчёты прогнозируют значительный рост рынка токенизации реальных активов в период с 2023 по 2030 год [3]."
+  },
+  "documents": [
+   {
+    "title": "Standard Chartered Forecasts Tokenized Assets Hitting $2 Trillion by 2028 Amid DeFi Boom",
+    "snippet": "Standard Chartered Forecasts Tokenized Assets Hitting $2 Trillion by 2028 Amid DeFi Boom &nbsp;&nbsp;",
+    "source_name": "Google News · yellow.com",
+    "source_type": "новость",
+    "published": "2026-09-14",
+    "language": "en",
+    "trust_level": 3
+   },
+   {
+    "title": "The race to tokenize Wall Street: how JPMorgan, Citi, and Wells Fargo are rebuilding settlement rails",
+    "snippet": "The race to tokenize Wall Street: how JPMorgan, Citi, and Wells Fargo are rebuilding settlement rails &nbsp;&nbsp;",
+    "source_name": "Google News · Crypto News",
+    "source_type": "новость",
+    "published": "2026-08-04",
+    "language": "en",
+    "trust_level": 3
+   },
+   {
+    "title": "Real-world asset tokenization market size forecast 2023-2030, by industry",
+    "snippet": "Real-world asset tokenization market size forecast 2023-2030, by industry &nbsp;&nbsp;",
+    "source_name": "Google News · Statista",
+    "source_type": "новость",
+    "published": "2026-01-19",
+    "language": "en",
+    "trust_level": 3
+   },
+   {
+    "title": "A Taxonomy of Real-World Asset Tokenization for Blockchain-Based Financial Infrastructure",
+    "snippet": "",
+    "source_name": "arXiv",
+    "source_type": "препринт",
+    "published": "2026-06-07",
+    "language": "en",
+    "trust_level": 1
+   },
+   {
+    "title": "Tokenized but Illiquid? Evidence from Real-World Asset Markets",
+    "snippet": "",
+    "source_name": "arXiv",
+    "source_type": "препринт",
+    "published": "2026-05-31",
+    "language": "en",
+    "trust_level": 1
+   },
+   {
+    "title": "Legal Framework for Cryptocurrency and Digital Assets: A Comparative International Perspective",
+    "snippet": "The emergence of cryptocurrencies and digital assets has significantly transformed the global financial system by introducing decentralized technologies that facilitate secure, transparent, and borderless transactions. C",
+    "source_name": "OpenAlex · Global Journal of Computing and Artificial Intelligence",
+    "source_type": "публикация",
+    "published": "2026-08-25",
+    "language": "en",
+    "trust_level": 1
+   },
+   {
+    "title": "Architecting a Trust-Centric AI–Blockchain System for Intelligent and Secure Real Estate Asset Tokenization",
+    "snippet": "The exploratory data analysis results provide important insights into the dataset characteristics that guide the design of the proposed AI-enabled blockchain framework. The class distribution graph shows a strong imbalan",
+    "source_name": "OpenAlex · Journal of Intelligent Decision Making and Information Science",
+    "source_type": "публикация",
+    "published": "2026-08-21",
+    "language": "en",
+    "trust_level": 1
+   },
+   {
+    "title": "Prop RFQ: Proprietary Request for Quote as Pressure-Aware Exit Pricing for Redeemable Real-World Asset Tokens",
+    "snippet": "",
+    "source_name": "OpenAlex",
+    "source_type": "публикация",
+    "published": "2026-08-20",
+    "language": "en",
+    "trust_level": 1
+   }
+  ]
+ },
+ {
+  "run": "area6-stage2model",
+  "name_en": "agentic commerce",
+  "name_ru": "агентская коммерция",
+  "stage_ru": "пилот",
+  "trend_ru": "растёт быстро",
+  "trend": 3,
+  "card": {
+   "description": "Агентская коммерция — это новая технология в сфере платежей, которая позволяет автоматизировать и упростить процесс совершения транзакций. Она основана на использовании агентов, которые могут выполнять различные задачи, связанные с платежами [1][2].",
+   "advantage": "Потенциальное преимущество агентской коммерции для банка заключается в возможности повышения эффективности и безопасности платёжных операций, а также расширения спектра предлагаемых услуг [7].",
+   "case": "В статье Google News от The Financial Brand обсуждается, что агентская коммерция представляет собой проблему авторизации для банков, а не проблему, связанную с искусственным интеллектом [7].",
+   "explanation": "Технология находится на ранней стадии развития, о чём свидетельствует небольшое количество упоминаний в различных источниках и недавнее появление первого упоминания в Википедии. Это указывает на то, что технология ещё не получила широкого распространения и требует дальнейшего изучения [по данным источников].",
+   "reports_assessment": ""
+  },
+  "documents": [
+   {
+    "title": "Payment giants battle the fear factor in agentic commerce",
+    "snippet": "Payment giants battle the fear factor in agentic commerce &nbsp;&nbsp;",
+    "source_name": "Google News · American Banker",
+    "source_type": "новость",
+    "published": "2026-09-17",
+    "language": "en",
+    "trust_level": 3
+   },
+   {
+    "title": "Agentic Payments from the Ground Up: What the Onchain Data Tells Us",
+    "snippet": "Agentic Payments from the Ground Up: What the Onchain Data Tells Us &nbsp;&nbsp;",
+    "source_name": "Google News · visa.com",
+    "source_type": "новость",
+    "published": "2026-07-14",
+    "language": "en",
+    "trust_level": 3
+   },
+   {
+    "title": "Agentic Settlement Protocol: An Application Profile for Refundable, Delayed-Fulfilment Agent Commerce on Stablecoin Rails",
+    "snippet": "",
+    "source_name": "arXiv",
+    "source_type": "препринт",
+    "published": "2026-09-02",
+    "language": "en",
+    "trust_level": 1
+   },
+   {
+    "title": "Explainable Machine Learning Models for Demand Forecasting and Inventory Management in Smart Commerce",
+    "snippet": "Smart commerce requires demand forecasting that are highly accurate and transparent. However, the deep learning models operate as black boxes and struggles to justify inventory decisions. To achieve both these aims, this",
+    "source_name": "OpenAlex",
+    "source_type": "публикация",
+    "published": "2026-08-07",
+    "language": "en",
+    "trust_level": 1
+   },
+   {
+    "title": "AUTOMATED TRANSACTIONS ACROSS MULTIPLE BLOCKCHAINS WITH CRYPTOCURRENCY SWAPS",
+    "snippet": "",
+    "source_name": "EPO",
+    "source_type": "патент",
+    "published": "2024-08-14",
+    "language": "en",
+    "trust_level": 1
+   },
+   {
+    "title": "Customer identification with automated transactions",
+    "snippet": "",
+    "source_name": "EPO",
+    "source_type": "патент",
+    "published": "2013-05-01",
+    "language": "en",
+    "trust_level": 1
+   },
+   {
+    "title": "Agentic Commerce Isn’t an AI Problem for Banks. It’s an Authorization Problem",
+    "snippet": "Agentic Commerce Isn’t an AI Problem for Banks. It’s an Authorization Problem &nbsp;&nbsp;",
+    "source_name": "Google News · The Financial Brand",
+    "source_type": "новость",
+    "published": "2026-09-17",
+    "language": "en",
+    "trust_level": 3
+   },
+   {
+    "title": "Boost your holiday sales with these agentic commerce updates",
+    "snippet": "Boost your holiday sales with these agentic commerce updates &nbsp;&nbsp;",
+    "source_name": "Google News · blog.google",
+    "source_type": "новость",
+    "published": "2026-09-16",
+    "language": "en",
+    "trust_level": 3
+   }
+  ]
+ },
+ {
+  "run": "area6-stage2model",
+  "name_en": "ai & insurtech innovations",
+  "name_ru": "инновации в области ИИ и страхования",
+  "stage_ru": "пилот",
+  "trend_ru": "растёт",
+  "trend": 2,
+  "card": {
+   "description": "Технология объединяет инновации в области искусственного интеллекта и страхования, предлагая новые подходы к автоматизации и управлению рисками в страховании [1][2][3].",
+   "advantage": "Потенциальное преимущество для банка заключается в возможности улучшения процессов оценки рисков, автоматизации страховых решений и повышения эффективности управления страховыми продуктами [4][7].",
+   "case": "Компания UnitedHealth (UNH) демонстрирует лидерство в применении ИИ в страховой отрасли, что может служить примером успешного внедрения технологий [8].",
+   "explanation": "Сигнал является слабым, так как упоминания о технологии ограничены несколькими источниками, а динамика интереса на GitHub показывает незначительный рост за последние два года [по данным источников].",
+   "reports_assessment": ""
+  },
+  "documents": [
+   {
+    "title": "kraken8081/reinnohub — 🏛️ ReInnoHub | 再保险创新前沿 — A magazine-style platform showcasing AI & InsurTech innovations in            reinsurance. 精选再保险行业数字化转型与 AI 应用的前",
+    "snippet": "🏛️ ReInnoHub | 再保险创新前沿 — A magazine-style platform showcasing AI & InsurTech innovations in            reinsurance. 精选再保险行业数字化转型与 AI 应用的前沿项目。",
+    "source_name": "GitHub",
+    "source_type": "код",
+    "published": "2026-01-23",
+    "language": "en",
+    "trust_level": 3
+   },
+   {
+    "title": "AI-Native Insurance for Agentic AI: Pricing, Underwriting, and End-to-End Automation",
+    "snippet": "",
+    "source_name": "arXiv",
+    "source_type": "препринт",
+    "published": "2026-07-14",
+    "language": "en",
+    "trust_level": 1
+   },
+   {
+    "title": "Gaming-Resistant Insurance Contracts for Autonomous AI Agents: Strategy-Proof Toll Mechanism Design",
+    "snippet": "",
+    "source_name": "arXiv",
+    "source_type": "препринт",
+    "published": "2026-06-15",
+    "language": "en",
+    "trust_level": 1
+   },
+   {
+    "title": "Algorithmic Trust and Institutional Trust in Automated Insurance Decisions: An Empirical Study of AI Governance and User Responses",
+    "snippet": "",
+    "source_name": "OpenAlex · Lecture notes in computer science",
+    "source_type": "публикация",
+    "published": "2026-09-16",
+    "language": "en",
+    "trust_level": 1
+   },
+   {
+    "title": "Balancing Innovation with Regulation: The Insurer’s Regulatory Role",
+    "snippet": "Abstract This chapter examines the regulatory role of insurers in AI governance. It argues that insurance does more than compensate loss: through underwriting, pricing, exclusions, warranties, audits, claims management, ",
+    "source_name": "OpenAlex · Oxford University Press eBooks",
+    "source_type": "публикация",
+    "published": "2026-09-16",
+    "language": "en",
+    "trust_level": 1
+   },
+   {
+    "title": "ОСНОВНІ НАПРЯМИ РОЗВИТКУ СТРАХОВИХ ТЕХНОЛОГІЧНИХ ПІДПРИЄМСТВ (INSURTECH) В УКРАЇНІ",
+    "snippet": "У статті досліджено напрями розвитку страхових технологій (InsurTech) в Україні в умовах воєнного стану та реформування правової бази. Актуальність теми зумовлена глибокою структурною трансформацією ринку: за даними НБУ,",
+    "source_name": "OpenAlex · PROBLEMS OF SYSTEMIC APPROACH IN THE ECONOMY",
+    "source_type": "публикация",
+    "published": "2026-09-09",
+    "language": "en",
+    "trust_level": 1
+   },
+   {
+    "title": "Agentic AI In Insurance: From Pilot To Production At Scale",
+    "snippet": "Agentic AI In Insurance: From Pilot To Production At Scale &nbsp;&nbsp;",
+    "source_name": "Google News · Forbes",
+    "source_type": "новость",
+    "published": "2026-09-14",
+    "language": "en",
+    "trust_level": 2
+   },
+   {
+    "title": "How UnitedHealth (UNH) Leads the AI Revolution in the Insurance Industry",
+    "snippet": "How UnitedHealth (UNH) Leads the AI Revolution in the Insurance Industry &nbsp;&nbsp;",
+    "source_name": "Google News · Yahoo Finance",
+    "source_type": "новость",
+    "published": "2026-09-15",
+    "language": "en",
+    "trust_level": 3
+   }
+  ]
+ },
+ {
+  "run": "area6-stage2model",
+  "name_en": "embedded lending",
+  "name_ru": "встроенное кредитование",
+  "stage_ru": "пилот",
+  "trend_ru": "растёт",
+  "trend": 2,
+  "card": {
+   "description": "Встроенный кредит (embedded lending) — это технология, которая позволяет интегрировать кредитные продукты в операционную деятельность малого и среднего бизнеса или в процессы других платформ. Новым в этой технологии является возможность автоматизации и интеграции кредитных услуг в существующие системы [1][3][5].",
+   "advantage": "Потенциальное преимущество для банка заключается в возможности расширения клиентской базы и увеличения объёмов кредитования за счёт интеграции кредитных продуктов в популярные платформы и сервисы [2][8].",
+   "case": "Компания Lendflow запустила новый пакет автоматизации на основе искусственного интеллекта для встроенного кредитования [3].",
+   "explanation": "Это слабый сигнал, так как технология находится на стадии развития, и о ней пишут в основном специализированные издания. Упоминания о ней не так часты, и динамика интереса к технологии не является взрывной [по данным источников].",
+   "reports_assessment": ""
+  },
+  "documents": [
+   {
+    "title": "Pulse teams up with Binq to enable embedded lending in UK",
+    "snippet": "Pulse teams up with Binq to enable embedded lending in UK &nbsp;&nbsp;",
+    "source_name": "Google News · Open Banking Expo",
+    "source_type": "новость",
+    "published": "2026-02-27",
+    "language": "en",
+    "trust_level": 3
+   },
+   {
+    "title": "Slate raises $1.3 million to deliver embedded lending infrastructure to Canadian platforms",
+    "snippet": "Slate raises $1.3 million to deliver embedded lending infrastructure to Canadian platforms &nbsp;&nbsp;",
+    "source_name": "Google News · BetaKit",
+    "source_type": "новость",
+    "published": "2026-01-14",
+    "language": "en",
+    "trust_level": 3
+   },
+   {
+    "title": "Lendflow Launches New AI Automation Suite for Embedded Lending",
+    "snippet": "Lendflow Launches New AI Automation Suite for Embedded Lending &nbsp;&nbsp;",
+    "source_name": "Google News · Business Wire",
+    "source_type": "новость",
+    "published": "2025-08-11",
+    "language": "en",
+    "trust_level": 3
+   },
+   {
+    "title": "Loan Charities and Cash Waqfs: Moral Credit in England and Ottoman Rumelia, c.1500-c.1800",
+    "snippet": "This article compares Ottoman ‘cash waqfs’ and English endowed ‘loan charities’ as pre-modern institutions turning charity into liquidity for households and small producers. Using close reading and corpus coding, it anal",
+    "source_name": "OpenAlex · Cultural and Social History",
+    "source_type": "публикация",
+    "published": "2026-02-14",
+    "language": "en",
+    "trust_level": 1
+   },
+   {
+    "title": "АДАПТАЦІЯ БАНКІВСЬКИХ МОДЕЛЕЙ КРЕДИТУВАННЯ МСБ ДО УМОВ ПОВОЄННОЇ ЕКОНОМІКИ: ВІД СТАНДАРТНОГО КРЕДИТУ ДО EMBEDDED LENDING",
+    "snippet": "Стаття обґрунтовує адаптацію банківських моделей кредитування МСБ до умов повоєнної економіки України через перехід до embedded lending. Традиційні моделі з окремими продуктами, формалізованим скорингом і жорсткими вимог",
+    "source_name": "OpenAlex · Економіка та суспільство",
+    "source_type": "публикация",
+    "published": "2025-12-29",
+    "language": "uk",
+    "trust_level": 1
+   },
+   {
+    "title": "AI-Driven Dynamic Pricing Combined with Embedded Lending: Optimizing E-Commerce Purchase Conversion Via Real-Time Credit Limits Linked to Price Volatility",
+    "snippet": "This study differs from studies that look at generic payments and loans together by zeroing in on an under-explored mismatch between price volatility from AIDP and static embedding limits for lending, especially in light",
+    "source_name": "OpenAlex · Journal of Business and Economic Research",
+    "source_type": "публикация",
+    "published": "2025-12-04",
+    "language": "en",
+    "trust_level": 1
+   },
+   {
+    "title": "Essays on Sustainability and Corporate Loan Contracts",
+    "snippet": "This thesis investigates how environmental, social, and governance (ESG) considerations are integrated into syndicated corporate loan markets. While sustainable finance has gained prominence in equity and bond markets, t",
+    "source_name": "OpenAlex · Kent Academic Repository (University of Kent)",
+    "source_type": "публикация",
+    "published": "2025-09-01",
+    "language": "en",
+    "trust_level": 1
+   },
+   {
+    "title": "Loads secures $15M debt line to scale embedded credit in food trade",
+    "snippet": "Loads secures $15M debt line to scale embedded credit in food trade &nbsp;&nbsp;",
+    "source_name": "Google News · Dealroom",
+    "source_type": "новость",
+    "published": "2026-09-11",
+    "language": "en",
+    "trust_level": 3
+   }
+  ]
+ }
+]

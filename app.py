@@ -693,9 +693,31 @@ def jobs(limit: int = 20) -> dict:
     return {"items": out[:limit]}
 
 
+def _sources_health() -> dict:
+    """Источники, которые сами знают, что отказали. Сейчас такой один — OpenAlex.
+
+    Клиент помечает себя недоступным при `429 Insufficient budget` (бюджет
+    кончился) и больше в сеть не ходит. Для стенда это важнее, чем кажется:
+    без OpenAlex не считаются ни публикации, ни препринты arXiv (ряд arXiv
+    идёт через его индекс), и этап 2 молча теряет два самых сильных
+    предиктора. Прогрев не форсируем: пока источники не построены, раздел
+    пустой — /api/health обязан отвечать быстро.
+    """
+    sources = (_RT.get("sources") or {})
+    client = getattr(sources.get("openalex"), "client", None)
+    reason = getattr(client, "unavailable", "") if client is not None else ""
+    out: dict = {"проверено": client is not None}
+    if client is not None:
+        out["openalex"] = {"доступен": not reason, "причина": reason or None,
+                           "ключ_есть": bool(getattr(client, "api_key", ""))}
+    if reason:
+        out["предупреждения"] = [f"OpenAlex недоступен: {reason}"]
+    return out
+
+
 @app.get("/api/health")
 def health() -> JSONResponse:
-    """Состояние стенда: база, модель, ключ LLM, загрузка очереди, версия кода."""
+    """Состояние стенда: база, модель, источники, ключ LLM, очередь, версия кода."""
     db_ok, db_error = True, None
     try:
         from sqlalchemy import text as sql_text
@@ -723,6 +745,7 @@ def health() -> JSONResponse:
         "база": {"доступна": db_ok, "движок": db.database_url().split("://")[0],
                  "ошибка": db_error},
         "модель": models,
+        "источники": _sources_health(),
         "llm": {"ключ_есть": llm_ok, "модель": os.getenv("YC_MODEL", "yandexgpt"),
                 "заглушка": FAKE_QUERY},
         "задания": {"в_работе": running, "в_очереди": queued, "воркеров": workers_alive,
@@ -1010,12 +1033,25 @@ _CYRILLIC = re.compile(r"[а-яё]", re.I)
 _PREDICT: dict = {}
 _PREDICT_LOCK = threading.Lock()
 ROUTE_ALIASES = {"stage1": "описание", "stage2": "термин", "описание": "описание", "термин": "термин"}
-CLASSIFY_RULE = ("оба пути ведут в одну модель (data/model/stage1.joblib), путь решает только, "
-                 "нужно ли сначала получить термин: кириллица, больше четырёх слов или "
+CLASSIFY_RULE = ("оба пути ведут в одну модель (ту же, что классифицирует кандидатов этапа 2), путь "
+                 "решает только, нужно ли сначала получить термин: кириллица, больше четырёх слов или "
                  "скобки/двоеточие/запятая — «описание», термин строит to_queries из "
                  "scripts/predict_stage1.py (словарь терминов → YandexGPT), как на проверке "
                  "организаторов; короткое английское название (до четырёх слов) — «термин», "
                  "оно идёт в признаки как есть, ровно как имена кандидатов этапа 2")
+
+# Этап 2 имена кандидатов не переводит: они уже короткие английские термины из
+# документов. Поэтому английское имя длиннее четырёх слов — единственное место,
+# где два ответа сервиса на одну и ту же строку расходятся: /api/classify с
+# route=auto сожмёт его YandexGPT, а в ТОП этапа 2 стоит вероятность по имени
+# как есть. Правило называем вслух и даём точный способ повторить число из ТОП.
+STAGE2_RULE = ("этап 2 (/api/query) оценивает имя кандидата как есть, без сжатия: это уже английский "
+               "термин из документов. Поэтому у английского названия длиннее четырёх слов (или со "
+               "скобками, двоеточием, запятой) route=auto даст другую вероятность, чем ТОП этапа 2, — "
+               "оно пойдёт путём «описание». Чтобы получить ровно то же число, что в ТОП, отправьте "
+               "это имя с route=«термин»")
+STAGE2_ITEM_NOTE = ("этап 2 оценивает это имя без сжатия — чтобы воспроизвести вероятность из ТОП, "
+                    "повторите запрос с route=«термин»")
 
 
 def classify_route(name: str) -> str:
@@ -1084,17 +1120,20 @@ def _stage1_terms(llm, names: list[str]) -> dict[str, str]:
 def classify(req: ClassifyRequest) -> dict:
     """Этап 1: для списка названий технологий — вероятность «слабый сигнал» и предикторы.
 
-    Считает рабочая модель data/model/stage1.joblib. Путь (classify_route)
-    решает только, откуда взять поисковый термин: русское или описательное
-    название сжимает YandexGPT (как на проверке организаторов), короткое
-    английское идёт в признаки как есть (как имена кандидатов этапа 2).
+    Считает та же модель, что классифицирует кандидатов этапа 2 (rt["model"];
+    по умолчанию рабочая data/model/stage1.joblib, WS_QUERY_MODEL меняет обе
+    стороны разом). Это условие проверяемости: член жюри берёт имя из ТОП,
+    отправляет сюда и должен получить то же число, а не вердикт другой модели.
+    Путь (classify_route) решает только, откуда взять поисковый термин: русское
+    или описательное название сжимает YandexGPT (как на проверке организаторов),
+    короткое английское идёт в признаки как есть (как имена кандидатов этапа 2).
     """
     rt = runtime()
-    models = rt["models"]
-    model = models["stage1"] or models["stage2"]
+    model = rt["model"]
     if model is None:
         raise HTTPException(503, "модели этапа 1 ещё не обучены")
-    card = MODEL_CARDS["stage1"] if models["stage1"] is not None else MODEL_CARDS["stage2"]
+    info = rt.get("query_model_info") or {}
+    card = MODEL_CARDS.get(info.get("key")) or MODEL_CARDS["stage1"]
     if req.route not in ("auto", *ROUTE_ALIASES):
         raise HTTPException(400, "route: auto, «описание» или «термин» (прежние имена stage1, stage2)")
     names = list(dict.fromkeys(n.strip() for n in req.names if n.strip()))[:50]
@@ -1143,12 +1182,18 @@ def classify(req: ClassifyRequest) -> dict:
         if len(re.findall(r"[A-Za-z0-9][A-Za-z0-9+.\-]*", terms[n])) > 4:
             item["warning"] = ("термин длиннее обучающих (больше четырёх слов): ряды источников "
                                "разрежены, вероятность завышена")
+        # Английское имя, ушедшее на сжатие, — единственное расхождение с
+        # этапом 2: там такое же имя считается как есть. Говорим, как повторить.
+        if routes[n] == "описание" and not _CYRILLIC.search(n):
+            item["note"] = STAGE2_ITEM_NOTE
         out.append(item)
     return {"model": "логистическая регрессия на признаках открытых источников",
             "threshold": round(float(model.threshold), 4),
             "routing_rule": CLASSIFY_RULE,
+            "stage2_rule": STAGE2_RULE,
             "models": {card["key"]: {"name": card["name"], "file": card["file"],
-                                     "threshold": round(float(model.threshold), 4)}},
+                                     "threshold": round(float(model.threshold), 4),
+                                     "used_for_query": True, "fallback": bool(info.get("fallback"))}},
             "model_log": llm_log,
             "items": out}
 
@@ -1172,6 +1217,7 @@ def model_info() -> dict:
             "report_md": report.read_text() if report.exists() else "",
             "query_model": (info.get("key") + (" (откат)" if info.get("fallback") else "")) if info else None,
             "classify_rule": CLASSIFY_RULE,
+            "stage2_rule": STAGE2_RULE,
             "warnings": _model_warnings(),
             "models": {key: _model_card(key) for key in MODEL_PATHS}}
 

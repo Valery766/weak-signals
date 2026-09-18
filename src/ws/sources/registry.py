@@ -25,6 +25,12 @@ def build_sources(include: set[str] | None = None) -> dict:
         "news": lambda: __import__("ws.sources.news", fromlist=["News"]).News(),
         "techcrunch": lambda: __import__("ws.sources.techcrunch", fromlist=["TechCrunch"]).TechCrunch(),
         "gnews": lambda: __import__("ws.sources.gnews", fromlist=["GoogleNews"]).GoogleNews(),
+        # Яндекс.Поиск: русскоязычный веб-поиск, единственный источник русских
+        # страниц помимо RSS-лент. В признаки не входит (ряда по годам у
+        # веб-поиска нет), нужен для сбора кандидатов и подтверждений. Без
+        # YC_API_KEY/YC_FOLDER_ID создаётся выключенным и молчит.
+        "yandex": lambda: __import__("ws.sources.yandex_search",
+                                     fromlist=["YandexSearch"]).YandexSearch(),
         # Аналитические отчёты: в признаки не входят (ряд по годам слишком
         # короткий — см. reports.year_counts), нужны как подтверждения уровня
         # доверия 1 и как «оценки в аналитических отчётах» на карточке инсайта.
