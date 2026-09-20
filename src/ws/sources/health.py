@@ -1,0 +1,247 @@
+"""Реестр состояния источников: кто отвечает, кто отказал и почему.
+
+Зачем это нужно. Отказ источника пайплайн не роняет — коннектор пишет
+предупреждение в `logging` и возвращает пустой список. Для одного запроса это
+правильно, но на стенде получалось так: 20.09.2026 Google News отказывал
+примерно в половине обращений, в логах контейнера за час накопилось 1 130
+предупреждений, а снаружи сервис выглядел здоровым — `/api/health` знал
+только про OpenAlex, и в выдаче не было ни следа того, что главный поставщик
+новостей молчал. Жюри на экспертизе увидело бы обеднённый результат и не
+узнало бы, почему он такой.
+
+Поэтому коннектор теперь не только пишет в лог, но и отмечается здесь:
+`tracker("gnews", "Google News").ok()` на успехе и `.fail(причина)` на отказе.
+Реестр считает попытки и отказы, помнит последнюю причину и решает, в каком
+источник состоянии:
+
+* `ok`       — отказов подряд нет;
+* `частично` — отказы были, но источник отвечает (деградация, не авария);
+* `отказал`  — подряд `fail_threshold` отказов и ни одного успеха после них.
+
+Состояние читают `/api/health` (раздел «источники») и отчёт о прогоне, чтобы
+про недоступность источника было видно снаружи, а не только в логах.
+
+Реестр живёт в памяти процесса и считает «за время жизни процесса»: на стенде
+это ровно то, что нужно (контейнер api живёт неделями, счётчики копятся с его
+старта). Счётчики можно обнулить `reset()` — этим пользуются тесты.
+
+Потокобезопасно: у API стенда пул воркеров, источники зовут из нескольких
+потоков сразу.
+"""
+
+from __future__ import annotations
+
+import threading
+import time
+
+# Сколько отказов подряд считаем аварией источника, а не единичной неудачей.
+# Пять — это заметно больше, чем даёт случайный сбой сети на повторах внутри
+# коннектора, и заметно меньше, чем длина обычного прогона (сотни обращений).
+FAIL_THRESHOLD = 5
+
+
+class SourceHealth:
+    """Счётчики и состояние одного источника."""
+
+    def __init__(self, key: str, title: str = "", fail_threshold: int = FAIL_THRESHOLD):
+        self.key = key
+        self.title = title or key
+        self.fail_threshold = fail_threshold
+        self.attempts = 0            # обращений в сеть (попадания в кэш не в счёт)
+        self.failures = 0            # из них неудачных
+        self.stale_answers = 0       # сколько раз ответили из просроченного кэша
+        self.streak = 0              # отказов подряд прямо сейчас
+        self.worst_streak = 0
+        self.last_error = ""         # причина последнего отказа
+        self.last_ok_at: float | None = None
+        self.last_fail_at: float | None = None
+        self._lock = threading.Lock()
+
+    # --- события от коннектора -------------------------------------------
+
+    def ok(self) -> None:
+        """Источник ответил: серия отказов прервана."""
+        with self._lock:
+            self.attempts += 1
+            self.streak = 0
+            self.last_ok_at = time.time()
+
+    def fail(self, reason: str) -> None:
+        """Источник не ответил. `reason` — короткая причина на русском."""
+        with self._lock:
+            self.attempts += 1
+            self.failures += 1
+            self.streak += 1
+            self.worst_streak = max(self.worst_streak, self.streak)
+            self.last_error = reason
+            self.last_fail_at = time.time()
+
+    def stale(self) -> None:
+        """Ответили из просроченного кэша вместо живого запроса."""
+        with self._lock:
+            self.stale_answers += 1
+
+    # --- чтение -----------------------------------------------------------
+
+    @property
+    def unavailable(self) -> str:
+        """Причина, если источник считается отказавшим; иначе пустая строка.
+
+        Тот же смысл, что у `unavailable` у клиента OpenAlex, — чтобы
+        `/api/health` читал оба источника одинаково.
+        """
+        if self.streak >= self.fail_threshold:
+            return self.last_error or "источник не отвечает"
+        return ""
+
+    @property
+    def state(self) -> str:
+        if self.unavailable:
+            return "отказал"
+        if self.failures:
+            return "частично"
+        return "ok"
+
+    @property
+    def fail_share(self) -> float:
+        return round(self.failures / self.attempts, 3) if self.attempts else 0.0
+
+    def snapshot(self) -> dict:
+        """Состояние для `/api/health` и отчёта о прогоне."""
+        with self._lock:
+            out = {
+                "название": self.title,
+                "состояние": self.state,
+                "доступен": not self.unavailable,
+                "обращений": self.attempts,
+                "отказов": self.failures,
+                "доля_отказов": self.fail_share,
+                "отказов_подряд": self.streak,
+                "худшая_серия": self.worst_streak,
+                "причина": self.last_error or None,
+            }
+            if self.stale_answers:
+                out["ответов_из_старого_кэша"] = self.stale_answers
+            return out
+
+
+_REGISTRY: dict[str, SourceHealth] = {}
+_REGISTRY_LOCK = threading.Lock()
+
+
+def tracker(key: str, title: str = "", fail_threshold: int = FAIL_THRESHOLD) -> SourceHealth:
+    """Счётчик источника по ключу реестра (`gnews`, `techcrunch`, …).
+
+    Идемпотентно: один и тот же ключ всегда даёт один и тот же объект, поэтому
+    коннектор может звать `tracker()` хоть на каждом запросе.
+    """
+    with _REGISTRY_LOCK:
+        h = _REGISTRY.get(key)
+        if h is None:
+            h = SourceHealth(key, title, fail_threshold)
+            _REGISTRY[key] = h
+        elif title and h.title == h.key:
+            h.title = title
+        return h
+
+
+def snapshot() -> dict:
+    """Состояние всех источников, которые хоть раз ходили в сеть."""
+    with _REGISTRY_LOCK:
+        items = list(_REGISTRY.items())
+    return {key: h.snapshot() for key, h in items if h.attempts}
+
+
+def warnings() -> list[str]:
+    """Человеческие предупреждения для `/api/health` и отчёта.
+
+    Про отказавший источник говорим всегда; про деградацию — только когда
+    отказов заметно много (больше пятой части обращений), иначе на живом
+    стенде раздел зарастает шумом от единичных сетевых неудач.
+    """
+    out: list[str] = []
+    with _REGISTRY_LOCK:
+        items = list(_REGISTRY.values())
+    for h in items:
+        if not h.attempts:
+            continue
+        if h.unavailable:
+            out.append(f"{h.title} недоступен: {h.unavailable}")
+        elif h.fail_share > 0.2:
+            out.append(f"{h.title} отвечает через раз: отказов "
+                       f"{h.failures} из {h.attempts} обращений"
+                       + (f" ({h.last_error})" if h.last_error else ""))
+    return out
+
+
+def reset() -> None:
+    """Забыть все счётчики (нужно тестам, чтобы прогоны не влияли друг на друга)."""
+    with _REGISTRY_LOCK:
+        _REGISTRY.clear()
+
+
+class Window:
+    """Счётчики за один прогон, а не за всё время жизни процесса.
+
+    `/api/health` показывает накопленное с запуска контейнера — это верно для
+    мониторинга стенда, но в отчёт о конкретном запросе нужно другое: «пока
+    искали вот это, такой-то источник молчал». Окно снимает счётчики на старте
+    и показывает разницу:
+
+        window = health.Window()          # перед сбором документов
+        ...                               # сбор
+        stats["источники"] = window.snapshot()
+
+    Источники, которые за прогон ни разу не ходили в сеть (всё пришло из
+    кэша), в срез не попадают — иначе отчёт заполняется нулями.
+    """
+
+    def __init__(self) -> None:
+        self._before = self._counters()
+
+    @staticmethod
+    def _counters() -> dict[str, tuple[int, int, int]]:
+        with _REGISTRY_LOCK:
+            items = list(_REGISTRY.items())
+        return {key: (h.attempts, h.failures, h.stale_answers) for key, h in items}
+
+    def snapshot(self) -> dict:
+        """Что происходило с источниками за время окна."""
+        with _REGISTRY_LOCK:
+            items = list(_REGISTRY.items())
+        out: dict = {}
+        for key, h in items:
+            was_attempts, was_failures, was_stale = self._before.get(key, (0, 0, 0))
+            attempts = h.attempts - was_attempts
+            if attempts <= 0:
+                continue
+            failures = h.failures - was_failures
+            stale = h.stale_answers - was_stale
+            row = {
+                "название": h.title,
+                "обращений": attempts,
+                "отказов": failures,
+                "доля_отказов": round(failures / attempts, 3),
+                "доступен": not h.unavailable,
+            }
+            if failures:
+                row["причина"] = h.last_error or None
+            if stale:
+                row["ответов_из_старого_кэша"] = stale
+            out[key] = row
+        return out
+
+    def warnings(self) -> list[str]:
+        """Предупреждения по этому прогону — теми же словами, что и в `/api/health`."""
+        out: list[str] = []
+        for row in self.snapshot().values():
+            if not row["доступен"]:
+                out.append(f"{row['название']} недоступен: "
+                           f"{row.get('причина') or 'источник не отвечает'}")
+            elif row["доля_отказов"] > 0.2:
+                out.append(f"{row['название']} отвечал через раз: отказов "
+                           f"{row['отказов']} из {row['обращений']} обращений")
+            if row.get("ответов_из_старого_кэша"):
+                out.append(f"{row['название']}: {row['ответов_из_старого_кэша']} "
+                           f"ответов взято из просроченного кэша (источник не отвечал)")
+        return out

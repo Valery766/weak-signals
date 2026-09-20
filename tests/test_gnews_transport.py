@@ -1,0 +1,380 @@
+"""Транспорт Google News и реестр состояния источников. Без сети.
+
+Проверяется то, из-за чего источник почти пропал со стенда 20.09.2026
+(1 130 отказов за час на ВМ Yandex Cloud): коннектор открывал новое соединение
+на каждый запрос, а Google ограничивает с адресов дата-центра именно установку
+соединений. Замер с ВМ: 14/30 успешных на новых соединениях против 100/100 по
+одному keep-alive. Поэтому тесты стерегут три вещи:
+
+* соединение переиспользуется (а не создаётся заново на каждый термин);
+* обрыв рукопожатия переживается повторами, а не превращается в пустую выдачу;
+* если источник всё-таки отказал, об этом узнают снаружи — через
+  `sources.health` (его читает `/api/health`), а не только из логов.
+
+Сеть заглушена глобально (`conftest.no_network`); здесь вместо клиента httpx
+подставляется двойник, который считает запросы и отдаёт заданные ответы.
+"""
+
+from __future__ import annotations
+
+import httpx
+import pytest
+
+from ws.sources import gnews, health
+
+FEED = b"""<?xml version="1.0"?>
+<rss version="2.0"><channel><title>test</title>
+<item>
+  <title>Startup Acme raised $20M for agentic payments - Reuters</title>
+  <link>https://news.google.com/rss/articles/abc</link>
+  <pubDate>Mon, 15 Sep 2026 10:00:00 GMT</pubDate>
+  <description>&lt;a href="x"&gt;Acme raised a round&lt;/a&gt; Reuters</description>
+  <source url="https://reuters.com">Reuters</source>
+</item>
+<item>
+  <title>Another note - Some Blog</title>
+  <link>https://news.google.com/rss/articles/def</link>
+  <pubDate>Tue, 16 Sep 2026 10:00:00 GMT</pubDate>
+  <description>text</description>
+  <source url="https://blog.example">Some Blog</source>
+</item>
+</channel></rss>"""
+
+
+class _Response:
+    def __init__(self, status_code: int, content: bytes = b""):
+        self.status_code = status_code
+        self.content = content
+
+
+class FakeClient:
+    """Двойник `httpx.Client`: отдаёт заготовленные ответы и считает запросы.
+
+    Элемент `answers` — либо ответ, либо исключение (его бросаем). Когда
+    заготовки кончились, повторяем последнюю: так тесту не нужно считать,
+    сколько повторов сделает коннектор.
+    """
+
+    def __init__(self, answers):
+        self.answers = list(answers)
+        self.calls: list[str] = []
+        self.is_closed = False
+        self._last = self.answers[-1] if self.answers else _Response(200, FEED)
+
+    def get(self, url: str):
+        self.calls.append(url)
+        answer = self.answers.pop(0) if self.answers else self._last
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    def close(self):
+        self.is_closed = True
+
+
+@pytest.fixture(autouse=True)
+def _isolate(monkeypatch, tmp_path):
+    """Чистый реестр, свой кэш и никаких настоящих пауз в каждом тесте."""
+    health.reset()
+    gnews.reset_client()
+    monkeypatch.setattr(gnews.time, "sleep", lambda _s: None)
+    monkeypatch.setattr(gnews, "_pace", lambda: None)
+    monkeypatch.setattr(gnews.DiskCache, "dir", tmp_path, raising=False)
+    yield
+    gnews.reset_client()
+    health.reset()
+
+
+def install(monkeypatch, answers) -> FakeClient:
+    """Подставить двойник клиента так, чтобы его же получил и `reset_client`."""
+    fake = FakeClient(answers)
+    monkeypatch.setattr(gnews, "_new_client", lambda: fake)
+    gnews.reset_client()
+    return fake
+
+
+def source(tmp_path, ttl_hours: float = 12) -> gnews.GoogleNews:
+    src = gnews.GoogleNews(ttl_hours=ttl_hours, languages=("en",))
+    src.cache.dir = tmp_path
+    src.stale_cache.dir = tmp_path
+    return src
+
+
+# --- переиспользование соединения ----------------------------------------
+
+def test_client_is_reused_between_calls(monkeypatch):
+    """Один клиент на процесс: именно этого не хватало на стенде."""
+    install(monkeypatch, [_Response(200, FEED)])
+    assert gnews.client() is gnews.client()
+
+
+def test_many_terms_go_through_one_connection(monkeypatch, tmp_path):
+    """Десять терминов — один клиент, десять запросов по нему."""
+    fake = install(monkeypatch, [_Response(200, FEED)])
+    src = source(tmp_path)
+    for i in range(10):
+        assert src._fetch(f"term {i}", "en")
+    assert len(fake.calls) == 10
+    assert gnews.client() is fake          # пул не пересоздавался
+    assert src.health.failures == 0
+    assert src.health.attempts == 10
+
+
+def test_reset_client_closes_pool(monkeypatch):
+    fake = install(monkeypatch, [_Response(200, FEED)])
+    gnews.client()
+    gnews.reset_client()
+    assert fake.is_closed
+
+
+# --- повторы ---------------------------------------------------------------
+
+def test_handshake_break_is_retried(monkeypatch, tmp_path):
+    """Обрыв TLS-рукопожатия — ровно тот отказ, что заливал логи стенда."""
+    broken = httpx.ConnectError("[SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred")
+    fake = install(monkeypatch, [broken, broken, _Response(200, FEED)])
+    src = source(tmp_path)
+
+    items = src._fetch("agentic payments", "en")
+
+    assert len(items) == 2
+    assert len(fake.calls) == 3                 # два отказа и успех
+    assert src.health.failures == 0             # успех после повторов отказом не считаем
+    assert src.health.unavailable == ""
+
+
+def test_503_is_retried(monkeypatch, tmp_path):
+    fake = install(monkeypatch, [_Response(503), _Response(200, FEED)])
+    assert source(tmp_path)._fetch("edge ai", "en")
+    assert len(fake.calls) == 2
+
+
+def test_retries_are_bounded(monkeypatch, tmp_path):
+    """Повторы не бесконечны: прогон не должен вставать из-за одного термина."""
+    fake = install(monkeypatch, [httpx.ConnectError("boom")])
+    assert source(tmp_path)._fetch("edge ai", "en") == []
+    assert len(fake.calls) == gnews.RETRIES
+
+
+def test_unexpected_status_is_not_retried(monkeypatch, tmp_path):
+    """404 повторять бессмысленно — уходим сразу."""
+    fake = install(monkeypatch, [_Response(404)])
+    assert source(tmp_path)._fetch("edge ai", "en") == []
+    assert len(fake.calls) == 1
+
+
+def test_pool_dropped_after_total_failure(monkeypatch, tmp_path):
+    """После провала серии пул сбрасывается: в нём могло остаться мёртвое соединение."""
+    fake = install(monkeypatch, [httpx.ConnectError("boom")])
+    source(tmp_path)._fetch("edge ai", "en")
+    assert fake.is_closed
+
+
+# --- кэш -------------------------------------------------------------------
+
+def test_cache_hit_does_not_touch_network(monkeypatch, tmp_path):
+    fake = install(monkeypatch, [_Response(200, FEED)])
+    src = source(tmp_path)
+    src._fetch("edge ai", "en")
+    src._fetch("edge ai", "en")
+    assert len(fake.calls) == 1
+    assert src.health.attempts == 1            # попадание в кэш — не обращение в сеть
+
+
+def test_stale_cache_answers_when_source_is_down(monkeypatch, tmp_path):
+    """Просроченный кэш лучше пустого раздела — но ответ помечается несвежим."""
+    src = source(tmp_path)
+    install(monkeypatch, [_Response(200, FEED)])
+    src._fetch("edge ai", "en")                       # наполнили кэш
+
+    src.cache.ttl = 1e-9                              # запись протухла
+    install(monkeypatch, [httpx.ConnectError("boom")])
+
+    items = src._fetch("edge ai", "en")
+    assert len(items) == 2                            # отдали старое
+    assert src.health.stale_answers == 1
+    assert src.health.failures == 1
+    assert src.health.snapshot()["ответов_из_старого_кэша"] == 1
+
+
+def test_no_stale_cache_gives_empty_result(monkeypatch, tmp_path):
+    install(monkeypatch, [httpx.ConnectError("boom")])
+    assert source(tmp_path)._fetch("никогда не искали", "en") == []
+
+
+# --- разбор ленты ----------------------------------------------------------
+
+def test_parse_strips_outlet_from_title(monkeypatch, tmp_path):
+    install(monkeypatch, [_Response(200, FEED)])
+    docs = source(tmp_path).search("agentic payments", limit=10)
+    assert docs[0].title == "Another note"
+    assert [d.source_name for d in docs] == ["Google News · Some Blog", "Google News · Reuters"]
+    reuters = [d for d in docs if "Reuters" in d.source_name][0]
+    assert reuters.title == "Startup Acme raised $20M for agentic payments"
+    assert reuters.trust_level == 2                 # деловое СМИ
+    assert reuters.published == "2026-09-15"
+
+
+def test_search_survives_dead_source(monkeypatch, tmp_path):
+    """Отказ источника не бросает исключение наверх — этап 2 продолжается."""
+    install(monkeypatch, [httpx.ConnectError("boom")])
+    assert source(tmp_path).search("agentic payments", limit=10) == []
+
+
+# --- реестр состояния ------------------------------------------------------
+
+def test_source_marked_unavailable_after_streak(monkeypatch, tmp_path):
+    """Пять отказов подряд — источник объявлен отказавшим, и это видно снаружи."""
+    install(monkeypatch, [httpx.ConnectError("[SSL: UNEXPECTED_EOF_WHILE_READING]")])
+    src = source(tmp_path)
+    for i in range(health.FAIL_THRESHOLD):
+        src._fetch(f"term {i}", "en")
+
+    assert src.health.state == "отказал"
+    assert "UNEXPECTED_EOF" in src.health.unavailable
+    assert health.snapshot()["gnews"]["доступен"] is False
+    assert any("Google News недоступен" in w for w in health.warnings())
+
+
+def test_success_clears_the_streak(monkeypatch, tmp_path):
+    """Источник ожил — снимаем аварию, но историю отказов не прячем."""
+    src = source(tmp_path)
+    install(monkeypatch, [httpx.ConnectError("boom")])
+    for i in range(health.FAIL_THRESHOLD):
+        src._fetch(f"term {i}", "en")
+    assert src.health.unavailable
+
+    install(monkeypatch, [_Response(200, FEED)])
+    src._fetch("живой термин", "en")
+
+    assert src.health.unavailable == ""
+    assert src.health.state == "частично"           # отказы были и остаются в счётчиках
+    assert src.health.worst_streak == health.FAIL_THRESHOLD
+
+
+def test_degraded_source_is_reported(monkeypatch, tmp_path):
+    """Отказ через раз — предупреждение есть, аварии нет."""
+    src = source(tmp_path)
+    for i in range(4):
+        install(monkeypatch, [httpx.ConnectError("boom")])
+        src._fetch(f"bad {i}", "en")
+        install(monkeypatch, [_Response(200, FEED)])
+        src._fetch(f"good {i}", "en")
+
+    assert src.health.state == "частично"
+    assert src.health.fail_share == 0.5
+    assert any("отвечает через раз" in w for w in health.warnings())
+
+
+def test_healthy_source_is_quiet():
+    """Пока всё хорошо, раздел предупреждений пуст."""
+    h = health.tracker("gnews", "Google News")
+    for _ in range(10):
+        h.ok()
+    assert health.warnings() == []
+    assert health.snapshot()["gnews"]["состояние"] == "ok"
+
+
+def test_untouched_sources_are_not_listed():
+    """Источник, который ни разу не ходил в сеть, в отчёте не появляется."""
+    health.tracker("techcrunch", "TechCrunch")
+    assert "techcrunch" not in health.snapshot()
+
+
+def test_tracker_is_idempotent():
+    assert health.tracker("gnews", "Google News") is health.tracker("gnews")
+
+
+# --- /api/health -----------------------------------------------------------
+
+def _sources_section():
+    """Раздел «источники» здоровья стенда, без поднятия HTTP-сервера."""
+    import app as appmod
+    return appmod._sources_health()
+
+
+def test_health_показывает_отказавший_источник(monkeypatch, tmp_path):
+    """Главное, чего не хватало 20.09: отказ Google News виден снаружи.
+
+    Раньше раздел «источники» знал только про OpenAlex, и стенд с молчащим
+    поставщиком новостей выглядел совершенно здоровым.
+    """
+    install(monkeypatch, [httpx.ConnectError("[SSL: UNEXPECTED_EOF_WHILE_READING]")])
+    src = source(tmp_path)
+    for i in range(health.FAIL_THRESHOLD):
+        src._fetch(f"term {i}", "en")
+
+    section = _sources_section()
+
+    assert section["gnews"]["название"] == "Google News"
+    assert section["gnews"]["доступен"] is False
+    assert section["gnews"]["отказов"] == health.FAIL_THRESHOLD
+    assert any("Google News недоступен" in w for w in section["предупреждения"])
+
+
+def test_health_молчит_пока_источники_живы(monkeypatch, tmp_path):
+    install(monkeypatch, [_Response(200, FEED)])
+    source(tmp_path)._fetch("edge ai", "en")
+
+    section = _sources_section()
+
+    assert section["gnews"]["доступен"] is True
+    assert "предупреждения" not in section
+
+
+# --- окно прогона ----------------------------------------------------------
+
+def test_окно_считает_только_свой_прогон(monkeypatch, tmp_path):
+    """В отчёт о запросе идёт «что было за этот прогон», а не с запуска стенда."""
+    src = source(tmp_path)
+    install(monkeypatch, [httpx.ConnectError("boom")])
+    src._fetch("старый отказ", "en")                 # было до окна
+
+    window = health.Window()
+    install(monkeypatch, [_Response(200, FEED)])
+    src._fetch("свежий термин", "en")
+
+    row = window.snapshot()["gnews"]
+    assert row["обращений"] == 1
+    assert row["отказов"] == 0                       # прошлый отказ не приписан прогону
+    assert window.warnings() == []
+
+
+def test_окно_показывает_отказ_прогона(monkeypatch, tmp_path):
+    window = health.Window()
+    install(monkeypatch, [httpx.ConnectError("[SSL: UNEXPECTED_EOF_WHILE_READING]")])
+    src = source(tmp_path)
+    for i in range(health.FAIL_THRESHOLD):
+        src._fetch(f"term {i}", "en")
+
+    row = window.snapshot()["gnews"]
+    assert row["обращений"] == health.FAIL_THRESHOLD
+    assert row["доступен"] is False
+    assert any("Google News недоступен" in w for w in window.warnings())
+
+
+def test_окно_молчит_про_источники_из_кэша(monkeypatch, tmp_path):
+    """Всё пришло из кэша — источник в срезе прогона не появляется."""
+    src = source(tmp_path)
+    install(monkeypatch, [_Response(200, FEED)])
+    src._fetch("edge ai", "en")
+
+    window = health.Window()
+    src._fetch("edge ai", "en")                      # попадание в кэш
+
+    assert window.snapshot() == {}
+
+
+def test_окно_сообщает_про_старый_кэш(monkeypatch, tmp_path):
+    """Ответ из просроченного кэша — повод сказать об этом в отчёте."""
+    src = source(tmp_path)
+    install(monkeypatch, [_Response(200, FEED)])
+    src._fetch("edge ai", "en")
+    src.cache.ttl = 1e-9
+
+    window = health.Window()
+    install(monkeypatch, [httpx.ConnectError("boom")])
+    src._fetch("edge ai", "en")
+
+    assert window.snapshot()["gnews"]["ответов_из_старого_кэша"] == 1
+    assert any("просроченного кэша" in w for w in window.warnings())

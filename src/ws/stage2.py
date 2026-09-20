@@ -116,6 +116,7 @@ from .classifier import Classifier, OFFTOPIC, TECH
 from .features import FEATURE_RU, FeatureExtractor
 from .llm import LLM, CallLog
 from .model import Stage1Model
+from .sources import health
 from .sources.base import (BLOG, CODE, COMPANY, DATA, ENCYCLOPEDIA, MODEL, NEWS, PATENT,
                            PREPRINT, PUBLICATION, REPORT, SourceDoc)
 
@@ -1911,6 +1912,10 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
     say(f"Область: {q['area']}; термины: {', '.join(terms)}")
 
     say("Собираю свежие документы из источников")
+    # Окно состояния источников: что молчало или отвечало через раз именно
+    # в этом прогоне. В /api/health счётчики копятся с запуска контейнера —
+    # для отчёта о запросе нужна разница за прогон.
+    sources_window = health.Window()
     docs = harvest(sources, terms, end_year - 1, say)
     timings["сбор документов"] = round(time.time() - t0 - sum(timings.values()), 1)
     if not docs:
@@ -2169,12 +2174,21 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
         # признаков, — это видно рядом в `candidates` и `excluded`.
         "top": len(top_rows),
         "top_requested": top,
+        # Кто из источников молчал или отвечал через раз именно в этом прогоне:
+        # жюри должно видеть, что выдача собрана при отказе части источников.
+        "источники": sources_window.snapshot(),
         "confident_75": sum(1 for r in included if r["probability"] >= 0.75),
         "seconds": round(time.time() - t0, 1),
         "classifier": classifier,
     }
     model_log = [{"step": c.step, "model": c.model, "tokens_in": c.tokens_in,
                   "tokens_out": c.tokens_out, "latency_ms": c.latency_ms} for c in llm.calls]
+    # Если источник молчал или отвечал через раз, это должно быть видно в ответе,
+    # а не только в логе: выдача, собранная при отказе части источников, честно
+    # помечается.
+    warn = sources_window.warnings()
+    if warn:
+        stats["предупреждения_источников"] = warn
     say("готово")
     return {
         "query": text, "parsed": q, "model": llm.model_name, "model_log": model_log,
