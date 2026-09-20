@@ -1,10 +1,18 @@
 """Дымовой тест для CI SourceCraft и локального запуска — без сети и без .env.
 
-Проверяет три вещи: пакет импортируется, обе модели (stage1 — рабочая, на
-обоих этапах; stage2 — вариант expert, альтернатива) загружаются и
-воспроизводят качество на признаках своей обучающей выборки (порог из модели,
-точность не ниже 0,75 по ТЗ), API отвечает на служебные эндпоинты и
-раскрывает обе модели, а кандидатов этапа 2 классифицирует stage1.
+Отвечает на вопрос «поставка работает целиком», по шагам:
+
+1. пакет импортируется;
+2. обе модели (stage1 — рабочая, на обоих этапах; stage2 — вариант expert,
+   альтернатива) загружаются и воспроизводят качество на признаках своей
+   обучающей выборки (порог из модели, точность не ниже 0,75 по ТЗ);
+3. файлы поставки на месте, словарь терминов и промпт перевода — одна пара;
+4. те же файлы попадут в образ API: есть COPY в `Dockerfile` и ни одно
+   правило `.dockerignore` их не выбрасывает из контекста сборки;
+5. 100 названий организаторов считаются офлайн, без ключей и без источников;
+6. API отвечает на служебные эндпоинты, раскрывает обе модели и говорит, что
+   кандидатов этапа 2 классифицирует stage1;
+7. пустой и слишком длинный запрос отклоняются.
 
     WS_DATA_DIR=/tmp/ws-ci python tools/ci/smoke_test.py
 """
@@ -12,6 +20,7 @@
 from __future__ import annotations
 
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -85,6 +94,78 @@ sha = hashlib.sha256(prompt.encode()).hexdigest()
 assert meta.get("prompt_sha256") == sha, ("словарь терминов построен другим промптом перевода: "
                                           f"{meta.get('prompt_sha256')} против {sha}")
 print(f"   {len(REQUIRED)} файлов на месте; словарь терминов и промпт — одна пара (sha256 {sha[:12]})")
+
+step("комплектность образа API")
+# Те же файлы обязаны попасть в образ: проверка организаторов внутри контейнера
+# должна идти офлайн. Забыть COPY легко — каталог data/ в образ едет по частям,
+# и пропажа признаков проявляется не ошибкой, а тихим уходом в источники
+# (и требованием оплаченного ключа OpenAlex) на чужой машине.
+IN_IMAGE = REQUIRED + ["scripts/predict_stage1.py", "app.py", "src/ws/model.py"]
+copied: list[str] = []
+for line in (ROOT / "Dockerfile").read_text(encoding="utf-8").splitlines():
+    parts = line.split()
+    if len(parts) >= 3 and parts[0] == "COPY" and not parts[1].startswith("--"):
+        src, dst = parts[1], parts[2]
+        # Путь в образе должен совпадать с путём в репозитории: иначе скрипты,
+        # которые ищут data/features рядом с собой, файла не найдут.
+        assert dst in (".", f"./{src}", src), f"Dockerfile: COPY {src} {dst} кладёт файлы не по тому пути"
+        copied.append(src)
+missing_in_image = [f for f in IN_IMAGE
+                    if not any(f == c or f.startswith(c.rstrip("/") + "/") for c in copied)]
+assert not missing_in_image, ("в образ API не попадут файлы поставки: "
+                              f"{', '.join(missing_in_image)} — добавьте COPY в Dockerfile")
+print(f"   Dockerfile копирует {len(copied)} путей; все {len(IN_IMAGE)} файлов поставки в образе")
+
+# COPY в Dockerfile — только половина ответа: `.dockerignore` выкидывает пути
+# из контекста сборки ещё до того, как COPY их увидит, и docker об этом молчит.
+# Строка вроде `data/` или `*.jsonl`, добавленная ради веса контекста, оставит
+# образ без признаков обучающей выборки — и офлайн-проверка организаторов внутри
+# контейнера тихо уйдёт в источники. Поэтому сверяем поставку и с этим файлом.
+ignore_file = ROOT / ".dockerignore"
+patterns = [ln.strip() for ln in ignore_file.read_text(encoding="utf-8").splitlines()
+            if ln.strip() and not ln.lstrip().startswith("#")] if ignore_file.exists() else []
+
+
+def _rx(rule: str) -> re.Pattern:
+    """Правило .dockerignore как регулярное выражение.
+
+    Правила разбирает Go (`filepath.Match`), а не shell: `*` и `?` не переходят
+    через `/`, зато `**` — переходит. Питонов `fnmatch` этой разницы не знает
+    и на `*.jsonl` отметил бы `data/features/stage1.jsonl`, которого docker
+    из контекста не выбросит, — CI падал бы на безобидном правиле.
+    """
+    out, i = "", 0
+    while i < len(rule):
+        c = rule[i]
+        if rule.startswith("**", i):
+            out, i = out + ".*", i + 2
+        elif c == "*":
+            out, i = out + "[^/]*", i + 1
+        elif c == "?":
+            out, i = out + "[^/]", i + 1
+        else:
+            out, i = out + re.escape(c), i + 1
+    return re.compile(f"^{out}$")
+
+
+def excluded(path: str) -> str | None:
+    """Правило .dockerignore, из-за которого файл не попадёт в контекст сборки."""
+    hit = None
+    parts = path.split("/")
+    # Путь выпадает и тогда, когда под правило попал любой его каталог-предок.
+    prefixes = ["/".join(parts[:i]) for i in range(1, len(parts) + 1)]
+    for pat in patterns:
+        negate = pat.startswith("!")
+        rx = _rx(pat.lstrip("!").rstrip("/"))
+        if any(rx.match(p) for p in prefixes):
+            hit = None if negate else pat
+    return hit
+
+
+dropped = [(f, excluded(f)) for f in IN_IMAGE if excluded(f)]
+assert not dropped, (".dockerignore выбрасывает файлы поставки из контекста сборки: "
+                     + "; ".join(f"{f} (правило «{rule}»)" for f, rule in dropped))
+print(f"   .dockerignore: {len(patterns)} правил, ни одно не задевает поставку")
 
 step("проверка организаторов без ключей и без интернета")
 # Обещание README: 100 названий организаторов проверяются офлайн. Держится оно
@@ -177,13 +258,25 @@ print(f"   модели: stage1 порог {mi['models']['stage1']['threshold']}
       f"({mi['models'][mi['query_model']]['role']})")
 
 step("здоровье сервиса")
-# В CI нет ключа Yandex AI Studio и не поднят пул воркеров (lifespan не запускается),
-# поэтому 503 «degraded» — штатный ответ; проверяем состав ответа, а не код.
+# В CI нет ключа Yandex AI Studio, поэтому 503 «degraded» — штатный ответ:
+# проверяем состав ответа, а не код. А вот пустой пул воркеров штатным быть не
+# может нигде: под TestClient lifespan не запускается, и раньше именно отсюда
+# в дымовом тесте бралось «воркеров: 0». Теперь пул поднимает сам /api/health,
+# и это состояние на стенде жюри увидеть не должно — проверяем.
 r = client.get("/api/health")
 assert r.status_code in (200, 503), f"/api/health: HTTP {r.status_code}"
 h = r.json()
 for key in ("status", "версия", "база", "модель", "источники", "llm", "задания", "настройки"):
     assert key in h, f"/api/health: нет поля {key}"
+jobs = h["задания"]
+assert jobs["воркеров"] == h["настройки"]["воркеров"], (
+    f"/api/health отдал воркеров {jobs['воркеров']} из {h['настройки']['воркеров']}: "
+    f"пул не поднялся, ошибка пула — {jobs.get('ошибка_пула')}")
+assert jobs.get("ошибка_пула") is None, f"пул не поднялся: {jobs['ошибка_пула']}"
+# Единственная причина degraded в CI — отсутствие ключа LLM.
+if h["status"] != "ok":
+    assert not h["llm"]["ключ_есть"], (
+        f"статус {h['status']} не объясняется отсутствием ключа LLM: {h}")
 assert h["база"]["доступна"], f"база недоступна: {h['база']['ошибка']}"
 assert h["модель"]["файл_есть"], "файла модели этапа 1 нет"
 assert h["модель"]["этап2"]["файл_есть"], "файла модели-альтернативы (stage2.joblib) нет"

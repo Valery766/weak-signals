@@ -1,10 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { getJob } from '../api';
-import { CardBlocks, SignalFacts } from '../components/CardBlocks';
+import { CardBlocks, CardWarningsBlock, SignalFacts } from '../components/CardBlocks';
 import { DocumentsTable } from '../components/DocumentsTable';
 import { ExcludedTable } from '../components/ExcludedTable';
 import { Predictors } from '../components/Predictors';
+import { PrintFooter, PrintSheet } from '../components/PrintFooter';
+import { ReportTopTable } from '../components/ReportTopTable';
+import { modelsUsed, ScoreMethod } from '../components/ScoreMethod';
+import { REPORT_SIGNATURE, SERVICE_HOST, SERVICE_URL, TEAM } from '../config';
 import { ruDateTime, ruNumber, seconds } from '../format';
 import { useJobContext } from '../JobContext';
 import { loadLast } from '../session';
@@ -14,8 +18,17 @@ const POLL_MS = 1500;
 
 /**
  * Страница-отчёт «Инсайт»: документ по всему запросу.
+ *
+ * ТЗ требует, чтобы страница-инсайт читалась как деловой отчёт и печаталась в
+ * PDF, поэтому она построена по структуре документа: титульная шапка с
+ * реквизитами запроса, сводка со счётчиками, таблица ТОП, разделы по каждому
+ * сигналу, перечень исключённых кандидатов и методический раздел «как
+ * считалась оценка». Всё, что есть в отчёте, приходит из ответа сервиса —
+ * страница ничего не досочиняет и ничего не прячет.
+ *
  * Данные берём из состояния приложения, а при перезагрузке страницы
- * повторяем запрос GET /api/job/{id}.
+ * повторяем запрос GET /api/job/{id}: ссылка на отчёт должна открываться
+ * у жюри в чистом браузере.
  */
 export function ReportPage() {
   const { jobId = '' } = useParams();
@@ -24,6 +37,7 @@ export function ReportPage() {
 
   const fromState = state.jobId === jobId && state.result ? state.result : null;
   const [result, setResult] = useState<QueryResult | null>(fromState);
+  const [finishedAt, setFinishedAt] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [stage, setStage] = useState<string>('');
   const timer = useRef<number | null>(null);
@@ -38,8 +52,10 @@ export function ReportPage() {
       try {
         const job = await getJob(jobId, saved?.query ?? '');
         if (!alive) return;
-        if (job.status === 'done' && job.result) setResult(job.result);
-        else if (job.status === 'error') setError(job.error ?? 'неизвестная ошибка');
+        if (job.status === 'done' && job.result) {
+          setResult(job.result);
+          setFinishedAt(job.finished_at ?? job.created_at ?? null);
+        } else if (job.status === 'error') setError(job.error ?? 'неизвестная ошибка');
         else {
           setStage(job.stage ?? 'идёт поиск');
           timer.current = window.setTimeout(tick, POLL_MS);
@@ -79,26 +95,55 @@ export function ReportPage() {
   }
 
   const stats = result.stats;
-  const when = saved?.jobId === jobId ? saved.savedAt : Date.now();
+  const trends = result.trends ?? [];
+  const excluded = result.excluded ?? [];
+  const when = reportDate(finishedAt, saved?.jobId === jobId ? saved.savedAt : null);
+  const whenText = ruDateTime(when);
+  const models = modelsUsed(result.model_log);
 
-  return (
-    <div className="page page--narrow">
+  // Тело документа отдельно от обёртки: при печати оно лежит внутри листа
+  // с повторяющимся колонтитулом (см. PrintSheet), на экране — просто блоки.
+  const body = (
+    <>
+      {/* ------------------------------ шапка ------------------------------ */}
       <header className="report__head">
-        <div className="report__kicker">Аналитический отчёт · слабые сигналы</div>
-        <h1>{result.query}</h1>
-        <div className="report__meta">
-          <span>Дата: {ruDateTime(when)}</span>
-          {result.parsed?.area && <span>Область: {result.parsed.area}</span>}
-          <span>Модель карточек: {result.model ?? '—'}</span>
-          {stats?.classifier?.name && (
-            <span>
-              Классификатор: {stats.classifier.name}
-              {stats.classifier.threshold !== undefined && <>, порог {ruNumber(stats.classifier.threshold)}</>}
-              {stats.classifier.fallback && <> (откат: рабочей модели не было)</>}
-            </span>
-          )}
-          <span>Идентификатор запроса: {jobId}</span>
+        <div className="report__kicker">
+          Аналитический отчёт · слабые сигналы · {TEAM}
         </div>
+        <h1>{result.query}</h1>
+        <p className="report__lead">
+          Отчёт сформирован сервисом «Слабые сигналы» по открытым источникам в момент запроса.
+          Каждое утверждение опирается на документ из таблицы источников; тексты на русском,
+          переводы помечены «автоперевод», оригинальные название, ссылка, дата и язык сохранены.
+        </p>
+
+        <dl className="report__meta">
+          <Meta term="Дата формирования" value={whenText} />
+          <Meta term="Номер задания" value={jobId} mono />
+          {result.parsed?.area && <Meta term="Область" value={result.parsed.area} />}
+          <Meta
+            term="Модель карточек"
+            value={result.model ?? 'не указана'}
+          />
+          <Meta
+            term="Модели в работе"
+            value={models.length > 0 ? models.map((m) => m.model).join(' · ') : 'вызовов не было'}
+          />
+          <Meta
+            term="Классификатор"
+            value={
+              stats?.classifier?.name
+                ? `${stats.classifier.name}${
+                    stats.classifier.threshold !== undefined
+                      ? `, порог ${ruNumber(stats.classifier.threshold)}`
+                      : ''
+                  }${stats.classifier.fallback ? ' (откат: рабочей модели не было)' : ''}`
+                : 'не указан'
+            }
+          />
+          <Meta term="Время поиска" value={seconds(stats?.seconds)} />
+          <Meta term="Адрес отчёта" value={`${SERVICE_HOST}/report/${jobId}`} mono />
+        </dl>
       </header>
 
       <div className="report__actions no-print">
@@ -108,70 +153,159 @@ export function ReportPage() {
         <Link className="btn btn--ghost btn--sm" to="/">
           ← к поиску
         </Link>
+        <span className="report__hint">
+          В диалоге печати выберите «Сохранить как PDF», поля — по умолчанию, фон включать не нужно.
+        </span>
       </div>
 
+      {/* ------------------------------ сводка ----------------------------- */}
       <section className="report-section">
-        <h2>Сводка</h2>
-        <p style={{ marginTop: 8 }}>
+        <h2>Сводка запроса</h2>
+        <div className="report__counters">
+          <Counter value={fmt(stats?.documents)} label="документов обработано" />
+          <Counter value={String(stats?.sources_used?.length ?? '—')} label="источников" />
+          <Counter value={fmt(stats?.candidates)} label="кандидатов" />
+          <Counter value={fmt(stats?.included)} label="включено в ТОП" accent />
+          <Counter value={fmt(stats?.excluded)} label="исключено с причиной" />
+          <Counter value={fmt(stats?.confident_75)} label="с уверенностью > 75 %" />
+          <Counter value={seconds(stats?.seconds)} label="время поиска" />
+        </div>
+
+        <p className="report__summary">
           По запросу обработано <b>{fmt(stats?.documents)}</b>{' '}
           {plural(stats?.documents, 'документ', 'документа', 'документов')} из{' '}
           <b>{stats?.sources_used?.length ?? '—'}</b>{' '}
           {plural(stats?.sources_used?.length, 'источника', 'источников', 'источников')}. Из{' '}
           <b>{fmt(stats?.candidates)}</b> кандидатов в ТОП включено <b>{fmt(stats?.included)}</b>,
           исключено <b>{fmt(stats?.excluded)}</b>; с уверенностью выше 75 % —{' '}
-          <b>{fmt(stats?.confident_75)}</b>. Общее время поиска — {seconds(stats?.seconds)}.
+          <b>{fmt(stats?.confident_75)}</b>.
         </p>
-        {stats?.sources_used && stats.sources_used.length > 0 && (
-          <p className="muted" style={{ fontSize: 13 }}>
-            Источники: {stats.sources_used.join(', ')}.
-          </p>
-        )}
-        {result.parsed?.topic_ru && (
-          <p className="muted" style={{ fontSize: 13 }}>
-            Как разобран запрос: {result.parsed.topic_ru}
-            {result.parsed.terms_en?.length ? ` · термины поиска: ${result.parsed.terms_en.join(', ')}` : ''}
-          </p>
-        )}
+
+        <dl className="report__meta report__meta--wide">
+          {stats?.sources_used && stats.sources_used.length > 0 && (
+            <Meta term="Источники" value={stats.sources_used.join(', ')} />
+          )}
+          {result.parsed?.topic_ru && <Meta term="Как разобран запрос" value={result.parsed.topic_ru} />}
+          {result.parsed?.terms_en && result.parsed.terms_en.length > 0 && (
+            <Meta term="Поисковые термины" value={result.parsed.terms_en.join(' · ')} />
+          )}
+        </dl>
       </section>
 
-      {(result.trends ?? []).map((t, i) => (
-        <section className="report-section" key={`${t.rank}-${t.name_en}`}>
-          <div className="report-section__head">
-            <span className="report-section__num">{i + 1}.</span>
-            <div>
-              <h2>{t.name_ru}</h2>
-              <div className="report-section__en">{t.name_en}</div>
-            </div>
-          </div>
+      {/* ------------------------------ ТОП -------------------------------- */}
+      <section className="report-section">
+        <h2>ТОП-{trends.length} слабых сигналов</h2>
+        <p className="report-section__lead">
+          Балл = стадия (1–4) + тренд (1–3). Порядок задан рангом: вероятность, балл и разнообразие
+          подтверждений. Подробности по каждому сигналу — в разделах ниже.
+        </p>
+        <ReportTopTable trends={trends} />
+      </section>
 
-          <SignalFacts trend={t} />
+      {/* --------------------------- сигналы ------------------------------- */}
+      {trends.map((t, i) => (
+        <section className="report-section report-signal" id={`signal-${i + 1}`} key={`${t.rank}-${t.name_en}`}>
+          <div className="report-signal__top">
+            <div className="report-section__head">
+              <span className="report-section__num">{i + 1}.</span>
+              <div>
+                <h2>{t.name_ru}</h2>
+                <div className="report-section__en">{t.name_en}</div>
+              </div>
+            </div>
+            <SignalFacts trend={t} />
+          </div>
 
           {/* Текст карточки — тот же компонент, что и на странице поиска. */}
           <CardBlocks trend={t} />
+          <CardWarningsBlock trend={t} />
 
           <div className="block">
             <h4>Ключевые предикторы</h4>
             <Predictors items={t.predictors} limit={8} />
           </div>
 
-          <div className="block">
+          <div className="block block--docs">
             <h4>Источники</h4>
             <DocumentsTable documents={t.documents} />
           </div>
         </section>
       ))}
 
-      {result.excluded && result.excluded.length > 0 && (
-        <section className="report-section">
-          <h2>Исключённые кандидаты</h2>
-          <p className="muted" style={{ fontSize: 13, marginTop: 6 }}>
-            Кандидаты, проверенные сервисом и отсеянные с явной причиной.
-          </p>
-          <ExcludedTable items={result.excluded} />
-        </section>
-      )}
+      {/* -------------------------- исключённые ---------------------------- */}
+      <section className="report-section">
+        <h2>Исключённые кандидаты</h2>
+        <p className="report-section__lead">
+          Кандидаты, которых сервис проверил и отсеял. Зрелые технологии, стандарты, хайп и шум
+          выводятся из ТОП с явной причиной — это требование ТЗ, а не умолчание интерфейса.
+        </p>
+        {excluded.length > 0 ? (
+          <ExcludedTable items={excluded} />
+        ) : (
+          <p className="muted">По этому запросу ни один кандидат не был отсеян.</p>
+        )}
+      </section>
+
+      {/* ------------------------ методический блок ------------------------ */}
+      <section className="report-section">
+        <h2>Как считалась оценка</h2>
+        <p className="report-section__lead">
+          Раздел объясняет каждое число отчёта: откуда берётся балл, что означает вероятность,
+          как строится порядок в ТОП, чем отличаются уровни доверия источников и по каким правилам
+          кандидаты выбывают.
+        </p>
+        <ScoreMethod result={result} />
+      </section>
+
+      {/* ------------------------- выходные данные ------------------------- */}
+      <footer className="report__colophon">
+        <p>
+          {REPORT_SIGNATURE}. Отчёт сформирован {whenText}, задание № {jobId}.
+        </p>
+        <p className="muted">
+          Постоянный адрес отчёта: {SERVICE_URL}/report/{jobId}
+        </p>
+      </footer>
+    </>
+  );
+
+  return (
+    <div className="page page--narrow report">
+      <PrintSheet footer={<PrintFooter jobId={jobId} date={whenText} />}>{body}</PrintSheet>
     </div>
   );
+}
+
+/** Строка реквизитов: подпись и значение. В печати идёт в две колонки. */
+function Meta({ term, value, mono = false }: { term: string; value: string; mono?: boolean }) {
+  return (
+    <div className="report__meta-item">
+      <dt>{term}</dt>
+      <dd className={mono ? 'mono' : undefined}>{value}</dd>
+    </div>
+  );
+}
+
+/** Счётчик шапки: крупное число и подпись. */
+function Counter({ value, label, accent = false }: { value: string; label: string; accent?: boolean }) {
+  return (
+    <div className={'report__counter' + (accent ? ' report__counter--accent' : '')}>
+      <b>{value}</b>
+      <span>{label}</span>
+    </div>
+  );
+}
+
+/**
+ * Дата отчёта. Сначала — когда сервис закончил задание (это дата документа),
+ * потом — когда результат сохранён в сессии, и только затем текущее время.
+ */
+function reportDate(finishedAt: string | null, savedAt: number | null): number {
+  if (finishedAt) {
+    const ms = Date.parse(finishedAt);
+    if (!Number.isNaN(ms)) return ms;
+  }
+  return savedAt ?? Date.now();
 }
 
 function fmt(v: number | undefined): string {

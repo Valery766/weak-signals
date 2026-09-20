@@ -168,7 +168,8 @@ def test_ссылки_на_файлы_из_документации_сущест
     rx = re.compile(r"`((?:docs|tests|scripts|tools|data)/[A-Za-z0-9_./-]+\.(?:md|py|json|jsonl))`")
     пропало: list[str] = []
     for path in (ROOT / "README.md", DOCS / "methodology.md", DOCS / "tz-compliance.md",
-                 DOCS / "api.md", DOCS / "SOURCES.md",
+                 DOCS / "api.md", DOCS / "SOURCES.md", DOCS / "architecture.md",
+                 DOCS / "quickstart-jury.md", DOCS / "stand.md", DOCS / "ci-cd.md",
                  DOCS / "notes" / "2026-09-18-stage2-quality.md"):
         for ref in set(rx.findall(text(path))):
             if not (ROOT / ref).exists():

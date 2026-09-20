@@ -14,7 +14,9 @@ export function ruNumber(value: number | null | undefined, digits = 2): string {
 
 export function seconds(s: number | undefined): string {
   if (s === undefined || s === null) return '—';
-  return s >= 60 ? `${Math.floor(s / 60)} мин ${Math.round(s % 60)} с` : `${s.toFixed(1)} с`;
+  if (s >= 60) return `${Math.floor(s / 60)} мин ${Math.round(s % 60)} с`;
+  // Дробная часть — через запятую: документ читают по-русски.
+  return `${s.toFixed(1).replace('.', ',')} с`;
 }
 
 /** Дата вида 2026-04-14 → 14.04.2026; неизвестный формат отдаём как есть. */

@@ -49,6 +49,14 @@ from sklearn.metrics import (accuracy_score, f1_score, precision_score,
 from sklearn.model_selection import RepeatedStratifiedKFold, StratifiedKFold
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def rel_to_root(path: str | Path) -> str:
+    """Путь внутри репозитория — как `data/features/stage1.jsonl`, а не с /Users/…"""
+    try:
+        return Path(path).resolve().relative_to(ROOT).as_posix()
+    except ValueError:
+        return str(path)
 sys.path.insert(0, str(ROOT / "src"))
 
 from ws.features import (BAG_SOURCES, COUNT_SOURCES, FEATURE_RU,  # noqa: E402
@@ -76,7 +84,7 @@ INNER_SPLITS = 5                # внутренняя CV для подбора 
 # у позитивов и коротким каноническим терминам у негативов. Её файлы удалены
 # 17.09.2026 вместе с остальными вариантами; числа ниже — из её метрик того дня
 # (CV и LOAO) и вложенной оценки этим же скриптом. Как пересчитать: термины
-# лежат в поле query_en_v1 датасета, порядок — docs/agent-reports/
+# лежат в поле query_en_v1 датасета, порядок — docs/notes/
 # 2026-09-17-terms-retrain.md.
 BASELINE = {
     "name": "ручные query_en (current)",
@@ -157,7 +165,7 @@ RECOMPUTE_COST = {"время_1_поток": "58 мин", "время_3_пото
 
 # Вторая модель в репозитории — альтернатива, обученная тем же кодом на ручных
 # канонических терминах (вариант expert). Числа сравнения — из прогонов этапа 2
-# на одних и тех же кандидатах и признаках (docs/agent-reports/
+# на одних и тех же кандидатах и признаках (docs/notes/
 # 2026-09-17-dual-model-final.md); пересчитать их здесь нельзя: нужны сеть и LLM.
 ALTERNATIVE = {
     "файл": "data/model/stage2.joblib", "вариант": "expert", "порог": 0.36,
@@ -743,7 +751,7 @@ def main() -> None:
         "(она в таблице вложенной оценки выше), а проверка того, что путь термина и признаков на входе "
         "организаторов работает целиком. Стадия сейчас — константа «пилот»: ни признаки, ни состав "
         "подтверждений стадию организаторов не воспроизводят "
-        "(`docs/agent-reports/2026-09-17-scoring-calibration.md`).",
+        "(`docs/notes/2026-09-17-scoring-calibration.md`).",
         "",
         f"{ORGANIZERS_CHECK['было']}.",
         "",
@@ -758,7 +766,7 @@ def main() -> None:
         f"кандидатах и признаках сводная AUC «ранние сигналы против общих понятий и зрелых» — "
         f"{ALTERNATIVE['auc_ранние_против_общих_и_зрелых']}; кроме того, {ALTERNATIVE['знаки']}. "
         "Поэтому она оставлена только для сравнения "
-        "(`WS_QUERY_MODEL=stage2`), решение — `docs/agent-reports/2026-09-17-dual-model-final.md`.",
+        "(`WS_QUERY_MODEL=stage2`), решение — `docs/notes/2026-09-17-dual-model-final.md`.",
         "",
         "## До и после смены поисковых терминов",
         "",
@@ -769,7 +777,7 @@ def main() -> None:
            else f"признаки `{args.features}`.")
         + " Модель должна получать на входе термины того же стиля, на котором обучена: модель на терминах "
           "v3, получая термины старого промпта, называет «сигналом» 41 % наших негативов, а модель на ручных "
-          "терминах с промптом v3 теряет половину recall (`docs/agent-reports/2026-09-17-terms-retrain.md`).",
+          "терминах с промптом v3 теряет половину recall (`docs/notes/2026-09-17-terms-retrain.md`).",
         "",
         "| Версия | Порог | Accuracy | Precision | Recall | F1 | ROC-AUC | Вложенная accuracy | Вложенный F1 |",
         "|---|---:|---|---|---|---|---|---|---|",
@@ -908,7 +916,9 @@ def main() -> None:
     if metrics_out:
         metrics_out.parent.mkdir(parents=True, exist_ok=True)
         metrics_out.write_text(json.dumps({
-            "features": args.features, "model": model_label, "n": int(len(y)),
+            # Относительно корня репозитория: абсолютный путь с машины, где шло
+            # обучение, уезжает в открытый репозиторий и в /api/model.
+            "features": rel_to_root(args.features), "model": model_label, "n": int(len(y)),
             "n_features": int(X.shape[1]), "C": C_LOGREG, "alpha": WEIGHT_ALPHA, "threshold": best_thr,
             "cv_at_threshold": {k: float(v) for k, v in m_thr.items()},
             "cv_at_05": {k: float(v) for k, v in results["Логистическая регрессия"]["m05"].items()},

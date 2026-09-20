@@ -1,0 +1,14 @@
+# Раз в сутки в 04:30 по Москве: жюри в это время стендом не пользуется,
+# а к утру кэш прогрет и запрос по любой из шести областей идёт быстро.
+[Unit]
+Description=Слабые сигналы: запуск ночного прогрева кэшей
+
+[Timer]
+OnCalendar=*-*-* 04:30:00 Europe/Moscow
+# Пропущенный запуск (ВМ была выключена) догоняем после старта.
+Persistent=true
+RandomizedDelaySec=300
+Unit=ws-warmup.service
+
+[Install]
+WantedBy=timers.target

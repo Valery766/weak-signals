@@ -1,0 +1,338 @@
+{
+ "query": "перспективные решения в финтехе",
+ "parsed": {
+  "area": "Финтех",
+  "topic_ru": "перспективные решения в финтехе",
+  "topic_en": "fintech",
+  "terms_en": [
+   "decentralized finance protocols",
+   "blockchain interoperability solutions",
+   "AI-driven fraud detection",
+   "digital identity verification",
+   "open banking APIs",
+   "tokenization of assets",
+   "central bank digital currencies",
+   "crypto asset management",
+   "regulatory tech compliance",
+   "neobank business models",
+   "agentic payments",
+   "stablecoin settlement rails",
+   "know your agent",
+   "proof of reserves attestation",
+   "embedded lending infrastructure",
+   "real-time payment fraud models"
+  ],
+  "seed_terms_used": true
+ },
+ "model": "YandexGPT Pro",
+ "model_log": [
+  {
+   "step": "разбор запроса (кэш)",
+   "model": "YandexGPT 5.1 Pro yagpt-5.1-2025-08",
+   "tokens_in": 0,
+   "tokens_out": 0,
+   "latency_ms": 0
+  },
+  {
+   "step": "извлечение технологий",
+   "model": "Qwen3.6-35B-A3B",
+   "tokens_in": 1433,
+   "tokens_out": 474,
+   "latency_ms": 2435
+  },
+  {
+   "step": "извлечение технологий",
+   "model": "Qwen3.6-35B-A3B",
+   "tokens_in": 1573,
+   "tokens_out": 567,
+   "latency_ms": 2934
+  },
+  {
+   "step": "классификатор «слабый сигнал»",
+   "model": "LogReg stage1 (короткие англ. термины LLM, промпт v3)",
+   "tokens_in": 0,
+   "tokens_out": 0,
+   "latency_ms": 35
+  }
+ ],
+ "stats": {
+  "timings": {
+   "разбор запроса": 0.0,
+   "сбор документов": 26.9,
+   "извлечение и фильтр": 67.3,
+   "признаки и подтверждения": 177.9,
+   "карточки": 130.5
+  },
+  "documents": 400,
+  "sources_used": [
+   "EPO",
+   "GitHub",
+   "Google News",
+   "Hugging Face",
+   "OpenAlex",
+   "TechCrunch",
+   "The Register",
+   "Y Combinator",
+   "arXiv"
+  ],
+  "candidates": 37,
+  "included": 13,
+  "excluded": 24,
+  "confident_75": 8,
+  "seconds": 402.6,
+  "classifier": {
+   "name": "LogReg stage1 (короткие англ. термины LLM, промпт v3)",
+   "file": "data/model/stage1.joblib",
+   "variant": "inference_v3",
+   "terms_style": "короткие английские термины, которые выписывает LLM: на обучении — YandexGPT из русского описания по промпту data/model/translate_prompt.txt (паре к этой модели; копия — data/model/checks/translate_prompt_v3.txt), на этапе 2 — имена кандидатов, извлечённые из документов",
+   "threshold": 0.38,
+   "fallback": false,
+   "scored": 25,
+   "labelled_signal": 23
+  }
+ },
+ "trends": [
+  {
+   "name_en": "private proof of reserves attestations",
+   "name_ru": "Приватные аттестации доказательств резервов",
+   "probability": 0.957,
+   "predictors": [
+    {
+     "feature": "venture_density",
+     "ru": "венчурная плотность: стартапы и деловые новости против публикаций",
+     "value": 0.0,
+     "contribution": 0.739
+    },
+    {
+     "feature": "openalex_active_years",
+     "ru": "число активных лет: научные публикации (OpenAlex)",
+     "value": 0.0,
+     "contribution": 0.528
+    },
+    {
+     "feature": "bag_techcrunch_volume",
+     "ru": "объём по всем словам названия (не по фразе): статьи TechCrunch (лог.)",
+     "value": 0.693,
+     "contribution": 0.51
+    },
+    {
+     "feature": "bag_github_last2",
+     "ru": "тот же объём за последние 2 года: репозитории GitHub (лог.)",
+     "value": 0.0,
+     "contribution": 0.458
+    }
+   ],
+   "stage": 3,
+   "stage_ru": "пилот",
+   "trend": 2,
+   "trend_ru": "растёт",
+   "score": 5,
+   "exclusion_reason": null,
+   "documents": [
+    {
+     "title": "ushi86/nightproof — Private proof-of-reserves attestations on Midnight Preprod",
+     "url": "https://github.com/ushi86/nightproof",
+     "published": "2026-08-31",
+     "source_name": "GitHub",
+     "source_type": "код",
+     "language": "en",
+     "trust_level": 3,
+     "snippet": "Private proof-of-reserves attestations on Midnight Preprod",
+     "extra": {
+      "stars": 0,
+      "forks": 0,
+      "language": "TypeScript",
+      "topics": [
+       "compact",
+       "midnight",
+       "proof-of-reserves",
+       "typescript",
+       "zero-knowledge"
+      ],
+      "pushed_at": "2026-08-31"
+     },
+     "summary_ru": "Разработчик ushi86 представил реализацию приватных аттестаций доказательств резервов в тестовой сети Midnight Preprod на GitHub в 2026 году [1].",
+     "auto_translated": true
+    },
+    {
+     "title": "usmanian/autonumy-por-attestations — Proof of Reserves attestations for AUTONUMY — Merkle roots, snapshot hashes, and audit trails",
+     "url": "https://github.com/usmanian/autonumy-por-attestations",
+     "published": "2026-04-14",
+     "source_name": "GitHub",
+     "source_type": "код",
+     "language": "en",
+     "trust_level": 3,
+     "snippet": "Proof of Reserves attestations for AUTONUMY — Merkle roots, snapshot hashes, and audit trails",
+     "extra": {
+      "stars": 0,
+      "forks": 0,
+      "language": null,
+      "topics": [],
+      "pushed_at": "2026-05-06"
+     },
+     "summary_ru": "Проект usmanian/autonumy-por-attestations на GitHub включает использование Меркль-корней, хэшей снимков и следов аудита для аттестации доказательств резервов в системе AUTONUMY [2].",
+     "auto_translated": true
+    },
+    {
+     "title": "IZPR: Instant Zero Knowledge Proof of Reserve",
+     "url": "https://doi.org/10.1007/978-3-031-69231-4_15",
+     "published": "2024-11-29",
+     "source_name": "OpenAlex · Lecture notes in computer science",
+     "source_type": "публикация",
+     "language": "en",
+     "trust_level": 1,
+     "snippet": "",
+     "extra": {
+      "cited": 1
+     },
+     "summary_ru": "В научных материалах OpenAlex описан протокол IZPR, обеспечивающий мгновенные доказательства резервов с нулевым разглашением [3].",
+     "auto_translated": true
+    }
+   ],
+   "name_evidence": {
+    "documents": 2,
+    "publishers": 2
+   },
+   "evidence_kinds": 3,
+   "rank_score": 0.8428,
+   "rank": 1,
+   "card": {
+    "description": "Технология приватных аттестаций доказательств резервов позволяет проводить верификацию резервов без раскрытия полной информации о балансах, используя механизмы, основанные на Меркль-корнях, хэшах снимков и следах аудита [2], а также внедряя протоколы с нулевым разглашением для подтверждения наличия резервов без раскрытия их структуры [3]. Новым элементом является реализация таких аттестаций в предварительной версии сети Midnight, ориентированной на конфиденциальность [1].",
+    "advantage": "Потенциальное преимущество — повышение уровня доверия к операторам цифровых активов за счёт регулярной, но приватной проверки резервов, что снижает риски манипуляций и несоответствия обязательствам перед клиентами [3]. Выгода направлена на участников криптоэкономики, включая платформы, выпускающие стейблкоины или управляющие депозитами.",
+    "case": "Разработчик ushi86 запустил реализацию приватных аттестаций доказательств резервов в тестовой среде сети Midnight Preprod в августе 2026 года [1].",
+    "explanation": "Технология находится на стадии пилота, обсуждается преимущественно разработчиками и исследователями в репозиториях GitHub и научных материалах [1][2][3]; по данным источников, тренд растёт, несмотря на отсутствие статьи в Википедии.",
+    "reports_assessment": "",
+    "card_warnings": [
+     "оценка в аналитических отчётах удалена: отчёты эту технологию не оценивают",
+     "аналитические отчёты среди документов есть, но оценка по ним не заполнена",
+     "кейс подтверждён только агрегаторами и пресс-релизами"
+    ]
+   },
+   "report_sources": 1
+  },
+  {
+   "name_en": "stablecoin settlement rails",
+   "name_ru": "Расчетные сети на стейблкоинах",
+   "probability": 0.984,
+   "predictors": [
+    {
+     "feature": "venture_density",
+     "ru": "венчурная плотность: стартапы и деловые новости против публикаций",
+     "value": 0.0,
+     "contribution": 0.739
+    },
+    {
+     "feature": "openalex_active_years",
+     "ru": "число активных лет: научные публикации (OpenAlex)",
+     "value": 0.0,
+     "contribution": 0.528
+    },
+    {
+     "feature": "hype_growth",
+     "ru": "рост при большой базе: разогрев зрелой темы (0–1)",
+     "value": 0.0,
+     "contribution": 0.447
+    },
+    {
+     "feature": "github_active_years",
+     "ru": "число активных лет: репозитории GitHub",
+     "value": 0.0,
+     "contribution": 0.437
+    }
+   ],
+   "stage": 3,
+   "stage_ru": "пилот",
+   "trend": 2,
+   "trend_ru": "растёт",
+   "score": 5,
+   "exclusion_reason": null,
+   "documents": [
+    {
+     "title": "Trace Finance secures $32m to expand stablecoin settlement rails",
+     "url": "https://news.google.com/rss/articles/CBMihgFBVV95cUxPVDVMM0hvR0p0N0JCWjRMWmhDaGlpdmxRWExwalhVZVFDRXdGaXZHblRMSVhNRlNtNkRzX0JGQ25TN2RYYkJMTGZBSm1faGxsMjU5Z2FjQmRDWTFMU1NCRndkcGJXSkJVb0Rtc0lac2lGY1JwTEFwem9SNkthMUg4eWJiUGctQQ?oc=5",
+     "published": "2026-06-18",
+     "source_name": "Google News · Electronic Payments International",
+     "source_type": "новость",
+     "language": "en",
+     "trust_level": 3,
+     "snippet": "Trace Finance secures $32m to expand stablecoin settlement rails &nbsp;&nbsp;",
+     "extra": {
+      "outlet": "Electronic Payments International"
+     },
+     "summary_ru": "Издание Electronic Payments International сообщает, что компания Trace Finance привлекла 32 млн долларов для расширения расчетных сетей на стейблкоинах [1].",
+     "auto_translated": true
+    },
+    {
+     "title": "BPI adopts stablecoin rails for faster cross-border payments",
+     "url": "https://news.google.com/rss/articles/CBMiigFBVV95cUxNYmpLWmpWb2d4b19MSHBsNG9yaTR5ZnltVlZndE1VLXl0U0dGYURYY2JqN3FmNmhQRzN3bEdXQmxfYTFwbGk3TVFRRGpiUTJxUnJqdjliMjJOamhSc3lkd19QY0dpVVQ2c0VaSWVDb0h1NVV0TXNORlQyOC1UNmJfYUVuRmROZE9aelE?oc=5",
+     "published": "2026-07-24",
+     "source_name": "Google News · InsiderPH",
+     "source_type": "новость",
+     "language": "en",
+     "trust_level": 3,
+     "snippet": "BPI adopts stablecoin rails for faster cross-border payments &nbsp;&nbsp;",
+     "extra": {
+      "outlet": "InsiderPH"
+     },
+     "summary_ru": "InsiderPH сообщает, что банк BPI внедряет стейблкойн-рельсы для ускорения кросс-граничных платежей [2].",
+     "auto_translated": true
+    }
+   ],
+   "name_evidence": {
+    "documents": 4,
+    "publishers": 4
+   },
+   "evidence_kinds": 2,
+   "rank_score": 0.8063,
+   "rank": 2,
+   "card": {
+    "description": "Расчетные сети на стейблкоинах используют привязанные к фиатным валютам цифровые активы для передачи средств по блокчейн-инфраструктуре, обеспечивая высокую пропускную способность и низкие издержки на транзакции [6]. Новым элементом является применение стейблкоинов в качестве основы для мгновенных и масштабируемых расчетов в реальном времени между участниками финансовых систем.",
+    "advantage": "Финансовые институты получают возможность проводить кросс-граничные платежи с подтверждением в течение нескольких секунд при значительно меньших комиссиях по сравнению с традиционными системами [6].",
+    "case": "Банк BPI совместно с Meridian запускает стейблкойн-рельсы для ускорения международных платежей [2][3]. Компании Lithic и Lightspark объединяют усилия для запуска глобальной карточной программы, построенной на расчетах через стейблкоин-сети [5].",
+    "explanation": "Технология находится на стадии пилота, о чём свидетельствует ограниченное число внедрений и тестов со стороны отдельных банков и финтех-компаний [2][3][5]. Обсуждается преимущественно стартапами и финансовыми институтами, динамика упоминаний растёт по данным источников.",
+    "reports_assessment": "Аналитический отчёт ARK Invest (2026) оценивает объём транзакций в стейблкоинах как превышающий суммарный объём платежей Visa, PayPal и международных переводов, что указывает на высокий инвестиционный потенциал технологии [6].",
+    "card_warnings": [
+     "кейс подтверждён только агрегаторами и пресс-релизами"
+    ]
+   },
+   "report_sources": 2
+  }
+ ],
+ "excluded": [
+  {
+   "name_en": "identity verification",
+   "name_ru": "верификация личности",
+   "probability": 0.124,
+   "exclusion_reason": "зрелая технология: статья в Википедии 17 лет, публикаций около 5854",
+   "score": 5
+  },
+  {
+   "name_en": "asset tokenization",
+   "name_ru": "Токенизация активов",
+   "probability": 0.021,
+   "exclusion_reason": "модель отнесла к зрелым: главный фактор — падение по источникам, взвешенное по объёму (0–1) (0.484)",
+   "score": 5
+  },
+  {
+   "name_en": "ai agent verification protocols",
+   "name_ru": "протоколы верификации ИИ-агентов",
+   "probability": 0.994,
+   "exclusion_reason": "название встречается только в одном документе и ни в одном индексе источников — это заголовок публикации, а не устоявшееся название технологии",
+   "score": 5
+  },
+  {
+   "name_en": "on chain proof of reserves",
+   "name_ru": "Ончейн-подтверждение резервов",
+   "probability": 0.97,
+   "exclusion_reason": "название встречается только в одном документе и ни в одном индексе источников — это заголовок публикации, а не устоявшееся название технологии",
+   "score": 5
+  }
+ ],
+ "feature_names_ru": {
+  "openalex_total": "объём: научные публикации (OpenAlex) за 8 лет (лог.)",
+  "openalex_last2": "объём: научные публикации (OpenAlex) за последние 2 года (лог.)",
+  "openalex_present": "источник нашёл технологию: научные публикации (OpenAlex)",
+  "openalex_new": "технология моложе 4 лет (10 % объёма ряда): научные публикации (OpenAlex)",
+  "openalex_recent_share": "доля последних 2 лет: научные публикации (OpenAlex)"
+ }
+}

@@ -13,7 +13,9 @@ import re
 import pytest
 
 from ws import llm as llm_mod
-from ws.llm import LLM, LLM_TERMS_WITH_SEEDS, MAX_TERMS, SEED_TERMS
+from ws.llm import (INDEX_MARKET, INDEX_SCIENCE, LLM, LLM_TERMS_WITH_SEEDS, MAX_TERMS,
+                    SEED_TERMS, clean_phrase, frequent_words, index_hits, is_rubric,
+                    verify_terms)
 
 
 class _Response:
@@ -153,39 +155,245 @@ def test_complete_json_raises_without_json(model, api):
 
 
 # --------------------------------------------------------------------------
-# 3. Термины запроса: модель + отраслевой список
+# 3. Поисковые термины: узкие фразы, фильтр рубрик, проверка по индексам
 # --------------------------------------------------------------------------
+# Правило ТЗ, которое здесь защищается: термины — это расширение поискового
+# запроса, а не ответ из знаний модели. Поэтому проверяем три вещи: рубрика
+# в поиск не идёт, неподтверждённая индексами фраза в поиск не идёт, а
+# заготовленный список шести известных областей — такая же подсказка, как
+# фразы модели, и проходит ту же проверку.
 
 
-def test_parse_query_merges_model_terms_with_seed_terms(monkeypatch):
-    """Термины модели идут первыми, отраслевой список добавляется без дублей."""
-    answer = {"area": "Финтех", "topic_ru": "финтех", "topic_en": "fintech",
-              "terms_en": ["Agentic Payments"] + [f"term {i}" for i in range(13)]}
-    monkeypatch.setattr(LLM, "complete_json", lambda self, *a, **kw: dict(answer))
+class FakeModel:
+    """Ответы модели по шагам: «разбор запроса» и «поисковые термины»."""
 
-    data = LLM(api_key="k", folder="f").parse_query("перспективные решения в финтехе")
+    def __init__(self, parse: dict, terms: list | None = None, terms_error: Exception | None = None):
+        self.parse, self.terms, self.terms_error = parse, terms, terms_error
+        self.steps: list[str] = []
+
+    def __call__(self, step, system, user, *args, **kwargs):
+        self.steps.append(step)
+        if step.startswith("поисковые термины"):
+            if self.terms_error is not None:
+                raise self.terms_error
+            return {"terms_en": list(self.terms or [])}
+        return dict(self.parse)
+
+
+def fake_probe(found: dict[str, int], seen: list[str] | None = None):
+    """Проверка по индексам без сети: фраза → сколько документов «нашлось»."""
+    def probe(term: str) -> dict[str, int]:
+        if seen is not None:
+            seen.append(term)
+        n = found.get(term.lower(), 0)
+        return {INDEX_SCIENCE: n} if n else {}
+    return probe
+
+
+def parsed(area: str = "другое", topic_en: str = "energy tech", terms: list | None = None) -> dict:
+    return {"area": area, "topic_ru": "энергетика", "topic_en": topic_en,
+            "terms_en": terms if terms is not None else ["smart grid technologies"]}
+
+
+@pytest.mark.parametrize("term", [
+    "smart grid technologies",      # хвост рубрики плюс слово направления
+    "energy storage solutions",
+    "metamaterials applications",   # две части, вторая — обёртка
+    "digital transformation",
+    "ai powered platforms",         # одни обёртки
+    "robotics",                     # одно слово — это отрасль, а не технология
+    "a very long phrase about new materials for grids",
+])
+def test_rubrics_are_recognised(term):
+    """Рубрику узнаём до обращения к индексам: в индексе она есть всегда."""
+    assert is_rubric(term, ("energy tech", "energy", "grid"))
+
+
+@pytest.mark.parametrize("term", [
+    "grid forming inverter",
+    "solid state transformer",
+    "virtual power plant aggregation",
+    "robot fleet orchestration software",   # обёртка уточняет реальный предмет
+    "embedded lending infrastructure",
+    "prime editing in mammalian cells",
+])
+def test_narrow_phrases_survive_the_filter(term):
+    """Узкую фразу фильтр не трогает, даже если в ней есть слово-обёртка."""
+    assert not is_rubric(term, ("energy tech", "energy", "grid"))
+
+
+def test_clean_phrase_drops_parentheses_and_quotes():
+    """Скобочная расшифровка ломает поиск по точной фразе — убираем её."""
+    assert clean_phrase("high-voltage direct current (HVDC) transmission") == \
+        "high-voltage direct current transmission"
+    assert clean_phrase('  "agentic payments" ') == "agentic payments"
+
+
+def test_frequent_words_finds_words_of_the_area():
+    """Слово, повторяющееся у трети фраз, — слово области, а не технологии."""
+    terms = ["energy storage solutions", "energy forecasting models", "grid forming inverter",
+             "energy management software", "solid state transformer", "grid fault detection",
+             "grid scale battery", "flow battery electrolyte", "wireless power transfer coil"]
+    assert set(frequent_words(terms)) == {"energy", "grid"}
+
+
+def test_verify_terms_keeps_order_and_survives_broken_index():
+    """Порядок фраз сохраняется (от него зависит обрезка), отказ индекса — не отказ запроса."""
+    def probe(term):
+        if term == "вторая":
+            raise RuntimeError("индекс не ответил")
+        return {INDEX_SCIENCE: 3} if term == "первая" else {}
+
+    out = verify_terms(["первая", "вторая", "третья"], probe)
+    assert [r["term"] for r in out] == ["первая", "вторая", "третья"]
+    assert [r["hits"] for r in out] == [3, 0, 0]
+    assert out[0]["indexes"] == [INDEX_SCIENCE]
+
+
+class _Science:
+    def __init__(self, counts: dict[int, int]):
+        self.counts, self.asked = counts, []
+
+    def year_counts(self, term, years):
+        self.asked.append(term)
+        return {y: self.counts.get(y, 0) for y in years}
+
+
+class _Market:
+    def __init__(self, docs: list[tuple[str, str]]):
+        self.docs, self.asked = docs, []
+
+    def search(self, term, limit=10):
+        self.asked.append(term)
+        return [type("Doc", (), {"title": t, "snippet": sn})() for t, sn in self.docs]
+
+
+def test_index_hits_asks_market_only_when_science_is_silent():
+    """Новостной индекс — второй заход: лишний запрос к агрегатору не нужен."""
+    science, market = _Science({2026: 4}), _Market([("Anything", "")])
+    hits = index_hits("grid forming inverter", {INDEX_SCIENCE: science, INDEX_MARKET: market})
+    assert hits == {INDEX_SCIENCE: 4} and market.asked == []
+
+    science, market = _Science({}), _Market([("Bank launches stablecoin settlement rails", "")])
+    hits = index_hits("stablecoin settlement rails", {INDEX_SCIENCE: science, INDEX_MARKET: market})
+    assert hits == {INDEX_MARKET: 1} and market.asked == ["stablecoin settlement rails"]
+
+
+def test_index_hits_needs_the_exact_phrase_in_the_news():
+    """Агрегатор игнорирует кавычки: заметку без самой фразы не засчитываем."""
+    market = _Market([("Stablecoins arrive", "banks discuss settlement of payments")])
+    assert index_hits("stablecoin settlement rails",
+                      {INDEX_SCIENCE: _Science({}), INDEX_MARKET: market}) == {}
+
+
+def test_terms_are_built_for_unknown_area(monkeypatch):
+    """Незнакомая область: фразы строятся на лету, в поиск идут только подтверждённые."""
+    model = FakeModel(parsed(), terms=[
+        {"phrase": "grid forming inverter", "kind": "устройство"},
+        {"phrase": "synchrophasor measurement unit", "kind": "устройство"},
+        {"phrase": "virtual power plant aggregation", "kind": "архитектура"},
+        {"phrase": "solid state transformer", "kind": "устройство"},
+        {"phrase": "energy storage solutions", "kind": "класс продукта"},   # рубрика
+        {"phrase": "quantum grid teleportation", "kind": "метод"},          # нет в индексах
+    ])
+    monkeypatch.setattr(LLM, "complete_json", model)
+    probe = fake_probe({"grid forming inverter": 111, "synchrophasor measurement unit": 40,
+                        "virtual power plant aggregation": 29, "solid state transformer": 1875,
+                        "energy storage solutions": 4808})
+
+    data = LLM(api_key="k", folder="f").parse_query("технологии для энергетики", probe=probe)
+    report = data["terms_probe"]
+
+    assert data["area"] == "другое" and data["seed_terms_used"] is False
+    assert data["terms_en"] == ["grid forming inverter", "synchrophasor measurement unit",
+                                "virtual power plant aggregation", "solid state transformer"]
+    # Рубрику сняли до индексов, выдуманную фразу — по индексам.
+    assert report["сняты как рубрики"] == ["energy storage solutions"]
+    assert report["нет в индексах"] == ["quantum grid teleportation"]
+    assert report["источник фраз"] == "шаг «поисковые термины»"
+    assert {x["фраза"] for x in report["подтверждены"]} == set(data["terms_en"])
+    assert "поисковые термины" in model.steps and "разбор запроса" in model.steps
+
+
+def test_seed_terms_are_a_hint_and_pass_the_same_check(monkeypatch):
+    """Шесть известных областей: заготовка — подсказка, её проверяют так же."""
+    own = [f"narrow term {i}" for i in range(12)]
+    model = FakeModel(parsed(area="Финтех", topic_en="fintech"), terms=own)
+    monkeypatch.setattr(LLM, "complete_json", model)
+    # Индекс знает все фразы модели и ровно две заготовленные из двенадцати.
+    known = {t: 5 for t in own}
+    known["agentic payments"] = 169
+    known["tokenized deposits"] = 76
+    seen: list[str] = []
+    probe = fake_probe(known, seen)
+
+    data = LLM(api_key="k", folder="f").parse_query("перспективные решения в финтехе", probe=probe)
     terms = data["terms_en"]
 
     assert data["area"] == "Финтех" and data["seed_terms_used"] is True
-    assert len(terms) == MAX_TERMS                      # не больше потолка
-    assert terms[:LLM_TERMS_WITH_SEEDS] == answer["terms_en"][:LLM_TERMS_WITH_SEEDS]
-    # Дубль отличается регистром — остаться должен один, из ответа модели.
-    assert [t for t in terms if t.lower() == "agentic payments"] == ["Agentic Payments"]
-    # Отраслевые фразы действительно добавились.
-    assert "stablecoin settlement rails" in terms
-    assert set(terms) - set(answer["terms_en"]) <= set(SEED_TERMS["Финтех"])
+    # Заготовленные фразы действительно проверялись по индексам.
+    assert set(SEED_TERMS["Финтех"]) <= set(seen)
+    # Подтверждённые заготовки вошли, неподтверждённые — нет.
+    assert terms[-2:] == ["agentic payments", "tokenized deposits"]
+    assert "proof of reserves attestation" not in terms
+    # Фразы модели не вытесняют подсказку целиком.
+    assert terms[:LLM_TERMS_WITH_SEEDS] == own[:LLM_TERMS_WITH_SEEDS]
+    assert len(terms) <= MAX_TERMS
+    # Подсказка ушла и в промпт шага терминов — как образец нужной узости.
+    assert data["terms_probe"]["кандидатов"] == len(own) + len(SEED_TERMS["Финтех"])
 
 
-def test_parse_query_unknown_area_has_no_seeds(monkeypatch):
-    """Для области вне датасета отраслевого списка нет, термины модели не режутся."""
-    answer = {"area": "Биотех", "topic_ru": "биотех", "topic_en": "biotech",
-              "terms_en": ["organ on a chip", "organ on a chip", "cell free dna"]}
-    monkeypatch.setattr(LLM, "complete_json", lambda self, *a, **kw: dict(answer))
+def test_parse_query_falls_back_to_parse_terms_when_terms_step_fails(monkeypatch):
+    """Отказ шага терминов не роняет запрос: остаются термины разбора."""
+    model = FakeModel(parsed(terms=["grid forming inverter", "energy storage solutions"]),
+                      terms_error=RuntimeError("LLM недоступна"))
+    monkeypatch.setattr(LLM, "complete_json", model)
+    probe = fake_probe({"grid forming inverter": 111})
 
-    data = LLM(api_key="k", folder="f").parse_query("биотех")
+    data = LLM(api_key="k", folder="f").parse_query("технологии для энергетики", probe=probe)
 
-    assert data["area"] == "другое" and data["seed_terms_used"] is False
-    assert data["terms_en"] == ["organ on a chip", "cell free dna"]
+    assert data["terms_en"] == ["grid forming inverter"]
+    assert data["terms_probe"]["источник фраз"] == "разбор запроса"
+
+
+def test_parse_query_keeps_model_terms_when_index_confirms_nothing(monkeypatch):
+    """Молчит индекс — ищем по непроверенным фразам, но говорим об этом в отчёте."""
+    terms = ["grid forming inverter", "synchrophasor measurement unit", "solid state transformer"]
+    model = FakeModel(parsed(), terms=terms)
+    monkeypatch.setattr(LLM, "complete_json", model)
+
+    data = LLM(api_key="k", folder="f").parse_query("энергетика", probe=fake_probe({}))
+
+    assert data["terms_en"] == terms
+    assert "непроверенные" in data["terms_probe"]["статус"]
+    assert data["terms_probe"]["нет в индексах"] == terms
+
+
+def test_rubric_only_answer_is_reported_not_dropped(monkeypatch):
+    """Если модель ответила одними рубриками — ищем по ним, но отчёт это говорит."""
+    rubrics = ["energy storage solutions", "smart grid technologies",
+               "clean energy technologies", "energy management software"]
+    monkeypatch.setattr(LLM, "complete_json", FakeModel(parsed(), terms=rubrics))
+    probe = fake_probe({t.lower(): 100 for t in rubrics})
+
+    data = LLM(api_key="k", folder="f").parse_query("энергетика", probe=probe)
+
+    assert data["terms_en"] == rubrics
+    assert data["terms_probe"]["сняты как рубрики"] == []
+    assert "рубрик" in data["terms_probe"]["статус"]
+
+
+def test_probe_can_be_switched_off(monkeypatch):
+    """WS_TERMS_PROBE=0 — офлайн-прогон: к индексам не ходим, фразы берём как есть."""
+    terms = [f"narrow term {i}" for i in range(20)]
+    monkeypatch.setattr(LLM, "complete_json", FakeModel(parsed(), terms=terms))
+    monkeypatch.setenv("WS_TERMS_PROBE", "0")
+
+    data = LLM(api_key="k", folder="f").parse_query("энергетика")
+
+    assert data["terms_en"] == terms[:MAX_TERMS]
+    assert data["terms_probe"]["подтверждены"] == []
+    assert "выключена" in data["terms_probe"]["статус"]
 
 
 # --------------------------------------------------------------------------

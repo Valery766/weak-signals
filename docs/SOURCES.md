@@ -243,8 +243,8 @@ agent identity management», а не термины), и они стали не�
 
 ## Аналитические отчёты (`reports`)
 
-Каталог `data/reports/catalog.json` — 25 публичных документов 2024–2026 гг. о технологических
-трендах: WEF Top 10 Emerging Technologies, MIT Technology Review 10 Breakthrough Technologies,
+Каталог `data/reports/catalog.json` — 25 документов 2024–2026 гг. о технологических
+трендах, из них 24 публичных: WEF Top 10 Emerging Technologies, MIT Technology Review 10 Breakthrough Technologies,
 Stanford AI Index, Deloitte Tech Trends, CB Insights, ARK Big Ideas, a16z, Sequoia, Nature
 «Technologies to watch», NIST (AI 100-2, FIPS 203), ENISA Threat Landscape, BIS Annual Economic
 Report, Банк России (финтех и НПС), ИСИЭЗ НИУ ВШЭ, ЦСР, плюс технологический форсайт-2040

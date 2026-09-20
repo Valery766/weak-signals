@@ -1,0 +1,11 @@
+# Каждые пять минут, первый запуск через две минуты после загрузки ВМ.
+[Unit]
+Description=Слабые сигналы: запуск проверки здоровья стенда
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+Unit=ws-watchdog.service
+
+[Install]
+WantedBy=timers.target

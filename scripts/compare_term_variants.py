@@ -25,7 +25,7 @@
 Так выглядит запуск на том, что осталось в репозитории. Полный прогон
 17.09.2026 (четыре варианта и четыре пути терминов, включая «чистую машину»
 мимо кэша LLM) сохранён в `data/model/checks/compare.json`; команда, которой
-он получен, — в `docs/agent-reports/2026-09-17-terms-retrain.md`.
+он получен, — в `docs/notes/2026-09-17-terms-retrain.md`.
 
 Файлы модели: `data/features/stage1_<имя>.jsonl`, `data/model/stage1_<имя>.joblib`,
 `data/model/stage1_<имя>-metrics.json`. У двух вариантов, оставшихся в
@@ -33,7 +33,7 @@
 `stage1.joblib`, `stage1-metrics.json`; `expert` → `stage2.*`. Файлы остальных
 вариантов (current, inference) удалены 17.09.2026 вместе с их признаками —
 скрипт скажет, чего не хватает, а как их пересоздать, написано в
-`docs/agent-reports/2026-09-17-terms-retrain.md`.
+`docs/notes/2026-09-17-terms-retrain.md`.
 Csv проверок: `<checks-dir>/<модель><префикс>{xlsx,neg,live,hard}.csv`.
 """
 
@@ -159,7 +159,7 @@ def variant_files(name: str) -> tuple[Path, Path, Path]:
     missing = [str(f.relative_to(ROOT)) for f in out if not f.exists()]
     if missing:
         raise SystemExit(f"вариант «{name}»: нет файлов {', '.join(missing)}. Варианты current и inference "
-                         f"удалены 17.09.2026; как их пересоздать — docs/agent-reports/"
+                         f"удалены 17.09.2026; как их пересоздать — docs/notes/"
                          f"2026-09-17-terms-retrain.md")
     return out
 

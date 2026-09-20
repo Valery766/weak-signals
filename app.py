@@ -259,6 +259,12 @@ def _finish_job(job_id: str, status: str, result: dict | None = None,
             job["stage"] = "готово"
             STATS["выполнено"] += 1
             INDEX[job["key"]] = job_id       # поздний результат снова годится для дедупликации
+        elif job.get("timed_out") and _pipeline_alive(job_id):
+            # Предел времени вышел, но брошенный прогон ещё считается. Ключ
+            # дедупликации не снимаем: иначе повтор той же формулировки (а жюри
+            # после ошибки повторяет почти всегда) запустил бы на двух воркерах
+            # ВМ второй точно такой же расчёт — вдвое дольше и вдвое дороже.
+            STATS["ошибок"] += 1
         else:
             STATS["ошибок"] += 1
             INDEX.pop(job.get("key", ""), None)   # неудачу не переиспользуем
@@ -388,46 +394,103 @@ def _execute_with_timeout(job_id: str) -> None:
         STATS["зависших"] += 1
     log.warning("event=job_timeout job=%s limit=%ss", job_id, QUERY_TIMEOUT_S)
     _finish_job(job_id, "error",
-                error=f"превышено время выполнения запроса ({QUERY_TIMEOUT_S} с). "
-                      "Часть источников уже попала в кэш — повторите запрос, он пройдёт быстрее.")
+                error=f"превышено отведённое время ({QUERY_TIMEOUT_S} с). Расчёт продолжается "
+                      "в фоне и обычно заканчивается в ближайшие минуты: повторите тот же "
+                      "запрос — готовый результат вернётся сразу, источники уже в кэше.")
 
 
 def _worker_loop(number: int) -> None:
     """Воркер: берёт задание из очереди и не умирает ни от какой ошибки."""
     log.info("event=worker_start worker=%s", number)
-    while not STOPPING.is_set():
-        with QUEUE_CV:
-            while not QUEUE and not STOPPING.is_set():
-                QUEUE_CV.wait(timeout=1.0)
-            if STOPPING.is_set():
-                break
-            job_id = QUEUE.popleft()
-            job = JOBS.get(job_id)
-            if job is None or job["status"] != "queued":
-                continue
-            job["status"] = "running"
-            job["stage"] = "старт"
-            job["started_ts"] = time.time()
-        log.info("event=job_start job=%s worker=%s query=%r", job_id, number, job.get("query"))
-        try:
-            _execute_with_timeout(job_id)
-        except Exception:  # noqa: BLE001 — воркер обязан пережить любую ошибку
-            log.exception("event=worker_error job=%s worker=%s", job_id, number)
-            _finish_job(job_id, "error", error="внутренняя ошибка сервиса, попробуйте ещё раз")
-    log.info("event=worker_stop worker=%s", number)
+    try:
+        while not STOPPING.is_set():
+            with QUEUE_CV:
+                while not QUEUE and not STOPPING.is_set():
+                    QUEUE_CV.wait(timeout=1.0)
+                if STOPPING.is_set():
+                    break
+                job_id = QUEUE.popleft()
+                job = JOBS.get(job_id)
+                if job is None or job["status"] != "queued":
+                    continue
+                job["status"] = "running"
+                job["stage"] = "старт"
+                job["started_ts"] = time.time()
+            log.info("event=job_start job=%s worker=%s query=%r", job_id, number, job.get("query"))
+            try:
+                _execute_with_timeout(job_id)
+            except Exception:  # noqa: BLE001 — воркер обязан пережить любую ошибку
+                log.exception("event=worker_error job=%s worker=%s", job_id, number)
+                _finish_job(job_id, "error", error="внутренняя ошибка сервиса, попробуйте ещё раз")
+    except BaseException:  # noqa: BLE001 — поток не имеет права умереть молча
+        # Сюда доходит только то, что не ловится выше: например MemoryError в
+        # самом цикле или SystemExit из библиотеки. Пул поднимет ensure_workers()
+        # (его зовут /api/health и POST /api/query), но в логе должна остаться
+        # причина, иначе «воркеров: 1» через неделю никто не объяснит.
+        log.exception("event=worker_crash worker=%s", number)
+        raise
+    finally:
+        log.info("event=worker_stop worker=%s", number)
 
 
-def ensure_workers() -> None:
-    """Поднять пул воркеров. Идемпотентно: зовётся из lifespan и из POST /api/query."""
+def ensure_workers() -> dict:
+    """Поднять пул воркеров. Идемпотентно: lifespan, POST /api/query, /api/health.
+
+    Не бросает исключений: если ОС отказывается создавать поток (кончилась
+    память на ВМ), это повод показать причину в /api/health, а не уронить
+    запрос жюри. Возвращает состояние пула для ответа мониторинга.
+    """
+    started, error = 0, None
     with LOCK:
-        alive = [t for t in WORKERS if t.is_alive()]
-        WORKERS[:] = alive
-        missing = QUERY_WORKERS - len(alive)
-        for i in range(missing):
-            t = threading.Thread(target=_worker_loop, args=(len(alive) + i + 1,),
-                                 daemon=True, name=f"ws-worker-{len(alive) + i + 1}")
+        if STOPPING.is_set():
+            return {"живых": 0, "поднято": 0, "ошибка": "сервис останавливается"}
+        WORKERS[:] = [t for t in WORKERS if t.is_alive()]
+        for _ in range(QUERY_WORKERS - len(WORKERS)):
+            number = len(WORKERS) + 1
+            t = threading.Thread(target=_worker_loop, args=(number,), daemon=True,
+                                 name=f"ws-worker-{number}")
+            try:
+                t.start()
+            except RuntimeError as exc:   # can't start new thread — кончились ресурсы
+                error = f"{type(exc).__name__}: {exc}"
+                log.error("event=worker_start_failed number=%s error=%s", number, exc)
+                break
             WORKERS.append(t)
-            t.start()
+            started += 1
+        alive = sum(1 for t in WORKERS if t.is_alive())
+    if started:
+        log.info("event=workers_restored started=%s alive=%s", started, alive)
+    return {"живых": alive, "поднято": started, "ошибка": error}
+
+
+def _pipeline_alive(job_id: str) -> bool:
+    """Жив ли поток, считающий это задание (имя потока задаёт _execute_with_timeout)."""
+    name = f"ws-pipeline-{job_id}"
+    return any(t.name == name and t.is_alive() for t in threading.enumerate())
+
+
+def _reap_lost_jobs() -> list[str]:
+    """Добить задания, чей обработчик исчез.
+
+    Штатный предел времени ставит `_execute_with_timeout`, но он живёт внутри
+    воркера: если упал сам воркер, задание остаётся «в работе» навсегда.
+    Дедупликация считает такое задание свежим и отдаёт его жюри на каждый
+    повтор запроса — то есть один упавший поток тихо ломает целую
+    формулировку. Проверка дешёвая, её делает /api/health раз в 30 секунд.
+    """
+    limit = QUERY_TIMEOUT_S + 60
+    now = time.time()
+    with LOCK:
+        lost = [j["job_id"] for j in JOBS.values()
+                if j["status"] == "running"
+                and now - (j.get("started_ts") or j.get("created_ts") or now) > limit
+                and not _pipeline_alive(j["job_id"])]
+    for job_id in lost:
+        log.error("event=job_lost job=%s limit=%ss", job_id, limit)
+        _finish_job(job_id, "error",
+                    error="задание потеряно: обработчик остановился. Повторите поиск — "
+                          "источники уже в кэше, и он пройдёт быстрее.")
+    return lost
 
 
 # --- ограничение частоты по IP ---------------------------------------------
@@ -552,7 +615,11 @@ def _submit(kind: str, text: str, top: int, params: dict, request: Request,
             twin_id = INDEX.get(key)
             twin = JOBS.get(twin_id) if twin_id else None
             if twin is not None:
-                fresh = twin["status"] in ("queued", "running") or (
+                # Задание после таймаута числится ошибкой, но его прогон ещё идёт:
+                # такой повтор прицепляем к нему, а не считаем заново.
+                still_running = (twin["status"] == "error" and twin.get("timed_out")
+                                 and _pipeline_alive(twin_id))
+                fresh = twin["status"] in ("queued", "running") or still_running or (
                     twin["status"] == "done"
                     and time.time() - twin.get("created_ts", 0.0) <= ttl.total_seconds())
                 if fresh:
@@ -561,7 +628,10 @@ def _submit(kind: str, text: str, top: int, params: dict, request: Request,
                     log.info("event=dedup_hit job=%s query=%r", twin_id, text)
                     return {"job_id": twin_id, "status": twin["status"], "deduplicated": True,
                             "queue_position": position,
-                            "сообщение": "такой запрос уже выполняется или выполнен недавно — "
+                            "сообщение": ("расчёт по этому запросу всё ещё идёт после "
+                                          "превышения отведённого времени — откройте тот же "
+                                          "отчёт через несколько минут") if still_running else
+                                         "такой запрос уже выполняется или выполнен недавно — "
                                          "отдаём тот же результат"}
                 INDEX.pop(key, None)
         if kind == "query":
@@ -590,7 +660,7 @@ def _submit(kind: str, text: str, top: int, params: dict, request: Request,
         if wait is not None:
             raise HTTPException(429, f"слишком много запросов с одного адреса: не больше "
                                      f"{RATE_PER_IP} за {RATE_WINDOW_S // 60} минут. "
-                                     f"Повторите через {wait // 60 + 1} мин.")
+                                     f"Повторите через {-(-wait // 60)} мин.")
         JOBS[job_id] = {
             "job_id": job_id, "kind": kind, "status": "queued", "stage": "в очереди",
             "log": [], "result": None, "error": None, "query": text, "norm": norm,
@@ -727,12 +797,19 @@ def health() -> JSONResponse:
         db_ok, db_error = False, f"{type(exc).__name__}: {exc}"
 
     models = _models_health()                     # без замка: прогрев не должен блокировать health
+
+    # Раньше health только докладывал о пустом пуле, и стенд оставался
+    # «degraded» до первого запроса жюри (пул поднимал лишь POST /api/query).
+    # Теперь проверка лечит: поднимает недостающие потоки и добивает задания,
+    # чей обработчик исчез. Пустой пул после ремонта — настоящая авария.
+    pool = ensure_workers()
+    lost = _reap_lost_jobs()
     llm_ok = bool(os.getenv("YC_API_KEY") and os.getenv("YC_FOLDER_ID"))
 
     with LOCK:
         running = sum(1 for j in JOBS.values() if j["status"] == "running")
         queued = len(QUEUE)
-        workers_alive = sum(1 for t in WORKERS if t.is_alive())
+        workers_alive = pool["живых"]
         counters = dict(STATS)
 
     # Откат этапа 2 на stage1.joblib сервис не роняет: запросы выполняются,
@@ -749,7 +826,10 @@ def health() -> JSONResponse:
         "llm": {"ключ_есть": llm_ok, "модель": os.getenv("YC_MODEL", "yandexgpt"),
                 "заглушка": FAKE_QUERY},
         "задания": {"в_работе": running, "в_очереди": queued, "воркеров": workers_alive,
-                    "лимит_очереди": QUEUE_MAX, **counters},
+                    "лимит_очереди": QUEUE_MAX, **counters,
+                    "восстановлено_воркеров": pool["поднято"],
+                    "потеряно_заданий": len(lost),
+                    "ошибка_пула": pool["ошибка"]},
         "настройки": {"воркеров": QUERY_WORKERS, "таймаут_с": QUERY_TIMEOUT_S,
                       "кэш_результата_мин": RESULT_TTL_MIN, "лимит_с_ip": RATE_PER_IP,
                       "окно_лимита_мин": RATE_WINDOW_S // 60,
@@ -869,7 +949,7 @@ def runtime() -> dict:
 MODEL_PATHS = {"stage1": STAGE1_MODEL_PATH, "stage2": STAGE2_MODEL_PATH}
 # Какая модель классифицирует кандидатов этапа 2. По умолчанию рабочая stage1;
 # WS_QUERY_MODEL=stage2 включает вариант expert — им воспроизводится сравнение
-# моделей из docs/agent-reports/2026-09-17-dual-model-final.md.
+# моделей из docs/notes/2026-09-17-dual-model-final.md.
 QUERY_MODEL_KEY = "stage2" if os.getenv("WS_QUERY_MODEL", "stage1").strip() == "stage2" else "stage1"
 
 

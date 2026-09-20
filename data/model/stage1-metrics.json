@@ -1,5 +1,5 @@
 {
- "features": "/Users/valerycherevko/Desktop/ЛЦТ 2026/weak-signals/data/features/stage1.jsonl",
+ "features": "data/features/stage1.jsonl",
  "model": "data/model/stage1.joblib",
  "n": 256,
  "n_features": 71,

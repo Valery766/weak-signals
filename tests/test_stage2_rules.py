@@ -700,3 +700,137 @@ def test_index_sources_match_the_feature_set():
     """
     from ws.features import COUNT_SOURCES
     assert set(stage2.INDEX_SOURCES) == set(COUNT_SOURCES)
+
+
+# --------------------------------------------------------------------------
+# 12. Терминность названия: рубрика вендора вместо названия технологии
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("name, cores", [
+    # Хвост-рубрика снимается, головные модификаторы дают второй вариант ядра.
+    ("grid resilience solutions", ["grid resilience"]),
+    ("advanced energy storage solutions", ["advanced energy storage", "energy storage"]),
+    ("ai driven smart grid optimization", ["ai driven smart grid", "smart grid"]),
+    ("ai driven energy consumption optimization",
+     ["ai driven energy consumption", "energy consumption"]),
+    ("smart metering technology", ["smart metering"]),
+    # Служебные слова на краю ядра не оставляем: «robotics as a» не фраза.
+    ("robotics as a service", []),
+    # Хвоста-рубрики нет — правило неприменимо, как бы ни выглядело имя.
+    ("stablecoin settlement rails", []),
+    ("private proof of reserves attestations", []),
+    ("AI mineral exploration", []),
+    # «model», «generation», «computing» — хвост настоящих терминов организаторов.
+    ("robot foundation models", []),
+    ("P&ID generation", []),
+    ("photonic computing", []),
+    # От имени остаётся одно слово — такое ядро уже неотличимо от общего слова.
+    ("SIEM platform", []),
+    ("microgrid management systems", []),
+])
+def test_rubric_cores(name, cores):
+    assert stage2.rubric_cores(name) == cores
+
+
+def test_rubric_check_excludes_name_absent_from_indexes():
+    """Точной фразы нет ни в одном индексе, ядро — тысячи работ."""
+    feats = {f"{k}_total": 0.0 for k in stage2.INDEX_SOURCES}
+    core = {"core": "grid resilience", "core_n": 2591, "phrase_max": 0.0}
+    reason = stage2.rubric_check("grid resilience solutions", feats, core)
+    assert reason and reason.startswith("название не является устоявшимся термином")
+    assert "grid resilience" in reason and "точной фразы нет" in reason
+
+
+def test_rubric_check_excludes_rubric_over_mature_core():
+    """Фраза в индексе есть, но ядро встречается на три порядка чаще."""
+    core = {"core": "energy storage", "core_n": 250996, "phrase_max": 180.0}
+    reason = stage2.rubric_check("advanced energy storage solutions", {}, core)
+    assert reason and "energy storage" in reason and "реже" in reason
+
+
+@pytest.mark.parametrize("core", [
+    None,                                                          # источник молчит
+    {"core": "ai portfolio", "core_n": 80, "phrase_max": 25.0},    # ядро само не устоялось
+    {"core": "smart grid", "core_n": 43554, "phrase_max": 2533.0}, # фраза устоялась не хуже ядра
+    {"core": "underwater robotic", "core_n": 4224, "phrase_max": 181.0},
+])
+def test_rubric_check_keeps_names_with_their_own_index_trace(core):
+    assert stage2.rubric_check("любое название", {}, core) is None
+
+
+def test_rubric_check_runs_after_name_check_and_before_maturity(prediction, market_docs):
+    """Причина называет именно название-рубрику, а не зрелость ядра."""
+    feats = {"openalex_total": 0.0, "wiki_exists_en": 1.0, "wiki_age": 12.0, "news_365d": 3.0}
+    core = {"core": "energy storage", "core_n": 250996, "phrase_max": 0.0}
+    reason = stage2.exclusion_reason("advanced energy storage solutions", prediction(0.9),
+                                     feats, market_docs,
+                                     name_stats={"doc_n": 3, "doc_pub": 3, "pool": 300},
+                                     core_stats=core)
+    assert reason.startswith("название не является устоявшимся термином")
+    # Без индексного следа ядра правило молчит, и кандидата судят общие правила:
+    # те же признаки дают вердикт зрелости, а не вердикт о названии.
+    without = stage2.exclusion_reason("advanced energy storage solutions", prediction(0.9),
+                                      feats, market_docs,
+                                      name_stats={"doc_n": 3, "doc_pub": 3, "pool": 300},
+                                      core_stats=None)
+    assert without and without.startswith("массовый продукт")
+
+
+class _CoreCounts:
+    """Заглушка OpenAlex: отдаёт заранее заданный ряд по фразе-ядру."""
+
+    def __init__(self, totals: dict, fail: set | None = None):
+        self.totals, self.fail, self.asked = totals, fail or set(), []
+
+    def year_counts(self, term, years):
+        self.asked.append(term)
+        if term in self.fail:
+            raise RuntimeError("источник отказал")
+        return {years[-1]: self.totals.get(term, 0)}
+
+
+def test_rubric_core_stats_asks_only_names_with_a_rubric_tail():
+    """Цена правила: запрос уходит только по ядрам, и по каждому один раз."""
+    feats = {"openalex_total": 0.0}
+    names = ["grid resilience solutions", "stablecoin settlement rails",
+             "advanced energy storage solutions"]
+    src = _CoreCounts({"grid resilience": 2591, "energy storage": 250996,
+                       "advanced energy storage": 3000})
+    stats = stage2.rubric_core_stats({"openalex": src}, names,
+                                     {n: feats for n in names}, [2025, 2026])
+
+    assert sorted(src.asked) == ["advanced energy storage", "energy storage", "grid resilience"]
+    assert stats["grid resilience solutions"]["core_n"] == 2591
+    # Из двух вариантов ядра берём тот, у которого след в индексе больше.
+    assert stats["advanced energy storage solutions"]["core"] == "energy storage"
+    assert "stablecoin settlement rails" not in stats
+
+
+def test_rubric_core_stats_stays_silent_when_the_source_fails():
+    """Отказ источника не должен снимать кандидата: статистики просто нет."""
+    names = ["grid resilience solutions"]
+    feats = {n: {"openalex_total": 0.0} for n in names}
+    src = _CoreCounts({}, fail={"grid resilience"})
+    assert stage2.rubric_core_stats({"openalex": src}, names, feats, [2025, 2026]) == {}
+    assert stage2.rubric_core_stats({}, names, feats, [2025, 2026]) == {}
+
+
+def test_rubric_rule_does_not_touch_the_organizers_signals():
+    """Главная гарантия правила: ни один сигнал организаторов до него не доходит.
+
+    У 100 канонических терминов организаторов (`data/features/stage2.jsonl`,
+    поле `query_en` — та самая фраза, по которой считались признаки) нет ни
+    одного хвоста-рубрики, поэтому `rubric_cores` возвращает пустой список и
+    правило не может их снять ни при каком пороге. Тест сторожит и список
+    RUBRIC_TAIL: добавление в него «model» или «generation» уронит его сразу.
+    """
+    import json
+    from pathlib import Path
+
+    dataset = Path(__file__).resolve().parents[1] / "data/features/stage2.jsonl"
+    rows = [json.loads(line) for line in dataset.read_text().splitlines()]
+    signals = [r for r in rows if r["label"] == 1]
+    assert len(signals) == 100
+    touched = [r["query_en"] for r in signals if stage2.rubric_cores(r["query_en"])]
+    assert touched == []

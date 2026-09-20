@@ -35,12 +35,9 @@ except ImportError:  # pragma: no cover
     sys.exit("Нужен openpyxl: .venv/bin/pip install openpyxl")
 
 ROOT = Path(__file__).resolve().parents[1]
-XLSX = Path(
-    os.environ.get(
-        "WS_XLSX",
-        "/Users/valerycherevko/Library/Caches/weak-signals/signals_100.xlsx",
-    )
-)
+# Файл организаторов (100 сигналов) лежит вне репозитория: путь задаётся
+# переменной WS_XLSX, умолчание ищет его рядом с датасетом.
+XLSX = Path(os.environ.get("WS_XLSX") or ROOT / "data" / "dataset" / "signals_100.xlsx")
 OUT_DIR = ROOT / "data" / "dataset"
 OUT_POS = OUT_DIR / "positives.jsonl"
 OUT_README = OUT_DIR / "README.md"
@@ -262,6 +259,9 @@ def split_companies(raw: str) -> list[str]:
 
 
 def build() -> list[dict]:
+    if not XLSX.exists():
+        sys.exit(f"нет файла с сигналами: {XLSX}\n"
+                 "укажите путь к таблице организаторов: WS_XLSX=/путь/к/файлу.xlsx")
     wb = openpyxl.load_workbook(XLSX, data_only=True)
     ws = wb[wb.sheetnames[0]]
     terms = json.loads(TERMS_FILE.read_text(encoding="utf-8"))

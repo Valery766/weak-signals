@@ -1,0 +1,12 @@
+# Сторож стенда: проверяет /api/health и чинит перезапуском то, что чинится.
+[Unit]
+Description=Слабые сигналы: проверка здоровья стенда
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+WorkingDirectory=/srv/weak-signals
+ExecStart=/bin/bash /srv/weak-signals/tools/stand_watchdog.sh
+TimeoutStartSec=300

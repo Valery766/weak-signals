@@ -15,6 +15,12 @@ COPY static ./static
 COPY docs ./docs
 COPY data/dataset ./data/dataset
 COPY data/model ./data/model
+# Признаки обучающей выборки едут в образ вместе с моделью: на них держится
+# обещание «проверка 100 названий организаторов идёт без ключей и без сети»
+# (scripts/predict_stage1.py берёт готовый вектор по id из словаря терминов).
+# Без этого каталога проверка внутри контейнера молча уходит в источники
+# и требует оплаченного ключа OpenAlex. Комплектность стережёт tools/ci/smoke_test.py.
+COPY data/features ./data/features
 COPY data/reports ./data/reports
 COPY app.py .
 

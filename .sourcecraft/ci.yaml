@@ -3,10 +3,14 @@
 #
 # checks        — на каждое предложение изменений в main и на push в main:
 #                 бэкенд (зависимости, компиляция, автотесты pytest, дымовой
-#                 тест — импорты, модель этапа 1 на признаках обучающей выборки,
-#                 ответы API без сети) и сборка React-интерфейса (web/dist).
-# docker-images — сборка образов api и web и проверка docker-compose: на push
-#                 в main, если менялись Dockerfile / зависимости / compose, и на теги v*.
+#                 тест — импорты, обе модели на признаках своих обучающих выборок,
+#                 комплектность поставки и образа API, офлайн-проверка 100 названий
+#                 организаторов, ответы API без сети) и сборка React-интерфейса
+#                 (web/dist).
+# docker-images — сборка образов api и web, офлайн-проверка 100 названий
+#                 организаторов внутри собранного образа и разбор обоих
+#                 docker-compose (базового и продового): на push в main, если
+#                 менялись Dockerfile / зависимости / compose, и на теги v*.
 # ai-review     — AI-навыки SourceCraft на каждое предложение изменений в main:
 #                 ревью изменений по требованиям кейса и аудит соответствия ТЗ.
 # ai-audit      — ежедневно в main: аудит соответствия ТЗ, ревью примеров выдачи
@@ -27,11 +31,13 @@ on:
         branches: ["main"]
         paths:
           - Dockerfile
+          - .dockerignore
           - requirements.txt
           - docker-compose.yml
           - web/Dockerfile
           - web/package.json
           - web/nginx.conf
+          - deploy/docker-compose.prod.yml
           - .sourcecraft/ci.yaml
     - workflows: [docker-images]
       filter:
@@ -85,13 +91,24 @@ workflows:
           - name: api-image
             script:
               - docker build --tag weak-signals-api:ci .
+              # Обещание README и docs/quickstart-jury.md: проверка 100 названий
+              # организаторов идёт без ключей и без сети. Внутри образа она держится
+              # на том, что в него попали и модель, и словарь терминов, и признаки
+              # обучающей выборки. Забытый COPY проявляется не ошибкой, а тихим
+              # уходом в источники, поэтому проверяем прогоном, а не наличием файла.
+              - 'docker run --rm -e WS_DATA_DIR=/tmp/ws weak-signals-api:ci python scripts/predict_stage1.py data/dataset/positives.jsonl --out /tmp/organizers.csv --no-evidence | tee /tmp/offline.log'
+              - 'grep -q "сеть не нужна" /tmp/offline.log'
           - name: web-image
             script:
               - docker build --tag weak-signals-web:ci web
           - name: compose-config
             script:
               - cp -n .env.example .env
+              # Продовый compose проверяем отдельно: он переопределяет базовый файл
+              # тегом `!reset` (без него порты 8000 и 3000 остались бы открытыми
+              # в интернет), а поддержка тега есть не во всех версиях compose.
               - if docker compose version >/dev/null 2>&1; then docker compose config --quiet && echo "compose OK"; else echo "compose plugin is absent on the worker, skipped"; fi
+              - if docker compose version >/dev/null 2>&1; then docker compose -f docker-compose.yml -f deploy/docker-compose.prod.yml config --quiet && echo "prod compose OK"; else echo "skipped"; fi
 
   ai-review:
     tasks:

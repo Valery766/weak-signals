@@ -50,6 +50,14 @@ rsync -a --stats "${ITEMS[@]}" stand:/srv/ws-data/ | tail -4 && echo "кэши �
 echo "--- 4/5 сборка и запуск контейнеров ---"
 ssh stand "cd /srv/weak-signals && sudo $COMPOSE up -d --build 2>&1 | tail -25 && sudo $COMPOSE ps"
 
-echo "--- 5/5 проверка ---"
-ssh stand 'for i in 1 2 3 4 5 6; do sleep 15; curl -s -m 15 http://localhost:8000/api/model | head -c 120 && break; echo "api ещё не готов ($i)"; done; echo; curl -s -o /dev/null -w "web: %{http_code}\n" http://localhost:3000/; sudo ss -tlnp | grep -E ":80 |:443 " | head -3'
+echo "--- 5/6 таймеры стенда (ночной прогрев, сторож здоровья) ---"
+ssh stand 'sudo bash /srv/weak-signals/deploy/install-timers.sh' | tail -8
+
+echo "--- 6/6 проверка ---"
+# Наружу торчит только 80/443 (ports: !reset [] в прод-компоузе), поэтому
+# проверяем через Caddy по домену, а не по localhost:8000 — так же, как жюри.
+ssh stand 'for i in 1 2 3 4 5 6 7 8; do sleep 15; code=$(curl -s -o /tmp/h.json -w "%{http_code}" -m 20 https://signals.digital-projects.tech/api/health || echo 000); [ "$code" = 200 ] && break; echo "api ещё не готов ($i): $code"; done; python3 -c "
+import json
+d = json.load(open(\"/tmp/h.json\"))
+print(\"health:\", d[\"status\"], \"версия\", d[\"версия\"], \"воркеров\", d[\"задания\"][\"воркеров\"], \"ключ LLM\", d[\"llm\"][\"ключ_есть\"])"; sudo ss -tlnp | grep -E ":80 |:443 " | head -3'
 echo "=== $(date '+%H:%M:%S') DONE — можно включать VPN ==="

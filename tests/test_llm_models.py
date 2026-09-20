@@ -17,7 +17,7 @@ import pytest
 
 from ws import llm as llm_mod
 from ws.llm import (ENDPOINT, ENDPOINT_OPENAI, LLM, MODELS, ROLE_CARD, ROLE_CLASSIFY,
-                    ROLE_EXTRACT, ROLE_PARSE, TRANSPORT_OPENAI, TRANSPORT_YANDEX,
+                    ROLE_EXTRACT, ROLE_PARSE, ROLE_TERMS, TRANSPORT_OPENAI, TRANSPORT_YANDEX,
                     cache_key, display_name, model_id, read_answer, step_role,
                     strip_thinking, transport_of)
 
@@ -116,10 +116,14 @@ def api(studio):
 
 
 def test_default_models_by_step(api):
-    """По умолчанию — победители сравнения, каждый на своём шаге."""
+    """По умолчанию — победители замера 20.09, каждый на своём шаге.
+
+    Раскладка и её обоснование — docs/notes/2026-09-18-model-ab.md; здесь
+    закреплено только то, что менять её можно лишь вместе с замером.
+    """
     assert api.model_for("разбор запроса") == "yandexgpt-5.1"
     assert api.model_for("извлечение технологий") == "qwen3.6-35b-a3b"
-    assert api.model_for("карточка") == "qwen3-235b-a22b-fp8"
+    assert api.model_for("карточка") == "qwen3.6-35b-a3b"
     # Шаг классификации забирает stage2 через llm.model для ws.classifier.
     assert api.model == "yandexgpt-5.1"
     # Шаг без своей роли (перевод названий этапа 1) идёт на базовой модели.
@@ -131,6 +135,7 @@ def test_step_role_covers_repeat_calls():
     assert step_role("карточка (повтор)") == ROLE_CARD
     assert step_role("извлечение технологий") == ROLE_EXTRACT
     assert step_role("разбор запроса") == ROLE_PARSE
+    assert step_role("поисковые термины") == ROLE_TERMS
     assert step_role("фильтр «технология или нет»") == ROLE_CLASSIFY
     assert step_role("перевод названий") == ""
 
@@ -159,19 +164,22 @@ def test_explicit_model_pins_all_steps(studio):
     assert {llm.model_for(s) for s in ("разбор запроса", "карточка")} == {"yandexgpt"}
 
 
-def test_classification_never_gets_openai_only_model(studio, monkeypatch, caplog):
-    """Классификатор умеет только старый транспорт — Qwen туда не уходит.
+def test_classification_accepts_an_openai_only_model(studio, monkeypatch):
+    """На шаг классификации можно поставить любую модель каталога.
 
-    Иначе каждый пакет классификации падал бы молча (`ws.classifier` глушит
-    ошибку пакета), фильтр «технология или нет» переставал бы работать,
-    и шум шёл бы в выдачу без единой заметной ошибки.
+    До 20.09.2026 `base_model()` молча откатывал сюда `yandexgpt-5.1`:
+    `ws.classifier` умел только старый эндпоинт. Теперь он ходит по обоим,
+    и модель этого шага выбирается замером, а не транспортом. Если откат
+    вернётся, замер снова станет невозможен — этот тест его ловит.
     """
     monkeypatch.setenv("WS_LLM_MODEL", "qwen3.6-35b-a3b")
-    with caplog.at_level("WARNING"):
-        llm = LLM(api_key="k", folder="f")
-    assert llm.model == "yandexgpt-5.1"                    # то, что получит Classifier
+    llm = LLM(api_key="k", folder="f")
+    assert llm.model == "qwen3.6-35b-a3b"                  # то, что получит Classifier
     assert llm.model_for("извлечение технологий") == "qwen3.6-35b-a3b"
-    assert "классификация" in caplog.text
+
+    # Точечная переменная шага сильнее общей и тоже не ограничена семейством.
+    monkeypatch.setenv("WS_LLM_MODEL_CLASSIFY", "qwen3-235b-a22b-fp8")
+    assert LLM(api_key="k", folder="f").model == "qwen3-235b-a22b-fp8"
 
 
 def test_yc_model_still_sets_base_model(studio, monkeypatch):
@@ -307,13 +315,13 @@ def test_cached_run_repeats_the_answer_and_the_model(api, studio):
     """Повторный прогон из кэша даёт тот же текст и ту же модель в логе."""
     studio.text = '{"name_en": "agentic payments"}'
     first = api.complete("карточка", "система", "документы")
-    assert studio.models == ["qwen3-235b-a22b-fp8"]
+    assert studio.models == ["qwen3.6-35b-a3b"]
 
     second = LLM(api_key="k", folder="test-folder")
     assert second.complete("карточка", "система", "документы") == first
     assert len(studio.requests) == 1, "второй прогон обязан обслуживаться кэшем"
     assert second.calls[0].step == "карточка (кэш)"
-    assert second.calls[0].model == "Qwen3 235B A22B FP8"
+    assert second.calls[0].model == "Qwen3.6-35B-A3B"
     assert (second.calls[0].tokens_in, second.calls[0].tokens_out) == (0, 0)
 
 
@@ -322,7 +330,7 @@ def test_cache_of_another_model_is_not_reused(api, studio, monkeypatch):
     api.complete("карточка", "система", "документы")
     monkeypatch.setenv("WS_LLM_MODEL_CARD", "yandexgpt-5.1")
     LLM(api_key="k", folder="test-folder").complete("карточка", "система", "документы")
-    assert studio.models == ["qwen3-235b-a22b-fp8", "yandexgpt-5.1"]
+    assert studio.models == ["qwen3.6-35b-a3b", "yandexgpt-5.1"]
 
 
 # --------------------------------------------------------------------------
@@ -393,7 +401,7 @@ def test_model_log_names_the_model_of_every_step(api, studio):
     assert [(c.step, c.model) for c in api.calls] == [
         ("разбор запроса", "YandexGPT 5.1 Pro 23.10.2025"),
         ("извлечение технологий", "Qwen3.6-35B-A3B"),
-        ("карточка", "Qwen3 235B A22B FP8"),
+        ("карточка", "Qwen3.6-35B-A3B"),
     ]
     assert [c.tokens_in for c in api.calls] == [11, 31, 31]
     assert [c.tokens_out for c in api.calls] == [5, 7, 7]
@@ -412,9 +420,10 @@ def test_model_plan_lists_step_and_model(api):
     """План «шаг → модель» читается человеком: его показываем жюри."""
     assert dict(api.model_plan()) == {
         ROLE_PARSE: "YandexGPT 5.1 Pro",
+        ROLE_TERMS: "Qwen3.6-35B-A3B",
         ROLE_EXTRACT: "Qwen3.6-35B-A3B",
         ROLE_CLASSIFY: "YandexGPT 5.1 Pro",
-        ROLE_CARD: "Qwen3 235B A22B FP8",
+        ROLE_CARD: "Qwen3.6-35B-A3B",
     }
 
 
@@ -422,7 +431,7 @@ def test_version_of_openai_model_does_not_leak_folder(api, studio):
     """В логе не должно быть идентификатора каталога из URI ответа."""
     api.complete("карточка", "система", "документы")
     assert "test-folder" not in api.calls[0].model
-    assert api.calls[0].model == "Qwen3 235B A22B FP8"
+    assert api.calls[0].model == "Qwen3.6-35B-A3B"
 
 
 def test_write_card_uses_card_model(api, studio):
@@ -437,6 +446,6 @@ def test_write_card_uses_card_model(api, studio):
     card = api.write_card("agentic payments", "агентские платежи",
                           [{"title": "t", "snippet": "s", "source_name": "Google News"}], "факты")
     assert card["description"] == "о" and card["sources_ru"] == ["резюме"]
-    assert studio.models == ["qwen3-235b-a22b-fp8"] * 2
+    assert studio.models == ["qwen3.6-35b-a3b"] * 2
     assert {r["url"] for r in studio.requests} == {ENDPOINT_OPENAI}
     assert [c.step for c in api.calls] == ["карточка", "карточка (повтор)"]

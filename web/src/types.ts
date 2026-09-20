@@ -29,6 +29,11 @@ export interface TrendCardText {
   explanation?: string;
   /** Как технологию оценивают аналитические отчёты (ТЗ: «оценки в аналитических отчётах»). */
   reports_assessment?: string;
+  /**
+   * Оговорки сервиса к тексту карточки. Бэкенд кладёт их сюда, внутрь card;
+   * встречается и старая форма — список на самом сигнале (см. Trend).
+   */
+  card_warnings?: string[] | Record<string, string>;
 }
 
 export interface Trend {
@@ -58,8 +63,13 @@ export interface Trend {
   /**
    * Поля карточки, которые сервис не смог подтвердить ссылкой на документ.
    * Список имён полей либо «поле → чего не хватает»; интерфейс помечает их.
+   * Бэкенд присылает оговорки внутри `card`; здесь — совместимость со старой формой.
    */
   card_warnings?: string[] | Record<string, string>;
+  /** Сколько документов и издателей подтверждают само название технологии. */
+  name_evidence?: { documents?: number; publishers?: number };
+  /** Название-дубль: более широкое понятие, частным случаем которого является сигнал. */
+  duplicate_of?: string | null;
 }
 
 export interface ExcludedItem {
@@ -92,6 +102,8 @@ export interface Stats {
   confident_75?: number;
   seconds?: number;
   classifier?: ClassifierInfo;
+  /** Сколько секунд занял каждый шаг конвейера: «сбор документов» → 26.9. */
+  timings?: Record<string, number>;
 }
 
 export interface ModelLogEntry {
@@ -107,6 +119,8 @@ export interface ParsedQuery {
   topic_ru?: string;
   topic_en?: string;
   terms_en?: string[];
+  /** Сколько терминов подставлено из заготовок области, а не придумано моделью. */
+  seed_terms_used?: number;
 }
 
 export interface QueryResult {

@@ -34,11 +34,12 @@ import os
 import re
 import time
 from dataclasses import dataclass, field
+from datetime import date
 from pathlib import Path
 
 import httpx
 
-from .sources.base import DATA, REPORT
+from .sources.base import DATA, REPORT, has_phrase, normalize, phrase_forms
 
 log = logging.getLogger(__name__)
 
@@ -84,30 +85,61 @@ MODELS: dict[str, dict] = {
 
 # --- модели по шагам ------------------------------------------------------
 # Роль шага, переменная окружения и модель по умолчанию. Умолчания —
-# победители сравнения на наших данных (docs/methodology.md, раздел 6):
-# извлечение — Qwen3.6-35B-A3B (2 % мусора против 28 % у YandexGPT 5 Pro),
-# карточки — Qwen3 235B (единственная стабильно заполняет оценку по
-# аналитическим отчётам). Разбор запроса и классификация оставлены на
-# YandexGPT: они задают поисковые термины и отсев кандидатов, а YandexGPT
-# при temperature=0 воспроизводима, Qwen — нет.
+# победители замера на наших данных (docs/notes/2026-09-18-model-ab.md,
+# docs/methodology.md §6.1); ни один не выбран «по умолчанию транспорта»:
+# с 20.09.2026 шаг классификации тоже ходит по обоим эндпоинтам каталога.
+#   разбор запроса — YandexGPT 5.1 Pro: область запроса угадана 9/9, а от неё
+#     зависит отраслевой список терминов; пересечение списков двух холодных
+#     прогонов 0,88/0,78/0,33 против 0,33/1,00/0,23 у Qwen3.6 и 0,23/0,28/0,45
+#     у Qwen3 235B — обе Qwen вдобавок относят энергетику к чужой области;
+#   извлечение — Qwen3.6-35B-A3B: 97 % имён проходят фильтр «технология или
+#     нет» против 88 % у YandexGPT 5.1, и 8 с против 19,4 и 111,6 с;
+#   классификация — YandexGPT 5.1 Pro: на 255 размеченных кандидатах точность
+#     0,64 и F1 0,74 против 0,60/0,72 у Qwen3.6 и 0,62/0,70 у Qwen3 235B;
+#   карточки — Qwen3.6-35B-A3B: 0 непоправленных претензий проверки из 14
+#     карточек (у YandexGPT 5.1 — 3, у Qwen3 235B — 1), 5/5 заполненных
+#     оценок по аналитическим отчётам и 13 с на все карточки против 79 с.
 ROLE_PARSE = "разбор запроса"
+ROLE_TERMS = "поисковые термины"
 ROLE_EXTRACT = "извлечение"
 ROLE_CLASSIFY = "классификация"
 ROLE_CARD = "карточка"
-ROLES = (ROLE_PARSE, ROLE_EXTRACT, ROLE_CLASSIFY, ROLE_CARD)
+ROLES = (ROLE_PARSE, ROLE_TERMS, ROLE_EXTRACT, ROLE_CLASSIFY, ROLE_CARD)
 
 ROLE_ENV = {
     ROLE_PARSE: "WS_LLM_MODEL_PARSE",
+    ROLE_TERMS: "WS_LLM_MODEL_TERMS",
     ROLE_EXTRACT: "WS_LLM_MODEL_EXTRACT",
     ROLE_CLASSIFY: "WS_LLM_MODEL_CLASSIFY",
     ROLE_CARD: "WS_LLM_MODEL_CARD",
 }
 # Пустая строка — «как базовая модель» (см. base_model).
+# Шаг «поисковые термины» отдан той же модели, что извлекает технологии из
+# документов: сравнение 20.09.2026 на трёх незнакомых областях (энергетика,
+# новые материалы, биотех) показало, что YandexGPT 5.1 на этом шаге отвечает
+# рубриками («smart grid technology», «CRISPR gene editing», «graphene
+# composites»), а Qwen3.6-35B — узкими фразами («grid forming inverters»,
+# «prime editing in mammalian cells», «MXene 2D material synthesis»).
+# Разбор запроса остаётся на YandexGPT: он задаёт область и русское название,
+# от которых зависит и отраслевой список терминов, и классификация. Прежний
+# довод «YandexGPT при temperature=0 воспроизводима, Qwen — нет» замером
+# 20.09 не подтвердился: два холодных прогона одного запроса дают полностью
+# одинаковый список у YandexGPT 5.1 в 0 случаях из 3, у Qwen3.6 — в 1 из 3.
+# Повторяемость демо держит кэш ответов, а не модель.
+# Карточки пишутся в шесть потоков, поэтому у этого шага есть третий
+# критерий помимо качества и времени — поведение под параллельной нагрузкой.
+# Квота каталога — 10 одновременных сессий генерации на все модели сразу
+# («ai.textGenerationCompletionSessionsCount… allowed 10»), и держит сессию
+# не модель, а её ответ: у Qwen3 235B это 22–50 с, у Qwen3.6-35B — 2–4 с.
+# При двух параллельных запросах сервиса (WS_QUERY_WORKERS=2) шесть потоков
+# карточек с крупной моделью почти гарантированно перекрываются — отсюда
+# «429 Too Many Requests» в прогоне 18.09.
 ROLE_DEFAULTS = {
     ROLE_PARSE: "yandexgpt-5.1",
+    ROLE_TERMS: "qwen3.6-35b-a3b",
     ROLE_EXTRACT: "qwen3.6-35b-a3b",
-    ROLE_CLASSIFY: "",
-    ROLE_CARD: "qwen3-235b-a22b-fp8",
+    ROLE_CLASSIFY: "yandexgpt-5.1",
+    ROLE_CARD: "qwen3.6-35b-a3b",
 }
 # Базовая модель: шаг классификации (его забирает ws.classifier) и все шаги
 # без своей роли — например перевод названий этапа 1.
@@ -119,6 +151,7 @@ FALLBACK_DEFAULT = "yandexgpt-5.1"
 # («карточка (повтор)») попадают в ту же роль, что и основной.
 _STEP_ROLES: tuple[tuple[str, str], ...] = (
     ("разбор запроса", ROLE_PARSE),
+    ("поисковые термины", ROLE_TERMS),
     ("извлечение", ROLE_EXTRACT),
     ("карточка", ROLE_CARD),
     ("классификация", ROLE_CLASSIFY),
@@ -166,16 +199,13 @@ def base_model() -> str:
 
     `WS_LLM_MODEL` — один рычаг на все шаги этапа 2 (например, вернуть всё
     на YandexGPT). `YC_MODEL` оставлен для совместимости со старыми `.env`.
-    Классификатор (`ws.classifier`) умеет только старый транспорт, поэтому
-    модель, доступную лишь по OpenAI-совместимому эндпоинту, сюда не пускаем:
-    иначе каждый пакет классификации молча падал бы, а шум шёл бы в выдачу.
+    С 20.09.2026 `ws.classifier` ходит по обоим транспортам каталога, поэтому
+    прежнего ограничения «сюда только семейство YandexGPT» здесь нет: на шаг
+    классификации становится любая модель каталога, и умолчание этого шага
+    (`ROLE_DEFAULTS`) выбрано замером, а не доступностью транспорта.
     """
-    chosen = _env(ROLE_ENV[ROLE_CLASSIFY]) or _env("WS_LLM_MODEL") or _env("YC_MODEL") or BASE_DEFAULT
-    if transport_of(chosen) != TRANSPORT_YANDEX:
-        log.warning("модель «%s» доступна только по OpenAI-совместимому транспорту, а шаг "
-                    "«классификация» его не поддерживает: беру «%s»", chosen, BASE_DEFAULT)
-        return BASE_DEFAULT
-    return chosen
+    return (_env(ROLE_ENV[ROLE_CLASSIFY]) or _env("WS_LLM_MODEL") or _env("YC_MODEL")
+            or ROLE_DEFAULTS.get(ROLE_CLASSIFY) or BASE_DEFAULT)
 
 
 def model_for_role(role: str, base: str) -> str:
@@ -557,12 +587,35 @@ def finalize_card(data: dict, docs: list[dict], trend: int, name: str = "") -> d
     return data
 
 
-# Узкие поисковые фразы по шести областям датасета методологов.
-# Зачем. LLM по свободному запросу выдаёт общие термины («digital payments»,
-# «insurtech applications»), а слабые сигналы живут в узких формулировках,
-# вокруг которых в 2025–2026 годах появляются стартапы и препринты. Эти
-# списки — отраслевой минимум, который добавляется к терминам модели; сами
-# кандидаты по-прежнему извлекаются только из найденных документов.
+# --- поисковые термины ----------------------------------------------------
+# Зачем это здесь. Термины решают, какие документы вообще увидит конвейер.
+# Модель по свободному запросу охотно отвечает рубриками («digital payments»,
+# «smart grid technologies», «CRISPR gene editing»), а слабые сигналы живут в
+# узких формулировках, которые называют сам механизм («agentic payments»,
+# «grid forming inverters», «prime editing in mammalian cells»). По рубрике
+# источники возвращают обзоры рынка — и дальше весь конвейер работает по
+# обзорам: так выглядел прогон по энергетике 18.09.2026, где в ТОП вышли
+# «технологии умных сетей» и «интеграция ВИЭ».
+#
+# Поэтому термины строятся на лету для ЛЮБОЙ области, в три шага:
+#   1) отдельный шаг LLM предлагает 18–24 узкие фразы (`search_terms`);
+#   2) локальный фильтр снимает рубрики (`is_rubric`): фразу, которая без
+#      слова-обёртки теряет смысл, искать бесполезно;
+#   3) каждая оставшаяся фраза проверяется по индексам (`verify_terms`):
+#      точная фраза обязана встречаться в научном индексе (OpenAlex) или в
+#      новостном (Google News). Не встретилась — в поиск не идёт.
+#
+# Что это НЕ делает: ни один из трёх шагов не добавляет технологию в выдачу.
+# Это расширение поискового запроса — слова, по которым мы идём в источники.
+# Названия технологий по-прежнему извлекаются только из найденных документов
+# (`extract_technologies`), и карточка пишется только по ним; «знание» модели
+# о том, что бывает в отрасли, не может ни попасть в ТОП, ни поднять ранг.
+#
+# Списки ниже — подсказка для шести областей датасета методологов: они дают
+# образец нужной узости в промпте и добавляются в тот же пул кандидатов, где
+# проходят ту же проверку по индексам, что и фразы, придуманные на лету.
+# Без них путь работает полностью (области «другое» — энергетика, новые
+# материалы, биотех — проверены 20.09.2026, см. docs/methodology.md).
 SEED_TERMS: dict[str, list[str]] = {
     "Edge": [
         "on-device inference runtime", "tinyML microcontroller inference",
@@ -617,6 +670,238 @@ SEED_TERMS: dict[str, list[str]] = {
 # иначе четырнадцать общих фраз вытесняют узкие и смысл списка теряется.
 LLM_TERMS_WITH_SEEDS = 10
 MAX_TERMS = 16
+# Сколько фраз просим у модели и сколько максимум проверяем по индексам:
+# проверка стоит один запрос к индексу публикаций на фразу (и ещё один к
+# новостям, если наука молчит), поэтому пул кандидатов ограничен.
+TERM_CANDIDATES = 24
+PROBE_LIMIT = 36
+# Сколько новостей смотрим, когда ищем фразу в новостном индексе.
+PROBE_NEWS_LIMIT = 10
+# Глубина окна для индекса публикаций — та же, что у признаков.
+PROBE_YEARS = 8
+# Меньше этого числа подтверждённых фраз — считаем, что проверка не
+# состоялась (чаще всего это значит, что индекс не ответил): искать по
+# непроверенным терминам модели лучше, чем не искать вовсе.
+MIN_VERIFIED_TERMS = 4
+
+# Слова-обёртки. RUBRIC_TAIL — хвост рубрики: слово, которое само по себе
+# ничего не называет и превращает фразу в заголовок раздела обзора рынка.
+# TERM_GENERIC — общие определения и оценки, из которых фраза состоять не
+# может. Списки намеренно короткие: фильтр должен снимать очевидные рубрики,
+# а не спорить с отраслевой терминологией.
+RUBRIC_TAIL = {
+    "technology", "technologies", "tech", "solution", "solutions", "system", "systems",
+    "application", "applications", "platform", "platforms", "infrastructure", "software",
+    "service", "services", "tool", "tools", "market", "markets", "industry", "industries",
+    "sector", "sectors", "ecosystem", "landscape", "innovation", "innovations", "trend",
+    "trends", "transformation", "modernization", "modernisation", "management",
+    "integration", "optimization", "optimisation", "efficiency", "development",
+    "research", "analytics", "automation", "digitalization", "digitalisation",
+    "approach", "approaches", "framework", "frameworks", "architecture", "architectures",
+    "strategy", "strategies", "initiative", "initiatives", "resources", "algorithms",
+    "capabilities", "techniques", "products", "offerings", "use", "cases",
+}
+TERM_GENERIC = {
+    "advanced", "smart", "intelligent", "modern", "new", "next", "generation", "digital",
+    "green", "clean", "sustainable", "innovative", "emerging", "future", "high", "low",
+    "based", "driven", "powered", "enabled", "native", "augmented", "assisted", "automated",
+    "integrated", "scalable", "secure", "efficient", "effective", "improved", "enhanced",
+    "ai", "ml", "artificial", "intelligence", "machine", "learning", "deep", "neural",
+    "generative", "cloud", "big", "data", "for", "of", "in", "and", "the", "with", "to",
+}
+
+_PAREN_RX = re.compile(r"\s*\([^()]*\)")
+
+
+def clean_phrase(term: str) -> str:
+    """Фраза в том виде, в каком её можно искать дословно.
+
+    Скобочные расшифровки («high-voltage direct current (HVDC) transmission»)
+    ломают поиск по точной фразе — в документах пишут либо одно, либо другое,
+    но не вместе со скобками. Остальное — обычная нормализация пробелов и
+    кавычек; регистр сохраняем, он нужен в интерфейсе.
+    """
+    out = _PAREN_RX.sub(" ", str(term or ""))
+    return " ".join(out.replace('"', " ").replace("«", " ").replace("»", " ").split()).strip(" ,.;:-")
+
+
+def is_rubric(term: str, topic_words: tuple[str, ...] = ()) -> bool:
+    """Рубрика ли это — раздел обзора рынка, а не название технологии.
+
+    Достаточно любого из трёх признаков:
+      * одно слово или больше шести — по такой фразе не ищут: одно слово
+        вернёт всю отрасль, шесть и больше — это уже предложение;
+      * все слова — обёртки и слова самого направления («ai powered
+        solutions», «energy tech»);
+      * короткая фраза (2–3 слова) кончается хвостом рубрики, а перед ним
+        стоит либо ничего значащего, либо слово направления: «energy storage
+        solutions», «smart grid technologies», «metamaterials applications».
+        Длинные фразы так не отсекаем: там обёртка обычно уточняет реальный
+        предмет — «robot fleet orchestration software».
+    """
+    words = normalize(clean_phrase(term)).split()
+    if len(words) < 2 or len(words) > 6:
+        return True
+    filler = TERM_GENERIC | RUBRIC_TAIL | {w for t in topic_words for w in normalize(t).split()}
+    if all(w in filler for w in words):
+        return True
+    return (len(words) <= 3 and words[-1] in RUBRIC_TAIL
+            and (len(words) == 2 or any(w in filler for w in words[:-1])))
+
+
+# --- проверка фраз по индексам --------------------------------------------
+# «Точная фраза должна встречаться»: фразы, которой нет ни в научном, ни в
+# новостном индексе, в отрасли не существует — искать по ней нечего, а в
+# выдачу она всё равно не попадёт (технологии извлекаются из документов).
+# Проверка идёт в два захода, чтобы не тратить лишние запросы: сначала
+# OpenAlex (один запрос на фразу, фразовый фильтр, ответ ложится в тот же
+# дисковый кэш, из которого потом берутся признаки), и только если наука
+# молчит — Google News: «stablecoin settlement rails» или «liquid cooling AI
+# rack» живут в новостях, а не в статьях. Ответ агрегатора перепроверяем
+# локально (`has_phrase`): он часто игнорирует кавычки и отдаёт заметки, где
+# есть отдельные слова, но нет самой фразы.
+
+INDEX_SCIENCE = "OpenAlex"
+INDEX_MARKET = "Google News"
+
+_probe_sources: dict | None = None
+
+
+def probe_sources() -> dict:
+    """Коннекторы для проверки фраз; создаются один раз на процесс."""
+    global _probe_sources
+    if _probe_sources is None:
+        out: dict = {}
+        try:
+            from .sources.openalex_src import OpenAlexSource
+            out[INDEX_SCIENCE] = OpenAlexSource()
+        except Exception as e:      # noqa: BLE001 — без индекса проверка просто не состоится
+            log.warning("индекс публикаций недоступен для проверки фраз: %s", e)
+        try:
+            # Только английская лента: термины английские, русская лента к ним
+            # добавляет второй запрос и ничего не подтверждает.
+            from .sources.gnews import GoogleNews
+            out[INDEX_MARKET] = GoogleNews(languages=("en",))
+        except Exception as e:      # noqa: BLE001
+            log.warning("новостной индекс недоступен для проверки фраз: %s", e)
+        _probe_sources = out
+    return _probe_sources
+
+
+def probe_enabled() -> bool:
+    """WS_TERMS_PROBE=0 выключает проверку: офлайн-прогоны и тесты без сети."""
+    return (os.getenv("WS_TERMS_PROBE") or "1").strip().lower() not in ("0", "false", "no", "off")
+
+
+def probe_years(end_year: int | None = None) -> list[int]:
+    end = end_year or date.today().year
+    return list(range(end - PROBE_YEARS + 1, end + 1))
+
+
+def index_hits(term: str, sources: dict | None = None) -> dict[str, int]:
+    """Сколько документов с ТОЧНОЙ фразой нашли индексы: {индекс: документов}."""
+    term = clean_phrase(term)
+    if len(term) < 3:
+        return {}
+    src = probe_sources() if sources is None else sources
+    hits: dict[str, int] = {}
+    science = src.get(INDEX_SCIENCE)
+    if science is not None:
+        try:
+            n = sum(int(v) for v in science.year_counts(term, probe_years()).values())
+        except Exception as e:      # noqa: BLE001 — недоступный индекс не должен ронять запрос
+            log.warning("проверка фразы «%s» по индексу публикаций: %s", term, e)
+            n = 0
+        if n > 0:
+            hits[INDEX_SCIENCE] = n
+    market = src.get(INDEX_MARKET)
+    if not hits and market is not None:
+        forms = phrase_forms(term)
+        try:
+            docs = market.search(term, PROBE_NEWS_LIMIT)
+        except Exception as e:      # noqa: BLE001
+            log.warning("проверка фразы «%s» по новостному индексу: %s", term, e)
+            docs = []
+        n = sum(1 for d in docs if has_phrase(f"{d.title} {d.snippet}", forms))
+        if n > 0:
+            hits[INDEX_MARKET] = n
+    return hits
+
+
+def frequent_words(terms: list[str], share: float = 0.3, least: int = 3) -> tuple[str, ...]:
+    """Слова, повторяющиеся у трети фраз, — это слова самого направления.
+
+    Тег направления («energy tech») не перечисляет всех его слов, а рубрику
+    узнают именно по ним: «energy storage solutions», «payment processing
+    systems». Слово считается словом области, если встречается не меньше чем
+    у `least` фраз и не меньше чем у `share` от их числа.
+    """
+    if len(terms) < least:
+        return ()
+    counts: dict[str, int] = {}
+    for t in terms:
+        for w in set(normalize(t).split()):
+            counts[w] = counts.get(w, 0) + 1
+    need = max(least, int(len(terms) * share))
+    return tuple(sorted(w for w, n in counts.items() if n >= need and w not in TERM_GENERIC))
+
+
+def phrases(items) -> list[str]:
+    """Список фраз из ответа модели: строки или объекты {"phrase", "kind"}.
+
+    Поле `kind` («метод», «устройство», «протокол»…) в промпте есть не ради
+    ответа, а ради самой модели: назвать носителя для рубрики нечем, и это
+    заметно сокращает число рубрик в ответе. Нам из объекта нужна только фраза.
+    """
+    out: list[str] = []
+    for it in items if isinstance(items, list) else []:
+        raw = (it.get("phrase") or it.get("term") or "") if isinstance(it, dict) else it
+        phrase = clean_phrase(raw) if isinstance(raw, str) else ""
+        if phrase:
+            out.append(phrase)
+    return out
+
+
+def _key(term: str) -> str:
+    """Ключ сравнения фраз: регистр и лишние пробелы не создают дублей."""
+    return " ".join(str(term or "").lower().split())
+
+
+def _unique(terms) -> list[str]:
+    """Фразы без дублей, в исходном порядке; пустые выброшены."""
+    seen: set[str] = set()
+    out: list[str] = []
+    for t in terms:
+        phrase = clean_phrase(t)
+        k = _key(phrase)
+        if k and k not in seen:
+            seen.add(k)
+            out.append(phrase)
+    return out
+
+
+def verify_terms(terms: list[str], probe=None, workers: int = 8) -> list[dict]:
+    """[{term, hits, indexes}] в исходном порядке; hits = 0 — фраза не подтверждена.
+
+    Порядок сохраняем: он определяет, какие фразы попадут в поиск при
+    обрезке по MAX_TERMS, а выдача обязана быть воспроизводимой.
+    """
+    check = probe or index_hits
+    if not terms:
+        return []
+
+    def one(term: str) -> dict:
+        try:
+            hits = check(term) or {}
+        except Exception as e:      # noqa: BLE001
+            log.warning("проверка фразы «%s» не удалась: %s", term, e)
+            hits = {}
+        return {"term": term, "hits": sum(int(v) for v in hits.values()),
+                "indexes": sorted(k for k, v in hits.items() if int(v) > 0)}
+
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=max(1, min(workers, len(terms)))) as ex:
+        return list(ex.map(one, terms))
 
 
 @dataclass
@@ -792,27 +1077,147 @@ class LLM:
    settlement rails", "on-device fraud models"); избегай зрелых массовых тем
    и общих слов вроде "technology", "innovation", "digital payments"}""" % ", ".join(f'"{a}"' for a in AREAS)
 
-    def parse_query(self, text: str) -> dict:
+    TERMS_SYSTEM = """Ты аналитик технологического скаутинга. Тебе называют
+технологическое направление; предложи английские ПОИСКОВЫЕ ФРАЗЫ, по которым
+в открытых источниках находят зарождающиеся технологии этого направления.
+
+Нужны не рубрики направления, а узкие названия конкретных технических
+решений. У каждой фразы обязан быть носитель: метод, устройство, протокол,
+материал, архитектура или класс продукта, который кто-то сделал и описал.
+
+Проверь каждую фразу двумя вопросами и выброси её, если ответ «нет»:
+1) Можно ли под этой фразой представить одну конкретную статью, патент или
+   стартап, а не раздел обзора рынка? «smart grid technology», «digital
+   payments», «robotics solutions», «precision medicine» — это разделы
+   обзора, такие фразы запрещены.
+2) Есть ли в фразе слово, называющее сам механизм — что именно устроено
+   по-новому? «energy storage systems» — нет (область плюс обёртка),
+   «solid state sodium battery» — да; «AI-driven fraud detection» — нет,
+   «graph neural network for card fraud» — да.
+
+Ещё правила:
+- 18–24 фразы по 2–5 английских слов;
+- примерно половина — как пишут в заголовках препринтов и патентов,
+  половина — как пишут в новостях о раундах стартапов;
+- фраза должна существовать в отрасли дословно: каждую мы проверяем по
+  индексу публикаций и по новостному индексу, и фразы, которой там нет,
+  в поиск не попадут;
+- не используй слова-обёртки: technology, technologies, solutions, systems,
+  applications, platform, infrastructure, market, industry, innovation,
+  trends, management, development, tools;
+- не повторяй само направление и его синонимы;
+- не бери зрелые массовые темы, которым больше десяти лет.
+
+Верни ТОЛЬКО JSON:
+{"terms_en": [{"phrase": "английская фраза",
+               "kind": "метод|устройство|протокол|материал|архитектура|класс продукта"}]}"""
+
+    def search_terms(self, topic_ru: str, topic_en: str, text: str,
+                     hint: list[str] | tuple[str, ...] = ()) -> list[str]:
+        """Узкие английские фразы для поиска — отдельный шаг со своей моделью.
+
+        Шаг вынесен из разбора запроса по двум причинам. Во-первых, у него
+        другая модель: разбор определяет область и русское название (их берёт
+        классификатор, и ответ обязан быть воспроизводимым), а фразы лучше
+        предлагает та же модель, что извлекает технологии из документов.
+        Во-вторых, его отказ не должен ронять запрос: вызывающий код ловит
+        исключение и остаётся с терминами разбора.
+
+        `hint` — заготовленный список области, если она из шести известных:
+        он идёт в промпт образцом нужной узости (и отдельно добавляется в
+        пул кандидатов уже в `parse_query`).
+        """
+        lines = [f"Направление: {topic_ru}" + (f" ({topic_en})" if topic_en else ""),
+                 f"Запрос пользователя: «{text}»."]
+        if hint:
+            lines.append("Образец нужной узости для этой области (не повторяй их, "
+                         "предложи другие): " + "; ".join(hint[:8]) + ".")
+        data = self.complete_json("поисковые термины", self.TERMS_SYSTEM,
+                                  "\n".join(lines), max_tokens=2000)
+        return phrases(data.get("terms_en", data) if isinstance(data, dict) else data)
+
+    def parse_query(self, text: str, probe=None) -> dict:
+        """Разбор запроса и поисковые термины: область, тема, проверенные фразы.
+
+        `probe` — проверка фразы по индексам (фраза → {индекс: документов}).
+        По умолчанию берётся `index_hits` (OpenAlex и Google News); тесты и
+        офлайн-прогоны подставляют свою или выключают проверку переменной
+        WS_TERMS_PROBE=0.
+        """
         data = self.complete_json("разбор запроса", self.PARSE_SYSTEM, text, max_tokens=800)
         data.setdefault("terms_en", [])
-        terms = [str(t).strip() for t in data["terms_en"] if str(t).strip()][:14]
         if data.get("area") not in AREAS:
             data["area"] = "другое"
         seeds = SEED_TERMS.get(data["area"], [])
-        if seeds:
-            # Термины модели идут первыми (она видела формулировку запроса),
-            # отраслевой список добавляется следом — без дублей, с учётом
-            # регистра и лишних пробелов.
-            terms = terms[:LLM_TERMS_WITH_SEEDS] + seeds
-        seen: set[str] = set()
-        merged: list[str] = []
-        for t in terms:
-            k = " ".join(t.lower().split())
-            if k and k not in seen:
-                seen.add(k)
-                merged.append(t)
-        data["terms_en"] = merged[:MAX_TERMS]
+        topic_words = tuple(w for w in (str(data.get("topic_en") or ""), str(data.get("area") or ""))
+                            if w and w != "другое")
+
+        # 1. Кандидаты. Основной поставщик — отдельный шаг «поисковые
+        # термины»; термины разбора запроса остаются запасным вариантом на
+        # случай, когда шаг не ответил или ответил слишком коротко.
+        backup = phrases(data["terms_en"])[:14]
+        try:
+            generated = self.search_terms(data.get("topic_ru") or text,
+                                          str(data.get("topic_en") or ""), text, hint=seeds)
+        except Exception as e:      # noqa: BLE001 — отказ шага не роняет запрос
+            log.warning("шаг «поисковые термины» не ответил (%s): беру термины разбора запроса", e)
+            generated = []
+        source = "шаг «поисковые термины»" if len(generated) >= 5 else "разбор запроса"
+        candidates = _unique(generated if len(generated) >= 5 else generated + backup)
+
+        # 2. Фильтр рубрик — до обращения к индексам: рубрика в индексе есть
+        # всегда, проверка её не снимет, а место в поиске она займёт. Слова
+        # направления берём не только из тега: слово, которое повторяется у
+        # трети кандидатов, и есть слово области («energy» в энергетике,
+        # «payment» в финтехе), а «energy storage solutions» — её рубрика.
+        topic_words += frequent_words(candidates)
+        narrow = [t for t in candidates if not is_rubric(t, topic_words)]
+        rubric = [t for t in candidates if t not in narrow]
+        note = ""
+        if not narrow:
+            # Модель ответила одними рубриками: искать по ним лучше, чем не
+            # искать вовсе, но отчёт обязан это показать.
+            narrow, rubric = candidates, []
+            note = "все фразы модели оказались рубриками — ищем по ним"
+        pool = _unique(narrow[:TERM_CANDIDATES] + list(seeds))[:PROBE_LIMIT]
+
+        # 3. Проверка по индексам: в поиск идут только найденные фразы.
+        if probe is not None or probe_enabled():
+            checked = verify_terms(pool, probe)
+            verified = [r["term"] for r in checked if r["hits"] > 0]
+            missing = [r["term"] for r in checked if not r["hits"]]
+            status = "фразы проверены по индексам"
+        else:
+            checked, verified, missing = [], list(pool), []
+            status = "проверка по индексам выключена (WS_TERMS_PROBE=0)"
+        if note:
+            status = f"{note}; {status}"
+
+        # 4. Отбор. Когда у области есть заготовленный список, терминов самой
+        # модели оставляем не больше LLM_TERMS_WITH_SEEDS: иначе они вытеснят
+        # подсказку целиком (и наоборот — подсказка не вытесняет модель).
+        seed_keys = {_key(t) for t in seeds}
+        own = [t for t in verified if _key(t) not in seed_keys]
+        seeded = [t for t in verified if _key(t) in seed_keys]
+        chosen = (own[:LLM_TERMS_WITH_SEEDS] + seeded) if seeded else own
+        chosen = chosen[:MAX_TERMS]
+        if len(chosen) < MIN_VERIFIED_TERMS:
+            # Столько фраз не подтвердилось только если индекс не ответил:
+            # пустой список терминов означал бы пустую выдачу.
+            status = "индексы подтвердили мало фраз — в поиск идут непроверенные термины модели"
+            chosen = _unique(chosen + pool)[:MAX_TERMS]
+
+        data["terms_en"] = chosen
         data["seed_terms_used"] = bool(seeds)
+        data["terms_probe"] = {
+            "источник фраз": source,
+            "кандидатов": len(pool),
+            "подтверждены": [{"фраза": r["term"], "документов": r["hits"], "индексы": r["indexes"]}
+                             for r in checked if r["hits"]],
+            "нет в индексах": missing,
+            "сняты как рубрики": rubric,
+            "статус": status,
+        }
         return data
 
     # --- 2. извлечение технологий из документов -----------------------------

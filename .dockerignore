@@ -1,0 +1,21 @@
+# Контекст сборки образа API (`Dockerfile` в корне). В образ едут только src,
+# scripts, static, docs, data/{dataset,model,features,reports} и app.py, поэтому
+# всё остальное демону отправлять незачем: без этого файла контекст весит 41 МБ
+# (node_modules интерфейса и снимков, история git, локальные кэши), с ним — около 5 МБ.
+# Интерфейс собирается из своего контекста `web/` и своего `web/.dockerignore`.
+.git
+.venv
+.env
+.pytest_cache
+__pycache__/
+*.pyc
+cache/
+out/
+core/
+web/
+tools/
+tests/
+deploy/
+*.db
+*.predictions.csv
+.DS_Store

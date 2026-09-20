@@ -1,0 +1,24 @@
+# Ночной прогрев кэшей стенда: шесть областей ТЗ через публичный API.
+# Ставится скриптом deploy/install-timers.sh, запускается таймером ws-warmup.timer.
+[Unit]
+Description=Слабые сигналы: ночной прогрев кэшей стенда
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+WorkingDirectory=/srv/weak-signals
+ExecStart=/usr/bin/python3 /srv/weak-signals/tools/stand_warmup.py \
+    --base-url https://signals.digital-projects.tech \
+    --log /srv/ws-data/warmup.log \
+    --summary /srv/ws-data/warmup-last.json \
+    --wait 1500 --retries 1
+# Шесть областей на холодную — около полутора часов, и у каждой есть одна
+# повторная попытка (--retries 1), поэтому предел с запасом. Выше него глушим,
+# чтобы прогрев не наложился на следующий суточный запуск.
+TimeoutStartSec=10800
+Nice=10
+
+[Install]
+WantedBy=multi-user.target

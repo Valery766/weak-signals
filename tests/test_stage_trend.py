@@ -3,7 +3,7 @@
 Балл по методике организаторов = стадия (1–4) + тренд (1–3). Правила заданы
 семействами (`stage2.stage_by_rule`, `stage2.trend_by_rule`) и выбранными
 калибровкой константами (`STAGE_RULE`, `TREND_RULE`, см.
-scripts/eval_scoring.py и docs/agent-reports/2026-09-17-scoring-calibration.md).
+scripts/eval_scoring.py и docs/notes/2026-09-17-scoring-calibration.md).
 Здесь проверяются:
 
 1. механика семейств на явно заданных правилах — каждая поправка стадии и

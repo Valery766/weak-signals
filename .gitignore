@@ -23,6 +23,8 @@ web/dist/
 .DS_Store
 tools/screenshots/node_modules/
 tools/screenshots/out/
+# черновые скрипты снимков: пишутся под конкретный прогон и в поставку не идут
+tools/screenshots/_tmp-*
 # служебные каталоги редакторов
 .claude/
 **/.claude/

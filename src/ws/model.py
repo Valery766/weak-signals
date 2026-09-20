@@ -75,8 +75,8 @@ MODEL_CARDS = {
             "этап2_против_stage2": "на одних кандидатах и признаках (прогоны 17.09.2026): AUC «ранние "
                                    "против общих и зрелых» 0,858 и 0,893 против 0,796 и 0,750 у stage2; "
                                    "состав ТОП при равной длине совпадает",
-            "источник": "docs/agent-reports/2026-09-17-terms-retrain.md, §3.2 (inference_v3 · prompt3); "
-                        "docs/agent-reports/2026-09-17-dual-model-final.md",
+            "источник": "docs/notes/2026-09-17-terms-retrain.md, §3.2 (inference_v3 · prompt3); "
+                        "docs/notes/2026-09-17-dual-model-final.md",
             "оговорка": "пара «модель + промпт v3» хрупкая: с прежним промптом доля ложных сигналов 0,41",
         },
     },
@@ -105,8 +105,8 @@ MODEL_CARDS = {
             "знаки_коэффициентов": "5 признаков берут знак против смысла (epo_older_share, mean_fall, "
                                    "techcrunch_recent_share, epo_new, yc_recent_share); у рабочей "
                                    "модели нарушений нет — см. data/model/stage2-metrics.json",
-            "источник": "docs/agent-reports/2026-09-17-stage2-model.md (прогоны), "
-                        "docs/agent-reports/2026-09-17-dual-model-final.md (решение)",
+            "источник": "docs/notes/2026-09-17-stage2-model.md (прогоны), "
+                        "docs/notes/2026-09-17-dual-model-final.md (решение)",
             "оговорка": "через перевод русских описаний YandexGPT непригодна: с прежним промптом "
                         "доля ложных сигналов 0,48 — длинные термины дают пустые ряды",
         },

@@ -40,6 +40,62 @@ neuromorphic microcontroller, confidential edge AI — единственные 
 
 Суммарно на 406 строках новые правила снимают 82 строки (20 %) и не теряют ни
 одного имени, которое организаторы считают слабым сигналом.
+
+Терминность названия (`rubric_check`, замер 20.09.2026)
+-------------------------------------------------------
+Прогон по незнакомой области (энергетика) показал, что в ТОП проходят
+маркетинговые рубрики поставщиков. Признак измерим: у «grid resilience
+solutions» точной фразы нет ни в одном из восьми индексов, а у ядра «grid
+resilience» — 2 591 работа в OpenAlex; у «advanced energy storage solutions» —
+180 против 250 996 у «energy storage». Правило снимает кандидата, если ядро
+названия (без хвостовых слов-рубрик и головных модификаторов) встречается в
+индексе не меньше 500 раз и минимум в 50 раз чаще полной фразы.
+
+  набор                                        задето  из
+  100 канонических терминов организаторов           0  100   (хвоста-рубрики нет ни у одного)
+  100 длинных названий организаторов                0  100   (у семи есть хвост, но ядро — 0–1 работа)
+  156 негативов                                     1  156   («industrial IoT platform»)
+  32 строки ТОП трёх свежих прогонов                5   32   (в энергетике — места 1, 2, 3, 4 и 9)
+
+Название заменять на ядро не стали: замена требует второй волны расчёта
+признаков (≈60 с к прогону в 7 минут), а ядра оказываются либо зрелыми
+(«energy storage», «smart grid»), либо вообще не технологиями («energy
+consumption»), — то есть после пересчёта те же кандидаты уходят как зрелые,
+но с именем, которого в документах как названия технологии нет.
+
+Качество подтверждений (замер 20.09.2026 на трёх прогонах results3)
+-------------------------------------------------------------------
+ТЗ запрещает делать соцсети, блоги, агрегаторы, рекламные публикации и
+пресс-релизы единственным основанием сигнала и даёт два выхода: подтвердить
+независимыми источниками ЛИБО пометить пониженной доверенностью. До 19.09
+требование выполнялось формально — правило «мало подтверждений» пропускало
+любые три документа. Что сделано (подробности и цена — docs/methodology.md,
+раздел «Качество подтверждений»):
+
+  правило                                   эффект на 32 строках ТОП results3
+  страница вендора — не подтверждение       0 (таких страниц в прогонах нет)
+  нет первичного документа И меньше трёх    0 исключено
+    независимых редакций → исключение
+  нет первичного документа, но редакции     3 помечено и понижено: robot
+    есть → отметка пониженной доверенности    foundation models 1→3, agentic
+                                              payments 3→8, know your agent 4→10
+  любительский репозиторий больше не        2 понижено: private proof of
+    считается практическим подтверждением     reserves 1→11, microgrid
+                                              management systems 10→11
+  кейс обязан называть организацию          4 кейса очищено (ники GitHub)
+  склейка одной истории по общим документам  по сохранённым прогонам не измерить:
+                                            наборы docs кандидатов в JSON не
+                                            попадают, число выведено в
+                                            stats.merged_by_docs
+  места под аналитические отчёты            отчёт доезжает до карточки и когда
+    забронированы                             прочих подтверждений уже восемь
+
+Ни один сигнал при этом не потерян, и это важно: robot foundation models и
+agentic payments соответствуют сигналам самих организаторов (pos-026,
+pos-069), то есть жёсткое исключение здесь стоило бы прямых попаданий.
+Отметку они получили потому, что sources/gnews.py ставит доверие 2 только по
+списку TRUSTED, а профильных изданий (The Robot Report, diginomica, TechNode,
+The Next Web) в нём нет; по шкале ТЗ это уровень 2, и чинить надо там.
 """
 
 from __future__ import annotations
@@ -60,8 +116,8 @@ from .classifier import Classifier, OFFTOPIC, TECH
 from .features import FEATURE_RU, FeatureExtractor
 from .llm import LLM, CallLog
 from .model import Stage1Model
-from .sources.base import (BLOG, CODE, COMPANY, DATA, MODEL, NEWS, PATENT, PREPRINT,
-                           PUBLICATION, REPORT, SourceDoc)
+from .sources.base import (BLOG, CODE, COMPANY, DATA, ENCYCLOPEDIA, MODEL, NEWS, PATENT,
+                           PREPRINT, PUBLICATION, REPORT, SourceDoc)
 
 log = logging.getLogger(__name__)
 
@@ -70,8 +126,12 @@ log = logging.getLogger(__name__)
 # раундах и релизах, поэтому венчурно-новостные источники идут первыми и
 # получают больше мест, а научные — меньше (иначе выдачу заполняют
 # названия из заголовков отдельных статей).
-HARVEST = {"gnews": 30, "news": 20, "techcrunch": 20, "yc": 12, "github": 8, "huggingface": 4,
-           "epo": 5, "arxiv": 5, "openalex": 5}
+HARVEST = {"gnews": 30, "news": 20, "techcrunch": 20, "yandex": 8, "yc": 12, "github": 8,
+           "huggingface": 4, "epo": 5, "arxiv": 5, "openalex": 5}
+# Яндекс.Поиск в сборе кандидатов, а не только в подтверждениях: без него русские
+# формулировки не уходят в поиск вовсе и в выдаче остаётся один русский документ
+# на полсотни. Его собственный лимит обращений на запрос (WS_YANDEX_SEARCH_MAX)
+# ограничивает расход: 0,49 ₽ за обращение.
 # Репозитории «сырых» препринтов и дубликатов — не источник, а шум.
 JUNK_VENUES = ("zenodo", "ssrn", "researchgate", "preprints.org", "authorea")
 # GitHub здесь намеренно нет: его лимит (10 запросов/мин без токена) —
@@ -88,8 +148,18 @@ MAX_CANDIDATES = int(os.getenv("WS_MAX_CANDIDATES", "40"))
 # названия и правил зрелости в ТОП оставалось 8–13 позиций вместо 15 по ТЗ.
 # На прогретом кэше каждый дополнительный кандидат стоит доли секунды, на
 # холодном — секунды лимитов API, поэтому значение вынесено в переменную.
-MAX_REPORT_DOCS = 2            # цитат из аналитических отчётов на кандидата
-LOW_CONFIDENCE = 0.25          # ниже — модель уверенно относит к зрелым
+EVIDENCE_LIMIT = 8             # подтверждений на кандидата: по ним пишется карточка
+MAX_REPORT_DOCS = 2            # из них мест, забронированных под аналитические отчёты
+# Ворота правил зрелости: ниже них модель уверенно относит кандидата к зрелым,
+# и мягкие правила («по Википедии», «тренд прошёл пик», «хайп») получают право
+# голоса. Значение подобрано по данным — 100 сигналов организаторов и 156 наших
+# негативов, out-of-fold вероятности рабочей модели (docs/methodology.md, §5.1):
+# на отрезке 0,25…0,31 число снятых сигналов организаторов не меняется (8 из 100
+# на всех пяти сидах разбиения), а негативов правила снимают на 8 больше
+# (107 → 116 из 156). С 0,32 сигналы начинают теряться, поэтому 0,31 — последняя
+# точка «бесплатного» ужесточения. Прежнее значение 0,25 осталось от порога
+# модели 0,48; после переобучения порог стал 0,38, и ворота отстали от него.
+LOW_CONFIDENCE = 0.31
 
 # --- пороги правил зрелости -----------------------------------------------
 # Пороги подобраны так, чтобы правило не сняло НИ ОДНОГО из 100 сигналов
@@ -142,6 +212,82 @@ TREND_RU = {1: "стабильный", 2: "растёт", 3: "растёт бы�
 # а не сигнал рынка. Блоги и пресс-релизы сюда намеренно не входят: ТЗ прямо
 # запрещает опираться на них как на единственное основание.
 PRACTICAL_KINDS = (NEWS, CODE, COMPANY, PATENT, MODEL, REPORT)
+
+# --- первичное подтверждение (ТЗ: агрегатор не может быть единственным) ----
+# Что случилось. Позиция «robot foundation models» прошла все правила, имея
+# восемь подтверждений из одного агрегатора: семь заметок Google News и один
+# репозиторий на 58 звёзд. Формально правило «мало подтверждений» пропускает
+# любые три документа, а репозиторий закрывал требование практического
+# подтверждения. Но восемь пересказов в ленте агрегатора плюс любительский
+# репозиторий — это ровно то, что ТЗ запрещает считать основанием сигнала.
+#
+# Что требуем. Хотя бы один ПЕРВИЧНЫЙ документ: публикация, препринт, патент,
+# аналитический отчёт или новость делового/профильного издания — всё это
+# уровень доверия 1–2 по шкале `sources/base.py`. Репозиторий кода и карточка
+# модели первичным документом не считаются, пока это не заметный инженерный
+# артефакт: «мало звёзд» и «учебный» — про любителя, а не про технологию.
+#
+# Две ступени, потому что ровно так написано в ТЗ: «Социальные сети, личные
+# блоги, агрегаторы, анонимные ресурсы, рекламные публикации и пресс-релизы
+# могут использоваться как первичный индикатор, но не должны быть единственным
+# основанием для включения технологии в итоговую выдачу. Такие сведения должны
+# быть подтверждены независимыми источниками ЛИБО сопровождаться отметкой о
+# пониженной доверенности». То есть исключение — не единственный допустимый
+# ответ: позиция, за которой стоят несколько независимых изданий, может остаться
+# в выдаче с честной отметкой. Исключаем только то, за чем не стоит ни первичный
+# документ, ни независимые издания.
+PRIMARY_TRUST = 2              # уровень доверия, с которого документ первичный
+PRIMARY_KINDS = (PUBLICATION, PREPRINT, PATENT, REPORT)
+PRESS_KINDS = (NEWS, COMPANY, ENCYCLOPEDIA)   # издания: решает уровень доверия
+CODE_PRIMARY_STARS = 200       # ниже — любительский репозиторий
+AGGREGATOR_MIN_PUBS = 3        # независимых изданий, заменяющих первичный документ
+NO_PRIMARY_RANK = 0.6          # отметка о пониженной доверенности в ранге
+# Ленты пресс-релизов: ТЗ называет пресс-релизы прямо, и независимым изданием
+# лента не является — один и тот же релиз расходится по всем сразу.
+PRESS_RELEASE_WIRES = ("pr newswire", "prnewswire", "business wire", "businesswire",
+                       "globenewswire", "globe newswire", "openpr", "ein presswire",
+                       "accesswire", "newswire", "prweb", "интерфакс-пресс-релиз")
+# Учебный репозиторий первичным не считается ни при каких звёздах: «awesome-…»
+# и курсовые наборы собирают тысячи звёзд, не будучи ничьей разработкой.
+AMATEUR_REPO_RX = re.compile(
+    r"\b(tutorial|tutorials|course|courses|homework|assignment|exercise|exercises|"
+    r"example|examples|demo|playground|boilerplate|starter|awesome|cheatsheet|"
+    r"roadmap|interview|учебн\w*|курсов\w*|практикум)\b", re.I)
+
+# --- собственная страница вендора -----------------------------------------
+# Страница на сайте самой компании в разделе «products/solutions» — это её
+# реклама, а не подтверждение. ТЗ прямо запрещает делать блоги и пресс-релизы
+# единственным основанием, и страница вендора — тот же случай: нужен хотя бы
+# один документ, написанный не самим вендором.
+VENDOR_TYPES = (BLOG, COMPANY)          # корпоративный сайт, а не СМИ и не наука
+VENDOR_SECTION_RX = re.compile(
+    r"/(products?|solutions?|platform|services?|offerings?|use-?cases?|technolog\w*)(/|$|[?#])", re.I)
+VENDOR_LABEL_MIN = 4                    # короткий домен («ai.com») брендом не считаем
+
+# --- склейка одной истории по общим документам ----------------------------
+# Извлечение выписывает из одного и того же новостного сюжета несколько имён:
+# «agentic payments» и «know your agent» пришли из одних заметок об Ant
+# International, Visa и Mastercard и заняли в ТОП-15 два места вместо одного.
+# Ядра имён у них разные, поэтому `merge_similar` их не видит; видно другое —
+# кандидаты выписаны из одних документов. Порог: общих документов не меньше
+# половины меньшего набора и не меньше двух (один общий документ — это просто
+# обзорная заметка, в которой названы обе технологии).
+MERGE_DOC_SHARE = 0.5
+MERGE_DOC_MIN = 2
+# И третье условие — сопоставимость опоры: набор поменьше должен быть не
+# меньше половины набора побольше. Без него широкий кандидат поглощал бы
+# узкий: «post-quantum cryptography» из восьми документов съела бы «quantum
+# key distribution», названную в двух из тех же восьми. Это та же логика, по
+# которой `merge_similar` не даёт зонтичному термину съесть настоящий сигнал.
+MERGE_DOC_BALANCE = 0.5
+
+# --- кейс без организации-исполнителя -------------------------------------
+# Кейс в карточке обязан называть исполнителя: компанию, лабораторию или
+# университет. Если единственная опора кейса — репозиторий, «исполнителем»
+# становится ник владельца («Разработчик ushi86 запустил…»), а это не кейс
+# внедрения. Такое поле чистим, а позиция теряет ранг.
+CASE_DOC_TYPES = (CODE, MODEL)          # документы, в которых исполнитель — ник
+NO_CASE_RANK = 0.85                     # множитель ранга позиции без кейса
 # Слова-обёртки: имя, составленное только из них (плюс слова самого
 # направления), — не технология, а общее понятие: «ai-powered robots»,
 # «edge ai infrastructure», «ai security framework».
@@ -193,6 +339,152 @@ def mass_product_name(name: str) -> bool:
     if words & APPLIANCE_WORDS:
         return True
     return bool(words & MARKET_WORDS and words & PRODUCT_WORDS)
+
+
+# --------------------------------------------------------------------------
+# Качество подтверждений: первичный документ и собственная страница вендора
+# --------------------------------------------------------------------------
+
+_URL_RX = re.compile(r"https?://([^/?#]+)([^?#]*)")
+
+
+def _doc_get(doc, field: str, default=None):
+    """Поле документа и у `SourceDoc`, и у его словаря из ответа API.
+
+    Правила подтверждений работают в двух местах: до карточек — по
+    `SourceDoc`, в ранжировании — уже по словарям строки ответа. Один
+    аксессор вместо двух копий каждого правила.
+    """
+    if isinstance(doc, dict):
+        return doc.get(field, default)
+    return getattr(doc, field, default)
+
+
+def _url_parts(url: str) -> tuple[str, str]:
+    """Домен и путь ссылки без обращения к urllib: («visa.com», «/products/x»)."""
+    m = _URL_RX.match((url or "").strip())
+    if not m:
+        return "", ""
+    host = m.group(1).lower().removeprefix("www.")
+    return host, m.group(2) or ""
+
+
+def _domain_label(url: str) -> str:
+    """Имя бренда в домене: «www.visa.com/…» → «visa», «tbank.ru» → «tbank».
+
+    Берём метку второго уровня, пропуская технические поддомены и
+    составные зоны («co.uk», «com.br», «gov.ru»).
+    """
+    host, _ = _url_parts(url)
+    parts = [p for p in host.split(".") if p]
+    if len(parts) < 2:
+        return ""
+    zone = {"co", "com", "net", "org", "gov", "edu", "ac"}
+    label = parts[-2]
+    if label in zone and len(parts) >= 3:
+        label = parts[-3]
+    return label
+
+
+def _brand_forms(text: str) -> set[str]:
+    """Как название компании могло превратиться в домен: слова и их пары.
+
+    «Ant International» → {ant, international, antinternational};
+    «T-Bank» → {bank, tbank}. Сравнивать домен со словами как есть мало:
+    компании склеивают слова («thefinancialbrand», «weforum»).
+    """
+    words = re.findall(r"[a-z0-9]+", (text or "").lower())
+    forms = {w for w in words if len(w) >= VENDOR_LABEL_MIN}
+    forms |= {a + b for a, b in zip(words, words[1:])}
+    return forms
+
+
+def vendor_own_page(doc, companies: list[str] | None = None) -> bool:
+    """Документ — собственная страница вендора, а не независимое подтверждение.
+
+    Три признака сразу, как в требовании: корпоративный сайт (не СМИ, не наука,
+    не код), домен совпадает с названием компании, о которой сам документ и
+    говорит, и это раздел продуктов или решений (либо главная страница).
+    Новость стороннего издания о той же компании сюда не попадает: у неё другой
+    тип документа и другой домен.
+    """
+    if _doc_get(doc, "source_type") not in VENDOR_TYPES:
+        return False
+    url = _doc_get(doc, "url", "") or ""
+    label = _domain_label(url)
+    if len(label) < VENDOR_LABEL_MIN:
+        return False
+    own = _brand_forms(f"{_doc_get(doc, 'title', '')} {_doc_get(doc, 'snippet', '')}")
+    own |= {f for c in (companies or []) for f in _brand_forms(str(c))}
+    if label not in own:
+        return False
+    _, path = _url_parts(url)
+    return bool(VENDOR_SECTION_RX.search(path) or path.strip("/") == "")
+
+
+def amateur_repo(doc) -> bool:
+    """Репозиторий или карточка модели, которые нельзя считать первичными.
+
+    Мало звёзд — значит, кода никто не взял; учебное название — значит, это
+    чужой материал, а не разработка. Звёзды Hugging Face зовутся «likes».
+    """
+    if _doc_get(doc, "source_type") not in (CODE, MODEL):
+        return False
+    extra = _doc_get(doc, "extra") or {}
+    try:
+        stars = int(extra.get("stars") or extra.get("likes") or 0)
+    except (TypeError, ValueError, AttributeError):
+        stars = 0
+    if stars < CODE_PRIMARY_STARS:
+        return True
+    return bool(AMATEUR_REPO_RX.search(f"{_doc_get(doc, 'title', '')} {_doc_get(doc, 'snippet', '')}"))
+
+
+def is_primary_doc(doc) -> bool:
+    """Первичный документ: на него можно опереть сигнал в одиночку.
+
+    Публикация, препринт, патент, отчёт и новость делового или профильного
+    издания — уровень доверия 1–2. Пересказ в агрегаторе (доверие 3–4), блог,
+    пресс-релиз и любительский репозиторий первичными не считаются.
+    """
+    kind = _doc_get(doc, "source_type")
+    if kind in (CODE, MODEL):
+        return not amateur_repo(doc)
+    if kind in PRIMARY_KINDS or kind in PRESS_KINDS:
+        try:
+            return int(_doc_get(doc, "trust_level", 4)) <= PRIMARY_TRUST
+        except (TypeError, ValueError):
+            return False
+    return False
+
+
+def primary_docs(docs: list) -> list:
+    """Первичные документы среди подтверждений кандидата."""
+    return [d for d in docs if is_primary_doc(d)]
+
+
+def _is_wire(publisher: str) -> bool:
+    """Издатель — лента пресс-релизов, а не редакция."""
+    low = (publisher or "").lower()
+    return any(w in low for w in PRESS_RELEASE_WIRES)
+
+
+def independent_publishers(docs: list) -> int:
+    """Сколько за подтверждениями стоит РАЗНЫХ редакций.
+
+    Именно это ТЗ называет «подтверждены независимыми источниками»: агрегатор
+    прозрачен, отвечает издание за ним. Ленты пресс-релизов не считаются —
+    один и тот же релиз расходится по всем сразу, независимости в этом нет,
+    и ТЗ называет пресс-релизы среди ограниченных источников.
+    """
+    pubs = set()
+    for d in docs:
+        if amateur_repo(d):          # владелец любительского репозитория — не редакция
+            continue
+        pub = publisher_of(d)
+        if pub and not _is_wire(pub):
+            pubs.add(pub)
+    return len(pubs)
 
 
 def _ru_plural(n: int, one: str, few: str, many: str) -> str:
@@ -318,6 +610,73 @@ def merge_similar(cands: list[dict], area_words: set[str]) -> list[dict]:
     return [groups[k] for k in order]
 
 
+def _merge_name_key(name: str, docs_n: int) -> tuple:
+    """Кто из двух имён станет общим: тот, за кем больше документов; при равенстве —
+    более короткое имя, при равной длине — по алфавиту (порядок обязан повторяться)."""
+    return (-docs_n, len(name.split()), len(name), name)
+
+
+def merge_by_docs(cands: list[dict]) -> list[dict]:
+    """Склейка кандидатов, выписанных из одних и тех же документов.
+
+    `merge_similar` ловит двойников по имени, но одна новостная история рождает
+    и разные имена: из заметок об Ant International, Visa и Mastercard
+    извлечение выписало «agentic payments» и «know your agent», и в ТОП-15 они
+    заняли два места, поделив между собой подтверждения. Ядра имён у них общего
+    ничего не имеют — общее у них документы.
+
+    Склеиваем при трёх условиях сразу: общих документов не меньше половины
+    меньшего набора, не меньше `MERGE_DOC_MIN`, и сами наборы сопоставимы —
+    меньший не меньше половины большего. Каждое условие закрывает свой способ
+    склеить разное: без доли склеились бы кандидаты с двумя общими документами
+    из полусотни, без минимума — любые два кандидата, названные в одной
+    обзорной заметке, без сопоставимости — широкий кандидат поглотил бы узкий,
+    упомянутый в паре тех же документов. Кандидат с одним документом в склейку
+    не идёт вовсе: у него нет «множества документов», есть одна публикация.
+
+    Общее имя — у кого больше собственных документов, остальные уходят в
+    синонимы (по ним тоже ищутся подтверждения, `search_evidence`), документы и
+    компании суммируются.
+    """
+    groups: list[dict] = []
+    pools: list[set] = []            # объединение документов группы
+    leaders: list[tuple] = []        # ключ имени-лидера группы
+
+    for c in cands:
+        own = {d for d in (c.get("docs") or [])}
+        name = c["name_en"]
+        target = None
+        if len(own) >= MERGE_DOC_MIN:
+            for i, pool in enumerate(pools):
+                small, big = min(len(own), len(pool)), max(len(own), len(pool))
+                if small < MERGE_DOC_MIN or small < MERGE_DOC_BALANCE * big:
+                    continue
+                need = max(MERGE_DOC_MIN, math.ceil(MERGE_DOC_SHARE * small))
+                if len(own & pool) >= need:
+                    target = i
+                    break
+        if target is None:
+            groups.append(dict(c, aliases=list(c.get("aliases") or []),
+                               companies=list(c.get("companies") or []), docs=sorted(own)))
+            pools.append(set(own))
+            leaders.append(_merge_name_key(name, len(own)))
+            continue
+        g = groups[target]
+        key = _merge_name_key(name, len(own))
+        loser = name
+        if key < leaders[target]:                 # новый кандидат становится лидером
+            loser, g["name_en"] = g["name_en"], name
+            g["name_ru"] = c.get("name_ru") or g.get("name_ru")
+            leaders[target] = key
+        if loser and loser != g["name_en"] and loser not in g["aliases"]:
+            g["aliases"].append(loser)
+        pools[target] |= own
+        g["docs"] = sorted(pools[target])
+        for fld in ("aliases", "companies"):
+            g[fld] = list(dict.fromkeys(g[fld] + [str(v) for v in (c.get(fld) or [])]))[:4]
+    return groups
+
+
 STANDARD_RX = re.compile(r"\b(iso|iec|ieee|rfc|etsi|3gpp|itu|gost|гост|pci dss|swift|iso/iec)\b", re.I)
 
 
@@ -426,7 +785,7 @@ def _contains_phrase(haystack: list[str], phrase: list[str]) -> bool:
     return any(haystack[i:i + n] == phrase for i in range(len(haystack) - n + 1))
 
 
-def publisher_of(doc: SourceDoc) -> str:
+def publisher_of(doc) -> str:
     """Издатель документа — то, что делает подтверждения независимыми.
 
     В `source_name` издатель стоит после «·» («Google News · Forbes»). У
@@ -434,11 +793,11 @@ def publisher_of(doc: SourceDoc) -> str:
     этого шесть разных репозиториев схлопнулись бы в один «github.com», и
     настоящий сигнал выглядел бы как одиночная находка.
     """
-    name = (doc.source_name or "").strip()
+    name = (_doc_get(doc, "source_name", "") or "").strip()
     if " · " in name:
         return name.split(" · ", 1)[1].strip().lower()
     low = name.lower()
-    m = re.search(r"https?://([^/]+)(?:/([^/?#]+))?", doc.url or "")
+    m = re.search(r"https?://([^/]+)(?:/([^/?#]+))?", _doc_get(doc, "url", "") or "")
     if low.startswith(("github", "hugging")) and m and m.group(2):
         return f"{low.split()[0]}:{m.group(2).lower()}"
     if m:
@@ -588,6 +947,177 @@ def name_check(name: str, stats: dict, feats: dict) -> tuple[str | None, bool]:
         return ("похоже на заголовок статьи, а не на название технологии: "
                 "независимого подтверждения имени нет"), False
     return None, bool(doc_n == 1 and stats.get("solo_head") and not in_wiki)
+
+
+# --- название-рубрика вместо названия технологии ---------------------------
+# Разбор выдачи по незнакомой области (энергетика, прогон run3) показал главный
+# дефект ТОП: места занимают маркетинговые рубрики поставщиков — «grid
+# resilience solutions», «advanced energy storage solutions», «ai driven energy
+# consumption optimization». Дефект измерим: точной фразы в индексах почти нет,
+# а её ядро («grid resilience», «energy storage», «energy consumption») живёт
+# в них тысячами работ. Значит, устоявшийся термин — ядро, а полная фраза —
+# товарная рубрика вокруг него, и в карточке сигнала ей не место.
+#
+# Замер 20.09.2026, три набора:
+#   100 канонических терминов организаторов — хвоста-рубрики нет ни у одного,
+#       правило до них не доходит в принципе;
+#   100 длинных названий организаторов — хвост-рубрики у семи, но ядро каждого
+#       набирает 0–1 работу в OpenAlex, то есть далеко ниже RUBRIC_CORE_MIN;
+#   156 негативов — снимается один («industrial IoT platform», ядро
+#       «industrial IoT» — 6 756 работ против 82 у фразы);
+#   32 строки ТОП трёх свежих прогонов — снимается пять, все пять рубрики
+#       (в энергетике это места 1, 2, 3, 4 и 9).
+RUBRIC_CORE_MIN = 500      # работ у ядра за окно наблюдения: ядро действительно устоялось
+RUBRIC_RATIO = 50          # во столько раз ядро должно встречаться чаще полной фразы
+# Хвостовые слова-рубрики: существительное, которым вендор превращает термин
+# в товарную категорию. «model», «generation», «computing», «learning»,
+# «control», «detection» сюда намеренно НЕ входят: ими кончаются настоящие
+# термины организаторов («robot foundation model», «P&ID generation»,
+# «PLC code generation», «photonic computing», «AI process control»).
+# Список пересекается с HEADLINE_TAIL и это осознанно: там он служит признаком
+# газетной шапки, здесь — признаком рубрики, и подтверждения у правил разные.
+RUBRIC_TAIL = {
+    "solution", "solutions", "technology", "technologies", "platform", "platforms",
+    "system", "systems", "framework", "frameworks", "innovation", "innovations",
+    "application", "applications", "tool", "tools", "toolkit", "suite",
+    "service", "services", "capability", "capabilities", "offering", "offerings",
+    "product", "products", "optimization", "optimisation", "management",
+    "infrastructure", "architecture", "architectures", "approach", "approaches",
+    "method", "methods", "methodology", "stack", "ecosystem", "landscape",
+    "advancement", "advancements", "advance", "advances", "initiative", "initiatives",
+    "strategy", "strategies", "practice", "practices", "deployment", "deployments",
+    "implementation", "implementations", "integration", "integrations",
+    "improvement", "improvements", "enhancement", "enhancements",
+    "technique", "techniques", "trend", "trends",
+}
+# Головные слова-модификаторы: сами термина не образуют, поэтому их можно
+# снять и проверить, не живёт ли в индексах то, что осталось. «smart»,
+# «digital», «generative» сюда НЕ входят: «smart grid», «smart metering»,
+# «digital twin» — устоявшиеся термины, и снимать у них первое слово нельзя.
+RUBRIC_HEAD = {
+    "ai", "ml", "powered", "driven", "based", "enabled", "native", "augmented",
+    "assisted", "advanced", "innovative", "modern", "new", "next", "generation",
+    "novel", "emerging", "leading", "comprehensive", "scalable", "robust",
+    "efficient", "automated", "integrated", "state", "art", "cutting",
+}
+# Служебные слова на краю: «robotics as a service» после снятия «service»
+# кончается на «as a» — запрашивать такое ядро бессмысленно.
+RUBRIC_FUNC = {"as", "a", "an", "the", "of", "for", "in", "on", "to", "with", "and",
+               "or", "by", "from", "into", "over", "under", "at", "its", "their"}
+
+
+def _plain_word(w: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", w.lower())
+
+
+def rubric_cores(name: str) -> list[str]:
+    """Кандидаты в смысловое ядро названия-рубрики, от длинного к короткому.
+
+    Ядро — всегда непрерывный кусок названия: его можно запросить у индекса
+    как фразу. Сначала снимаем хвост из слов-рубрик (и служебные слова, что
+    оказались на краю), потом — головные модификаторы:
+        «grid resilience solutions»                 → ['grid resilience']
+        «advanced energy storage solutions»         → ['advanced energy storage',
+                                                       'energy storage']
+        «ai driven smart grid optimization»         → ['ai driven smart grid', 'smart grid']
+    Пустой список означает «правило неприменимо»: либо хвоста-рубрики нет
+    («stablecoin settlement rails», «AI mineral exploration» — ни одного слова
+    из RUBRIC_TAIL на конце), либо от названия остаётся меньше двух слов
+    («SIEM platform» → «SIEM»), и такое ядро уже не отличить от общего слова.
+    """
+    words = re.findall(r"[A-Za-z0-9&/'.\-]+", _strip_parens(name))
+    low = [_plain_word(w) for w in words]
+    j, cut = len(words), False
+    while j > 0:
+        if low[j - 1] in RUBRIC_TAIL:
+            j, cut = j - 1, True
+        elif cut and low[j - 1] in RUBRIC_FUNC:
+            j -= 1
+        else:
+            break
+    if not cut or j < 2:
+        return []
+    out = [" ".join(words[:j])]
+    i = 0
+    while i < j and (low[i] in RUBRIC_HEAD or low[i] in RUBRIC_FUNC):
+        i += 1
+    if 2 <= j - i < j:
+        out.append(" ".join(words[i:j]))
+    return out
+
+
+def _thousands(n: float) -> str:
+    """Число с неразрывным пробелом между разрядами — для текста причины."""
+    return f"{int(round(n)):,}".replace(",", "\u00a0")
+
+
+def rubric_check(name: str, feats: dict, core: dict | None) -> str | None:
+    """Причина исключения, если название — рубрика вокруг устоявшегося ядра.
+
+    `core` — результат `rubric_core_stats`: ядро, его индексный след и
+    максимум по фразовым рядам самого названия. Без него (источник молчит,
+    офлайн-расчёт) правило молчит тоже: исключать кандидата по непроверенному
+    предположению нельзя.
+    """
+    if not core or not core.get("core"):
+        return None
+    core_n = float(core.get("core_n") or 0.0)
+    phrase = float(core.get("phrase_max") or 0.0)
+    if core_n < RUBRIC_CORE_MIN or core_n < RUBRIC_RATIO * (phrase + 1.0):
+        return None
+    works = _ru_plural(int(round(core_n)), "работа", "работы", "работ")
+    if phrase < 1.0:
+        return (f"название не является устоявшимся термином: точной фразы нет ни в одном "
+                f"индексе источников, а её ядро «{core['core']}» — {_thousands(core_n)} {works}")
+    times = int(core_n // (phrase + 1.0))
+    return (f"название не является устоявшимся термином: устоялось ядро «{core['core']}» "
+            f"({_thousands(core_n)} {works}), а полная фраза встречается в {_thousands(times)} "
+            f"{_ru_plural(times, 'раз', 'раза', 'раз')} реже — {_thousands(phrase)}")
+
+
+def rubric_core_stats(sources: dict, names: list[str], feats_all: dict,
+                      years: list[int], workers: int = 4) -> dict[str, dict]:
+    """Индексный след ядра для названий с хвостом-рубрикой.
+
+    Цена правила: один запрос к OpenAlex на вариант ядра (фразовый ряд по годам
+    — это один вызов API, ответ ложится в дисковый кэш коннектора), и только
+    для названий с хвостом-рубрикой. В прогоне по энергетике это 9 имён из 33
+    и 14 запросов — секунды на фоне четырёх минут расчёта признаков.
+    Замена названия на ядро стоила бы второй волны `extract_many` (≈60 с на
+    прогон) и давала бы имена вроде «energy consumption», которых нет в
+    документах как названий технологий, — поэтому кандидат именно исключается.
+
+    Источник недоступен или отказал — имя в ответ не попадает, и правило по
+    нему молчит: отказ источника не должен снимать кандидата.
+    """
+    src = sources.get("openalex")
+    if src is None:
+        return {}
+    plan = {n: rubric_cores(n) for n in names}
+    plan = {n: cs for n, cs in plan.items() if cs and feats_all.get(n)}
+    if not plan:
+        return {}
+
+    def total(core: str) -> tuple[str, int]:
+        try:
+            return core, sum((src.year_counts(core, years) or {}).values())
+        except Exception as e:                 # отказ источника — не приговор кандидату
+            log.warning("индексный след ядра «%s»: %s", core, e)
+            return core, -1
+
+    uniq = sorted({c for cs in plan.values() for c in cs})
+    with ThreadPoolExecutor(max_workers=max(1, min(workers, len(uniq)))) as ex:
+        counts = dict(ex.map(total, uniq))
+    out: dict[str, dict] = {}
+    for n, cs in plan.items():
+        best = max(cs, key=lambda c: counts.get(c, -1))
+        if counts.get(best, -1) < 0:
+            continue
+        feats = feats_all[n]
+        out[n] = {"core": best, "core_n": counts[best],
+                  "phrase_max": round(max(math.expm1(float(feats.get(f"{k}_total", 0.0) or 0.0))
+                                          for k in INDEX_SOURCES), 1)}
+    return out
 
 
 class EvidenceCache:
@@ -751,6 +1281,14 @@ def evidence_for(sources: dict, name: str, base: list[SourceDoc], limit: int = 4
     # аналитических отчётов — не больше двух и после остальных: абзац отчёта
     # совпадает по общим словам почти с любым кандидатом направления, и без
     # ограничения отчёты вытесняют новости, код и патенты из восьми мест.
+    #
+    # Места под отчёты ЗАБРОНИРОВАНЫ, а не дописаны в хвост. Прежняя строка
+    # `(out + reports[:2])[:8]` дописывала отчёты последними и тут же срезала
+    # список до восьми: у кандидата с восемью новостями отчёт не доезжал
+    # никогда. На трёх прогонах 18.09 это видно по числам — отчёты попали
+    # только к тем позициям, у которых прочих подтверждений было меньше
+    # восьми (в робототехнике — ни к одной), а поле карточки «оценки в
+    # аналитических отчётах» осталось пустым у 20 позиций из 32.
     seen = {d.url for d in base} | {_title_key(d) for d in base}
     out = list(base)
     reports: list[SourceDoc] = []
@@ -760,7 +1298,8 @@ def evidence_for(sources: dict, name: str, base: list[SourceDoc], limit: int = 4
             seen.add(d.url)
             seen.add(tk)
             (reports if d.source_type == REPORT else out).append(d)
-    return (out + reports[:MAX_REPORT_DOCS])[:8]
+    keep_reports = reports[:MAX_REPORT_DOCS]
+    return out[:EVIDENCE_LIMIT - len(keep_reports)] + keep_reports
 
 
 def _names_firm(doc: SourceDoc, firm: str) -> bool:
@@ -978,7 +1517,9 @@ MATURE_PREFIXES = ("зрелая технология", "массовый про
 
 
 def exclusion_reason(name: str, pred, feats: dict, docs: list[SourceDoc],
-                     name_stats: dict | None = None, today: date | None = None) -> str | None:
+                     name_stats: dict | None = None, today: date | None = None,
+                     core_stats: dict | None = None,
+                     companies: list[str] | None = None) -> str | None:
     """Почему кандидат не слабый сигнал — формулировка для интерфейса.
 
     Правила до проверки вероятности модели — жёсткие: они снимают мусор,
@@ -999,12 +1540,50 @@ def exclusion_reason(name: str, pred, feats: dict, docs: list[SourceDoc],
     if all(d.source_type == REPORT for d in docs):
         return "недостаточно подтверждений: только цитаты из аналитических отчётов, нет первичных источников"
 
+    # 0а. Независимость подтверждений: страница самого вендора в разделе
+    # продуктов — это его реклама. Нужен хотя бы один документ, написанный
+    # не вендором: публикация, патент, отчёт или новость стороннего издания.
+    vendor = [d for d in docs if vendor_own_page(d, companies)]
+    if vendor and len(vendor) == len(docs):
+        sites = ", ".join(dict.fromkeys(_domain_label(d.url) for d in vendor))
+        return (f"подтверждение только со страниц самого вендора ({sites}): раздел продуктов или "
+                f"решений на его же сайте — реклама, а не подтверждение; "
+                f"нужен хотя бы один независимый документ")
+
+    # 0б. Первичное подтверждение (ТЗ: агрегатор, блог и пресс-релиз не могут
+    # быть единственным основанием). Восемь пересказов в ленте агрегатора плюс
+    # репозиторий на полсотни звёзд — не основание. ТЗ даёт два выхода:
+    # «подтверждены независимыми источниками ЛИБО сопровождаться отметкой
+    # о пониженной доверенности». Исключаем только когда нет ни того, ни
+    # другого: ни первичного документа, ни трёх независимых редакций.
+    # Если редакции есть — позиция остаётся, но получает отметку и понижение
+    # ранга (`rank_included`, «подтверждено только пересказами в агрегаторе»).
+    if not primary_docs(docs):
+        pubs = independent_publishers(docs)
+        if pubs < AGGREGATOR_MIN_PUBS:
+            repos = [d for d in docs if d.source_type in (CODE, MODEL)]
+            tail = (" — любительский репозиторий первичным документом не считается"
+                    if repos else "")
+            return (f"нет первичного подтверждения: все {len(docs)} документов — пересказы "
+                    f"в агрегаторе, блоги или пресс-релизы, ни одного уровня доверия 1–2 "
+                    f"(публикация, препринт, патент, отчёт, профильное издание), и независимых "
+                    f"редакций за ними {pubs} — меньше {AGGREGATOR_MIN_PUBS}{tail}")
+
     # 1. Название: имя технологии или кусок шапки одной статьи. Проверка
     # свободна от сети и от LLM и стоит раньше всех содержательных правил:
     # если имя не имя, обсуждать его зрелость бессмысленно.
     name_reason, _ = name_check(name, name_stats or {}, feats)
     if name_reason:
         return name_reason
+
+    # 1б. Терминность названия: имя технологии или товарная рубрика вокруг
+    # устоявшегося ядра («grid resilience solutions» вокруг «grid resilience»).
+    # Стоит рядом с проверкой имени и до правил зрелости по той же причине:
+    # у рубрики зрелость считать не от чего — признаки посчитаны по фразе,
+    # которой в индексах нет.
+    rubric_reason = rubric_check(name, feats, core_stats)
+    if rubric_reason:
+        return rubric_reason
 
     # 2. Академический мусор. Препринт и журнальная версия одной работы —
     # одна публикация; если вне науки кандидат не подтверждён ничем, это
@@ -1117,11 +1696,24 @@ def rank_included(included: list[dict], name_stats: dict[str, dict]) -> None:
         # На 406 строках прежних прогонов таких позиций 17, и это ровно те
         # имена, что вызывали вопросы у жюри («mqtt enabled iot architecture»,
         # «edge computing based mathematical model»).
+        # Любительский репозиторий практическим подтверждением не считается:
+        # именно он закрывал это требование у позиции «robot foundation models»,
+        # у которой всё остальное было пересказом в ленте агрегатора.
         hands_on = [d for d in r["documents"]
-                    if d["source_type"] in PRACTICAL_KINDS and d["source_type"] != REPORT]
+                    if d["source_type"] in PRACTICAL_KINDS and d["source_type"] != REPORT
+                    and not amateur_repo(d)]
         if not hands_on:
             r["rank_score"] = round(r["rank_score"] * NO_PRACTICE_RANK, 4)
             notes.append("нет практических подтверждений: только научные статьи и отчёты")
+        # Отметка о пониженной доверенности — второй выход, который даёт ТЗ
+        # источникам-агрегаторам. Позиция остаётся в выдаче (за ней независимые
+        # редакции, иначе её снял бы `exclusion_reason`), но в голову списка
+        # не идёт, и жюри читает причину прямо в выдаче.
+        if not primary_docs(r["documents"]):
+            r["rank_score"] = round(r["rank_score"] * NO_PRIMARY_RANK, 4)
+            notes.append(f"пониженная доверенность: ни одного источника уровня 1–2, "
+                         f"только пересказы в агрегаторе "
+                         f"({independent_publishers(r['documents'])} независимых редакций)")
         # Понижение для «бумажных» кандидатов: чем больше доля публикаций
         # и препринтов среди подтверждений, тем ниже ранг. Академический вал
         # сам по себе не делает технологию слабым сигналом (см. §5
@@ -1134,6 +1726,73 @@ def rank_included(included: list[dict], name_stats: dict[str, dict]) -> None:
             r["rank_score"] = round(r["rank_score"] * (1.0 - PAPER_SHARE_PENALTY * share), 4)
         if notes:
             r["rank_penalty"] = "; ".join(notes)
+
+
+def _add_penalty(row: dict, note: str) -> None:
+    """Добавить понижение к уже проставленным, не затирая их."""
+    row["rank_penalty"] = f"{row['rank_penalty']}; {note}" if row.get("rank_penalty") else note
+
+
+def case_without_organization(case: str, docs: list[dict]) -> bool:
+    """Кейс не называет организацию-исполнителя, а значит, кейсом не является.
+
+    ТЗ требует в карточке пример применения: кто и что сделал. «Кто» — это
+    компания, лаборатория или университет. Если единственная опора кейса —
+    репозиторий или карточка модели, «исполнителем» становится ник владельца
+    («Разработчик ushi86 запустил…», «Команда разработчиков Ryan-Blade
+    реализовала…»): проверить такое утверждение нельзя и показывать жюри
+    нечего. Ссылки нет вовсе — тот же случай: подтвердить исполнителя нечем.
+
+    На трёх прогонах 18.09 правило срабатывает на четырёх кейсах из 32 —
+    ровно на тех, где в тексте стоял логин GitHub.
+    """
+    if not (case or "").strip():
+        return False
+    refs = [int(m) for m in re.findall(r"\[(\d+)\]", case)]
+    refs = [i for i in refs if 1 <= i <= len(docs)]
+    if not refs:
+        return True
+    return all((docs[i - 1] or {}).get("source_type") in CASE_DOC_TYPES for i in refs)
+
+
+def drop_nameless_cases(rows: list[dict]) -> int:
+    """Очистить кейсы без организации-исполнителя и понизить их позиции.
+
+    Карточки пишутся уже для выбранного ТОП, поэтому понижение применяется
+    к `rank_score` после них, и ТОП пересортировывается: позиция без кейса
+    не должна стоять выше позиции с проверяемым кейсом при прочих равных.
+    Возвращает число очищенных кейсов.
+    """
+    n = 0
+    for r in rows:
+        card = r.get("card") or {}
+        if not case_without_organization(card.get("case", ""), r.get("documents") or []):
+            continue
+        card["case"] = ""
+        card.setdefault("card_warnings", [])
+        card["card_warnings"].append(
+            "кейс убран: исполнителем назван владелец репозитория, а не компания, "
+            "лаборатория или университет")
+        r["rank_score"] = round(float(r.get("rank_score", 0.0)) * NO_CASE_RANK, 4)
+        _add_penalty(r, "кейс без организации-исполнителя")
+        n += 1
+    return n
+
+
+def order_top(rows: list[dict]) -> None:
+    """Окончательный порядок ТОП и номера мест — после всех понижений.
+
+    Понижения, которые видны только по написанной карточке (кейс без
+    организации-исполнителя), меняют ранг уже после `select_top`, поэтому
+    список пересортировывается здесь. Три правила порядка:
+    уточнения уже взятых понятий (`duplicate_of`) остаются в конце — их место
+    определяет разнообразие выдачи, а не ранг; дальше по убыванию ранга;
+    при равном ранге — по названию, чтобы тот же запрос давал тот же ТОП.
+    """
+    rows.sort(key=lambda r: (bool(r.get("duplicate_of")), -float(r.get("rank_score", 0.0)),
+                             r["name_en"]))
+    for i, r in enumerate(rows, 1):
+        r["rank"] = i
 
 
 def inherit_maturity(rows: list[dict], name_stats: dict[str, dict], area_words: set[str]) -> int:
@@ -1266,8 +1925,19 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
     area_words_early = set(re.findall(r"[a-z0-9]+", (q.get("topic_en", "") + " " + q.get("area", "") + " " + text).lower()))
     before = len(cands)
     cands = merge_similar(cands, area_words_early)
-    if len(cands) < before:
-        say(f"Склеено двойников: {before - len(cands)}")
+    merged_by_name = before - len(cands)
+    if merged_by_name:
+        say(f"Склеено двойников: {merged_by_name}")
+    # Вторая склейка — по общим документам: одна новостная история выходит из
+    # извлечения под разными именами («agentic payments» и «know your agent»),
+    # и в ТОП-15 они занимают два места вместо одного. Делаем это здесь, до
+    # потолка кандидатов и до расчёта признаков: освободившееся место достаётся
+    # следующему кандидату, а не пропадает.
+    before = len(cands)
+    cands = merge_by_docs(cands)
+    merged_by_docs = before - len(cands)
+    if merged_by_docs:
+        say(f"Склеено по общим документам: {merged_by_docs}")
     noise: list[dict] = []
 
     # Первый фильтр — бесплатный: имя кандидата должно встречаться в тех
@@ -1372,6 +2042,13 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
     index = pool_index(docs)
     name_stats = {c["name_en"]: name_evidence(c["name_en"], index=index) for c in cands}
 
+    # Терминность названия: у имён с хвостом-рубрикой спрашиваем индекс, не
+    # устоялось ли вместо полной фразы её ядро. Один запрос к OpenAlex на
+    # вариант ядра и только для таких имён — секунды на фоне расчёта признаков.
+    say("Проверяю терминность названий")
+    core_stats = rubric_core_stats(sources, names, feats_all, extractor.years)
+    timings["терминность названий"] = round(time.time() - t0 - sum(timings.values()), 1)
+
     rows = []
     t_clf = time.time()
     n_signal = 0
@@ -1383,7 +2060,9 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
         n_signal += pred.label
         ed = evidence.get(name, [])
         stats_name = name_stats.get(name, {})
-        reason = exclusion_reason(name, pred, feats, ed, name_stats=stats_name, today=today)
+        reason = exclusion_reason(name, pred, feats, ed, name_stats=stats_name, today=today,
+                                  core_stats=core_stats.get(name),
+                                  companies=c.get("companies"))
         stage = estimate_stage(ed, feats)
         trend = estimate_trend(feats)
         rows.append({
@@ -1396,6 +2075,10 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
             "exclusion_reason": reason,
             "documents": [d.to_dict() for d in ed],
             "features": feats,
+            # Сколько подтверждений первичные (доверие 1–2, не агрегатор и не
+            # любительский репозиторий) — число, по которому жюри видит, на чём
+            # позиция стоит; правило «нет первичного подтверждения» смотрит туда же.
+            "primary_sources": len(primary_docs(ed)),
             "name_evidence": {"documents": stats_name.get("doc_n", 0),
                               "publishers": stats_name.get("doc_pub", 0)},
         })
@@ -1429,6 +2112,13 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
     # При равном ранге — по названию: тот же запрос обязан давать тот же ТОП.
     included.sort(key=lambda r: (-r["rank_score"], r["name_en"]))
     top_rows = select_top(included, top, area_words_early)
+    if len(top_rows) < top:
+        # ТЗ требует ТОП-15. Если позиций меньше, узкое место — не правила
+        # ранга, а поток кандидатов: сколько имён извлечено и сколько снято
+        # с причиной. Говорим это вслух, чтобы на демо было видно, где чинить.
+        say(f"Позиций в ТОП {len(top_rows)} из {top}: кандидатов дошло до признаков "
+            f"{len(cands)}, снято с причиной {len(rows) - len(included)}, "
+            f"отсеяно до признаков {len(noise)}")
 
     say(f"Пишу карточки для {len(top_rows)} сигналов")
     def card(r):
@@ -1443,18 +2133,24 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
             return r["name_en"], {}
     with ThreadPoolExecutor(max_workers=6) as ex:
         cards = dict(ex.map(card, top_rows))
-    for i, r in enumerate(top_rows, 1):
-        r["rank"] = i
+    for r in top_rows:
         c = cards.get(r["name_en"]) or {}
         r["card"] = {k: c.get(k, "") for k in ("description", "advantage", "case", "explanation",
                                                "reports_assessment")}
         # Что система сама считает неподтверждённым в тексте карточки: пусть это
         # видит и жюри, а не только лог.
-        r["card"]["card_warnings"] = c.get("card_warnings") or []
+        r["card"]["card_warnings"] = list(c.get("card_warnings") or [])
         r["report_sources"] = sum(1 for d in r["documents"] if d.get("source_type") == REPORT)
         for d, s in zip(r["documents"], c.get("sources_ru") or []):
             d["summary_ru"] = s
             d["auto_translated"] = d.get("language") != "ru"
+
+    # Кейс без организации-исполнителя чистим уже по написанной карточке и
+    # понижаем позицию: ранг обязан отражать то, что в карточке осталось.
+    nameless = drop_nameless_cases(top_rows)
+    if nameless:
+        say(f"Кейсов без организации-исполнителя: {nameless}")
+    order_top(top_rows)
 
     timings["карточки"] = round(time.time() - t0 - sum(timings.values()), 1)
     stats = {
@@ -1464,6 +2160,15 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
         "candidates": len(cands) + len(noise),
         "included": len(included),
         "excluded": len(excluded),
+        # Склейки: сколько мест в ТОП освободили двойники по имени и одна
+        # история, вышедшая из извлечения под разными именами.
+        "merged_by_name": merged_by_name,
+        "merged_by_docs": merged_by_docs,
+        # Сколько позиций реально набралось против запрошенных: если меньше,
+        # дело не в правилах ранга, а в том, сколько кандидатов дожило до
+        # признаков, — это видно рядом в `candidates` и `excluded`.
+        "top": len(top_rows),
+        "top_requested": top,
         "confident_75": sum(1 for r in included if r["probability"] >= 0.75),
         "seconds": round(time.time() - t0, 1),
         "classifier": classifier,
