@@ -236,13 +236,24 @@ def test_source_marked_unavailable_after_streak(monkeypatch, tmp_path):
     assert any("Google News недоступен" in w for w in health.warnings())
 
 
-def test_success_clears_the_streak(monkeypatch, tmp_path):
-    """Источник ожил — снимаем аварию, но историю отказов не прячем."""
-    src = source(tmp_path)
+def _fail_until_down(src, monkeypatch):
+    """Довести источник до состояния «отказал»."""
     install(monkeypatch, [httpx.ConnectError("boom")])
     for i in range(health.FAIL_THRESHOLD):
         src._fetch(f"term {i}", "en")
     assert src.health.unavailable
+
+
+def _expire_cooldown(src):
+    """Отмотать время так, будто пауза после отказов уже вышла."""
+    src.health.last_fail_at -= gnews.COOLDOWN_S + 1
+
+
+def test_success_clears_the_streak(monkeypatch, tmp_path):
+    """Источник ожил — снимаем аварию, но историю отказов не прячем."""
+    src = source(tmp_path)
+    _fail_until_down(src, monkeypatch)
+    _expire_cooldown(src)
 
     install(monkeypatch, [_Response(200, FEED)])
     src._fetch("живой термин", "en")
@@ -250,6 +261,48 @@ def test_success_clears_the_streak(monkeypatch, tmp_path):
     assert src.health.unavailable == ""
     assert src.health.state == "частично"           # отказы были и остаются в счётчиках
     assert src.health.worst_streak == health.FAIL_THRESHOLD
+
+
+# --- пауза после отказов ---------------------------------------------------
+
+def test_отказавший_источник_уходит_в_паузу(monkeypatch, tmp_path):
+    """Прогон не должен вставать на повторах, когда источника нет."""
+    src = source(tmp_path)
+    _fail_until_down(src, monkeypatch)
+
+    fake = install(monkeypatch, [httpx.ConnectError("boom")])
+    for i in range(20):
+        assert src._fetch(f"ещё {i}", "en") == []
+
+    assert fake.calls == []                          # в сеть не ходили ни разу
+    assert src.health.attempts == health.FAIL_THRESHOLD
+
+
+def test_пауза_не_мешает_отдать_старый_кэш(monkeypatch, tmp_path):
+    """В паузе всё равно отвечаем тем, что есть, а не пустотой."""
+    src = source(tmp_path)
+    install(monkeypatch, [_Response(200, FEED)])
+    src._fetch("edge ai", "en")
+    src.cache.ttl = 1e-9
+
+    _fail_until_down(src, monkeypatch)
+    fake = install(monkeypatch, [httpx.ConnectError("boom")])
+
+    assert len(src._fetch("edge ai", "en")) == 2
+    assert fake.calls == []                          # отдали из кэша, не из сети
+
+
+def test_после_паузы_идёт_проба(monkeypatch, tmp_path):
+    """Пауза вышла — один запрос идёт как проба и снимает аварию."""
+    src = source(tmp_path)
+    _fail_until_down(src, monkeypatch)
+    _expire_cooldown(src)
+
+    fake = install(monkeypatch, [_Response(200, FEED)])
+    assert src._fetch("проба", "en")
+
+    assert len(fake.calls) == 1
+    assert src.health.unavailable == ""
 
 
 def test_degraded_source_is_reported(monkeypatch, tmp_path):

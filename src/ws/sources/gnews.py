@@ -86,12 +86,21 @@ GAP_S = 0.4
 # секунды, между запросами жюри — минуты; 5 минут покрывают и то и другое, а
 # за ними соединение всё равно закроет сам Google.
 KEEPALIVE_S = 300.0
-RETRIES = 4
+RETRIES = 5
 # Паузы перед повторами. Первая пара — обычный сетевой сбой, дальше — терпение
 # на холодный пул: если Google не пускает нас установить соединение, помогает
-# только подождать.
-BACKOFF_S = (1.0, 3.0, 7.0)
+# только подождать. Замер на стенде: единственный отказ за прогон из 40
+# запросов приходился на самый первый запрос процесса и укладывался в 11 с
+# ожидания — поэтому последняя пауза длинная.
+BACKOFF_S = (1.0, 3.0, 7.0, 15.0)
 RETRY_CODES = (403, 408, 429, 500, 502, 503, 504)
+
+# Если источник объявлен отказавшим, столько секунд не ходим в сеть вовсе:
+# отдаём просроченный кэш и идём дальше. Иначе прогон из сотен терминов
+# встанет на повторах (26 с ожидания × сотня запросов), а результат всё равно
+# будет один — источника нет. По истечении паузы один запрос идёт как проба:
+# ответил — авария снята, не ответил — ждём ещё столько же.
+COOLDOWN_S = 60.0
 
 # Издания, которым ставим доверие 2 (деловые и профильные). Всё остальное — 3.
 TRUSTED = ("reuters", "bloomberg", "financial times", "ft.com", "wall street journal", "wsj",
@@ -224,11 +233,21 @@ class GoogleNews:
                 time.sleep(BACKOFF_S[min(attempt, len(BACKOFF_S) - 1)])
         return None, reason or "источник не ответил"
 
+    def _cooling_down(self) -> bool:
+        """Источник отказал и пауза ещё не вышла — в сеть не идём."""
+        if not self.health.unavailable:
+            return False
+        last = self.health.last_fail_at
+        return last is not None and (time.time() - last) < COOLDOWN_S
+
     def _fetch(self, term: str, lang: str) -> list[dict]:
         key = f"{lang}|{term}"
         hit = self.cache.get(key)
         if hit is not None:
             return hit
+
+        if self._cooling_down():
+            return self._stale(key, term, lang, "источник в паузе после отказов")
 
         content, reason = self._request(self._url(term, lang))
         if content is not None:
@@ -245,11 +264,15 @@ class GoogleNews:
         reset_client()
         log.warning("Google News «%s» (%s): %s", term, lang, reason)
 
+        return self._stale(key, term, lang, reason)
+
+    def _stale(self, key: str, term: str, lang: str, reason: str) -> list[dict]:
+        """Просроченный кэш вместо пустоты — с отметкой, что ответ несвежий."""
         stale = self.stale_cache.get(key)
         if stale is not None:
             self.health.stale()
-            log.warning("Google News «%s» (%s): отдаём просроченный кэш (%d заметок)",
-                        term, lang, len(stale))
+            log.warning("Google News «%s» (%s): отдаём просроченный кэш (%d заметок, %s)",
+                        term, lang, len(stale), reason)
             return stale
         return []
 
