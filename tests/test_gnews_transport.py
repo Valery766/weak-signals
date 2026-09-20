@@ -576,15 +576,23 @@ def test_бан_не_мешает_отдать_старый_кэш(monkeypatch, 
 
 
 def test_после_паузы_бан_отпускает(monkeypatch, tmp_path):
-    """Пауза вышла — снова пробуем, один запрос как проба."""
+    """Пауза вышла — снова пробуем, один запрос как проба.
+
+    Отматываем обе паузы: и бан адреса (15 минут), и общую паузу после отказов
+    (60 секунд). В жизни они истекают вместе — вторая втрое короче первой.
+    """
     install(monkeypatch, [_Response(503, SORRY)])
     src = source(tmp_path)
     src._fetch("первый", "en")
+    assert src.health.state == "отказал"           # бан виден сразу, без серии
 
-    gnews._banned_until = 0.0                     # как будто 15 минут прошли
+    gnews._banned_until = 0.0
+    src.health.last_fail_at -= gnews.BAN_COOLDOWN_S
+
     fake = install(monkeypatch, [_Response(200, FEED)])
     assert src._fetch("проба", "en")
     assert len(fake.calls) == 1
+    assert src.health.unavailable == ""             # ответил — авария снята
 
 
 def test_бан_виден_в_health(monkeypatch, tmp_path):
@@ -598,3 +606,34 @@ def test_бан_виден_в_health(monkeypatch, tmp_path):
     assert src.health.state == "отказал"
     assert "автоматические запросы" in src.health.unavailable
     assert any("Google News недоступен" in w for w in health.warnings())
+
+
+def test_бан_объявляет_аварию_сразу(monkeypatch, tmp_path):
+    """Регрессия: бан не набирает серию отказов, поэтому объявляется напрямую.
+
+    В паузе коннектор в сеть не ходит, новых отказов не набирается — без
+    прямого объявления источник снаружи выглядел бы «частично работающим»
+    после единственного отказа, то есть ровно той слепотой, ради устранения
+    которой реестр и заведён.
+    """
+    install(monkeypatch, [_Response(503, SORRY)])
+    src = source(tmp_path)
+    src._fetch("первый", "en")
+
+    assert src.health.failures == 1                 # отказ всего один
+    assert src.health.state == "отказал"            # но источник объявлен недоступным
+    assert any("Google News недоступен" in w for w in health.warnings())
+
+
+def test_в_бане_счётчик_отказов_не_растёт(monkeypatch, tmp_path):
+    """Одна авария не должна размножаться в сотню отказов в отчёте."""
+    install(monkeypatch, [_Response(503, SORRY)])
+    src = source(tmp_path)
+    src._fetch("первый", "en")
+
+    fake = install(monkeypatch, [_Response(200, FEED)])
+    for i in range(20):
+        src._fetch(f"ещё {i}", "en")
+
+    assert fake.calls == []                         # в сеть не ходили
+    assert src.health.failures == 1                 # и отказов не приписали

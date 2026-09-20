@@ -297,9 +297,16 @@ class GoogleNews:
         global _banned_until
         reason = ""
         for attempt in range(RETRIES):
+            if time.time() < _banned_until:
+                return None, ""          # пустая причина — «не ходили», а не «отказ»
             _pace()
             try:
                 with _cold_start():
+                    # Пока ждали очереди на холодном пуле, сосед мог поймать бан:
+                    # шесть потоков входят в сбор одновременно и успевают
+                    # проверить паузу раньше, чем первый из них её объявит.
+                    if time.time() < _banned_until:
+                        return None, ""
                     r = client().get(url)
                 if r.status_code == 200:
                     _warm.set()
@@ -351,9 +358,18 @@ class GoogleNews:
             cache_set(self.cache, key, items)
             return items
 
+        if not reason:
+            # В сеть не ходили: источник в паузе. Это не новый отказ, счётчики
+            # трогать незачем — иначе одна авария размножается в сотню.
+            return self._stale(key, term, lang, "источник в паузе после отказов")
+
         # Живой запрос не удался. Пул при этом не трогаем: соседние потоки
         # работают по своим исправным соединениям (см. `reset_client`).
         self.health.fail(reason)
+        if time.time() < _banned_until:
+            # Бан адреса виден с первого ответа и касается всего источника,
+            # а не этого запроса: объявляем аварию сразу, не набирая серию.
+            self.health.down(reason)
         log.warning("Google News «%s» (%s): %s", term, lang, reason)
         if self.health.unavailable:
             # Источник объявлен отказавшим — вот теперь пул точно пора
