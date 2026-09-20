@@ -93,6 +93,23 @@ export interface ClassifierInfo {
   labelled_signal?: number;
 }
 
+/**
+ * Как источник вёл себя за этот прогон (`stats.источники`).
+ *
+ * Считается окном `ws.sources.health.Window`: именно за запрос, а не с запуска
+ * стенда. Источники, которые за прогон не ходили в сеть (всё пришло из кэша),
+ * сюда не попадают.
+ */
+export interface SourceRunHealth {
+  название: string;
+  обращений: number;
+  отказов: number;
+  доля_отказов: number;
+  доступен: boolean;
+  причина?: string | null;
+  ответов_из_старого_кэша?: number;
+}
+
 export interface Stats {
   documents?: number;
   sources_used?: string[];
@@ -104,6 +121,13 @@ export interface Stats {
   classifier?: ClassifierInfo;
   /** Сколько секунд занял каждый шаг конвейера: «сбор документов» → 26.9. */
   timings?: Record<string, number>;
+  /** Состояние источников за прогон: ключ реестра («gnews») → счётчики. */
+  источники?: Record<string, SourceRunHealth>;
+  /**
+   * Готовые предупреждения по-русски: «Google News недоступен: …».
+   * Пусто или нет поля — все источники отработали штатно.
+   */
+  предупреждения_источников?: string[];
 }
 
 export interface ModelLogEntry {

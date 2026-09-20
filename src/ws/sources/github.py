@@ -23,15 +23,19 @@ from __future__ import annotations
 
 import logging
 import os
-import threading
 import time
 
+from . import health, ratelimit
 from .base import CODE, SERIES_VERSION, DiskCache, SourceDoc, clean_term
-from .http import cache_set, request
+from .http import cache_set, client
 
 log = logging.getLogger("ws.sources.github")
 
 API = "https://api.github.com/search/repositories"
+
+# Повторов немного: лимит общий, и каждый лишний стук отнимает запрос у
+# следующего термина. Ждём по заголовкам сервера, а не по своей формуле.
+RETRIES = 3
 
 
 class GitHub:
@@ -54,8 +58,10 @@ class GitHub:
         except ValueError:
             pass
         self.cache = DiskCache("github", ttl_hours)
-        self._last_call = 0.0
-        self._lock = threading.Lock()
+        # Ограничитель общий на процесс, а не на объект: лимит поиска у GitHub
+        # один на токен, и его делят все объекты коннектора и все потоки.
+        self.limiter = ratelimit.limiter("github", self.min_interval)
+        self.health = health.tracker("github", self.name)
 
     def _headers(self) -> dict:
         h = {"Accept": "application/vnd.github+json",
@@ -63,15 +69,6 @@ class GitHub:
         if self.token:
             h["Authorization"] = f"Bearer {self.token}"
         return h
-
-    def _throttle(self) -> None:
-        # Лимит общий на IP/токен, а экстрактор зовёт коннектор из нескольких
-        # потоков — без замка потоки стреляют одновременно и ловят 403.
-        with self._lock:
-            pause = self.min_interval - (time.time() - self._last_call)
-            if pause > 0:
-                time.sleep(pause)
-            self._last_call = time.time()
 
     def _search(self, q: str, per_page: int = 1, sort: str = "", order: str = "desc") -> dict | None:
         # Версия схемы в ключе: ряды, посчитанные по прежним правилам, не
@@ -84,18 +81,50 @@ class GitHub:
         if sort:
             params["sort"] = sort
             params["order"] = order
-        self._throttle()
-        resp = request(API, params=params, headers=self._headers())
-        if resp is None:
-            log.warning("GitHub: пустой ответ по запросу %s", q)
-            return None
-        try:
-            data = resp.json()
-        except Exception as exc:  # noqa: BLE001
-            log.warning("GitHub: не разобрали ответ: %s", exc)
+        data = self._request(params)
+        if data is None:
             return None
         cache_set(self.cache, key, data)
         return data
+
+    def _request(self, params: dict) -> dict | None:
+        """Запрос к поиску через общий ограничитель темпа.
+
+        Повторы идут через тот же `wait()`, что и первая попытка: раньше они
+        его обходили, и поток, поймавший `403`, стучался снова именно тогда,
+        когда стучаться нельзя (177 отказов за прогон).
+        """
+        reason = ""
+        for attempt in range(RETRIES):
+            self.limiter.wait()
+            try:
+                resp = client(self._headers()).get(API, params=params)
+            except Exception as exc:  # noqa: BLE001 — сеть: любой отказ терпим
+                reason = f"{type(exc).__name__}: {exc}"
+                continue
+            # Заголовки читаем всегда, в том числе у отказа: в них общий
+            # остаток лимита на токен, с учётом соседних процессов.
+            self.limiter.observe(resp.headers)
+            if resp.status_code == 200:
+                self.health.ok()
+                try:
+                    return resp.json()
+                except Exception as exc:  # noqa: BLE001
+                    self.health.fail(f"не разобрали ответ: {exc}")
+                    log.warning("GitHub: не разобрали ответ: %s", exc)
+                    return None
+            reason = f"HTTP {resp.status_code}"
+            if resp.status_code in (403, 429):
+                # Это лимит, а не поломка: закрываем источник для всех потоков
+                # до сброса, иначе соседи будут стучаться в ту же стену.
+                self.limiter.block_until(time.time() + self.limiter.retry_after(resp.headers),
+                                         f"HTTP {resp.status_code}")
+                continue
+            if resp.status_code not in (500, 502, 503, 504):
+                break
+        self.health.fail(reason or "источник не ответил")
+        log.warning("GitHub: %s (параметры %s)", reason, params.get("q"))
+        return None
 
     def year_counts(self, term: str, years: list[int]) -> dict[int, int]:
         """Сколько репозиториев с термином создано в каждый год.

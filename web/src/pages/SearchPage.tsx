@@ -5,6 +5,7 @@ import type { JobSummary } from '../types';
 import { ExcludedSection } from '../components/ExcludedSection';
 import { ModelBar } from '../components/ModelBar';
 import { Progress } from '../components/Progress';
+import { SourceNotice } from '../components/SourceNotice';
 import { StatsBar } from '../components/StatsBar';
 import { TrendCard } from '../components/TrendCard';
 import { useJobContext } from '../JobContext';
@@ -134,6 +135,7 @@ export function SearchPage() {
           </div>
 
           <StatsBar stats={result.stats} />
+          <SourceNotice stats={result.stats} />
           <ModelBar model={result.model} log={result.model_log} classifier={result.stats?.classifier} />
 
           {result.parsed?.terms_en && result.parsed.terms_en.length > 0 && (

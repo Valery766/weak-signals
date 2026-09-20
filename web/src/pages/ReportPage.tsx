@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { getJob } from '../api';
+import { SourceNotice } from '../components/SourceNotice';
 import { CardBlocks, CardWarningsBlock, SignalFacts } from '../components/CardBlocks';
 import { DocumentsTable } from '../components/DocumentsTable';
 import { ExcludedTable } from '../components/ExcludedTable';
@@ -180,6 +181,8 @@ export function ReportPage() {
           исключено <b>{fmt(stats?.excluded)}</b>; с уверенностью выше 75 % —{' '}
           <b>{fmt(stats?.confident_75)}</b>.
         </p>
+
+        <SourceNotice stats={stats} />
 
         <dl className="report__meta report__meta--wide">
           {stats?.sources_used && stats.sources_used.length > 0 && (
