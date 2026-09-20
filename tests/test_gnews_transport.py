@@ -163,10 +163,31 @@ def test_unexpected_status_is_not_retried(monkeypatch, tmp_path):
     assert len(fake.calls) == 1
 
 
-def test_pool_dropped_after_total_failure(monkeypatch, tmp_path):
-    """После провала серии пул сбрасывается: в нём могло остаться мёртвое соединение."""
+def test_одиночный_отказ_не_рушит_общий_пул(monkeypatch, tmp_path):
+    """Регрессия: один неудачник не имеет права закрывать пул соседним потокам.
+
+    Этап 2 ходит в источник в шесть потоков по общему пулу. Пока пул
+    сбрасывался после каждой неудачной серии, один отказ обрывал исправные
+    соединения остальных, те тоже считали себя неудачниками и сбрасывали пул
+    снова — в прогоне на стенде 20.09 это дало 13 отказов при 278 успешных
+    запросах и ложную отметку «источник недоступен».
+    """
     fake = install(monkeypatch, [httpx.ConnectError("boom")])
-    source(tmp_path)._fetch("edge ai", "en")
+    src = source(tmp_path)
+    src._fetch("edge ai", "en")
+
+    assert not fake.is_closed
+    assert gnews.client() is fake            # соседи продолжают работать по нему
+
+
+def test_пул_сбрасывается_когда_источник_отказал(monkeypatch, tmp_path):
+    """А вот при настоящей аварии пул обновляем: уходим в паузу с чистого листа."""
+    fake = install(monkeypatch, [httpx.ConnectError("boom")])
+    src = source(tmp_path)
+    for i in range(health.FAIL_THRESHOLD):
+        src._fetch(f"term {i}", "en")
+
+    assert src.health.unavailable
     assert fake.is_closed
 
 
@@ -431,3 +452,149 @@ def test_окно_сообщает_про_старый_кэш(monkeypatch, tmp_p
 
     assert window.snapshot()["gnews"]["ответов_из_старого_кэша"] == 1
     assert any("просроченного кэша" in w for w in window.warnings())
+
+
+# --- холодный старт в несколько потоков ------------------------------------
+
+def test_холодный_пул_греется_одним_потоком(monkeypatch, tmp_path):
+    """Регрессия: шесть потоков не должны открывать соединения разом.
+
+    На стенде 20.09 прогон этапа 2 в шесть потоков по холодному пулу дал
+    10 запросов, 10 отказов и ноль документов — Google отказывал всем
+    рукопожатиям сразу, хотя последовательный прогон по тем же терминам
+    проходил полностью. Теперь первый запрос идёт в одиночку, и только после
+    него потоки расходятся по живому соединению.
+    """
+    import threading
+
+    inside = []          # сколько потоков одновременно были в сети до прогрева
+    peak = 0
+    guard = threading.Lock()
+    released = threading.Event()
+
+    class SlowClient(FakeClient):
+        def get(self, url: str):
+            nonlocal peak
+            with guard:
+                inside.append(1)
+                peak = max(peak, len(inside))
+            released.wait(0.05)             # держим «соединение» открытым
+            with guard:
+                inside.pop()
+            return super().get(url)
+
+    fake = SlowClient([_Response(200, FEED)])
+    monkeypatch.setattr(gnews, "_new_client", lambda: fake)
+    gnews.reset_client()
+
+    src = source(tmp_path)
+    threads = [threading.Thread(target=src._fetch, args=(f"term {i}", "en")) for i in range(6)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=10)
+
+    assert peak == 1                        # в холодную — строго по одному
+    assert src.health.failures == 0
+    assert len(fake.calls) == 6
+
+
+def test_после_прогрева_потоки_идут_параллельно(monkeypatch, tmp_path):
+    """Прогрелись — замок снят, потоки больше друг друга не ждут."""
+    install(monkeypatch, [_Response(200, FEED)])
+    src = source(tmp_path)
+    src._fetch("прогрев", "en")
+
+    assert gnews._warm.is_set()
+
+    gnews.reset_client()
+    assert not gnews._warm.is_set()         # новый пул снова холодный
+
+
+# --- бан адреса («Sorry...») ----------------------------------------------
+
+SORRY = (b"<html><head><title>Sorry...</title></head><body><h1>We're sorry...</h1>"
+         b"<p>... but your computer or network may be sending automated queries.</p>"
+         b'<a href="https://support.google.com/websearch/answer/86640">Google Help</a>'
+         b"</body></html>")
+
+
+@pytest.fixture(autouse=True)
+def _clear_ban():
+    gnews._banned_until = 0.0
+    yield
+    gnews._banned_until = 0.0
+
+
+def test_страница_sorry_распознаётся_как_бан(monkeypatch, tmp_path):
+    """503 с «automated queries» — это бан адреса, а не сбой сервера."""
+    fake = install(monkeypatch, [_Response(503, SORRY)])
+    src = source(tmp_path)
+
+    assert src._fetch("edge ai", "en") == []
+
+    assert len(fake.calls) == 1                  # повторов нет: они продлевают бан
+    assert "Sorry" in src.health.last_error
+    assert gnews._banned_until > 0
+
+
+def test_обычный_503_остаётся_сбоем(monkeypatch, tmp_path):
+    """Пустой 503 без страницы «Sorry» — обычный сбой, его повторяем."""
+    fake = install(monkeypatch, [_Response(503), _Response(200, FEED)])
+    src = source(tmp_path)
+
+    assert src._fetch("edge ai", "en")
+    assert len(fake.calls) == 2
+    assert gnews._banned_until == 0
+
+
+def test_в_бане_в_сеть_не_ходим(monkeypatch, tmp_path):
+    """После бана молчим целиком: каждый стук держит блокировку открытой."""
+    install(monkeypatch, [_Response(503, SORRY)])
+    src = source(tmp_path)
+    src._fetch("первый", "en")
+
+    fake = install(monkeypatch, [_Response(200, FEED)])
+    for i in range(10):
+        src._fetch(f"ещё {i}", "en")
+
+    assert fake.calls == []
+
+
+def test_бан_не_мешает_отдать_старый_кэш(monkeypatch, tmp_path):
+    """Выдача не пустеет: пока адрес остывает, отвечаем из кэша с пометкой."""
+    src = source(tmp_path)
+    install(monkeypatch, [_Response(200, FEED)])
+    src._fetch("edge ai", "en")
+    src.cache.ttl = 1e-9
+
+    install(monkeypatch, [_Response(503, SORRY)])
+    src._fetch("другой термин", "en")             # ловим бан
+
+    assert len(src._fetch("edge ai", "en")) == 2
+    assert src.health.stale_answers == 1
+
+
+def test_после_паузы_бан_отпускает(monkeypatch, tmp_path):
+    """Пауза вышла — снова пробуем, один запрос как проба."""
+    install(monkeypatch, [_Response(503, SORRY)])
+    src = source(tmp_path)
+    src._fetch("первый", "en")
+
+    gnews._banned_until = 0.0                     # как будто 15 минут прошли
+    fake = install(monkeypatch, [_Response(200, FEED)])
+    assert src._fetch("проба", "en")
+    assert len(fake.calls) == 1
+
+
+def test_бан_виден_в_health(monkeypatch, tmp_path):
+    """Причина в /api/health должна объяснять, что это бан, а не поломка."""
+    install(monkeypatch, [_Response(503, SORRY)])
+    src = source(tmp_path)
+    for i in range(health.FAIL_THRESHOLD):
+        gnews._banned_until = 0.0                 # каждый раз даём дойти до сети
+        src._fetch(f"term {i}", "en")
+
+    assert src.health.state == "отказал"
+    assert "автоматические запросы" in src.health.unavailable
+    assert any("Google News недоступен" in w for w in health.warnings())
