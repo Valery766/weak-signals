@@ -368,6 +368,7 @@ class StandStub:
     def __init__(self, *, dedup: set[str] | None = None, fail: set[str] | None = None) -> None:
         self.dedup, self.fail = dedup or set(), fail or set()
         self.submitted: list[str] = []
+        self.caps: list[int | None] = []      # потолок кредитов OpenAlex на каждый запрос
         self.counter = 0
 
     def health(self):
@@ -376,9 +377,10 @@ class StandStub:
             "задания": {"в_очереди": 0, "в_работе": 0, "лимит_очереди": 20},
             "настройки": {"воркеров": 2, "таймаут_с": 600}})
 
-    def submit(self, text, ip=None, top=15, force=False):
+    def submit(self, text, ip=None, top=15, force=False, openalex_max=None):
         reply = _load_loadtest().Reply
         self.submitted.append(text)
+        self.caps.append(openalex_max)
         if text in self.fail:
             return reply(status=429, data={"detail": "очередь заданий заполнена (20)."})
         if text in self.dedup and not force:
@@ -533,10 +535,16 @@ def test_docs_stand_совпадает_с_кодом():
     assert defaults["WS_RATE_WINDOW_MIN"] in per_ip.group(1)
 
 
+def _directives(unit: str) -> str:
+    """Юнит без комментариев: `Persistent=true` в пояснении — не настройка."""
+    return "\n".join(line for line in unit.splitlines() if not line.lstrip().startswith("#"))
+
+
 def test_таймеры_стенда_ссылаются_на_существующие_файлы():
     """Опечатка в пути юнита обнаружилась бы только через сутки — ловим сразу."""
     units = {p.name: p.read_text(encoding="utf-8") for p in (ROOT / "deploy").glob("ws-*.service")}
-    assert set(units) == {"ws-warmup.service", "ws-watchdog.service", "ws-budget.service"}
+    assert set(units) == {"ws-warmup.service", "ws-watchdog.service", "ws-budget.service",
+                          "ws-backup.service"}
     for name, body in units.items():
         # Путь ищем в самой строке ExecStart: рядом бывают другие пути
         # (EnvironmentFile с ключами), и они лежат не в репозитории.
@@ -545,13 +553,25 @@ def test_таймеры_стенда_ссылаются_на_существую�
         assert (ROOT / start.group(1)).exists(), f"{name}: нет файла {start.group(1)}"
     timer = (ROOT / "deploy" / "ws-warmup.timer").read_text(encoding="utf-8")
     assert "Europe/Moscow" in timer, "прогрев должен быть привязан к московскому времени"
-    assert "Persistent=true" in timer, "пропущенный из-за выключенной ВМ прогрев надо догонять"
+    # Пропущенный прогрев НЕ догоняем (было Persistent=true, ревизия 2, п. 10):
+    # systemd запустил бы полуторачасовой прогон сразу после дневного включения
+    # ВМ — он занял бы дорожку конвейера и остаток суточного бюджета OpenAlex
+    # ровно тогда, когда стендом пользуется жюри. Проверяется в
+    # tests/test_stand_infra.py вместе со временем запуска.
+    assert "Persistent=true" not in _directives(timer), "дневной догоняющий прогрев запрещён"
     watchdog = (ROOT / "deploy" / "ws-watchdog.timer").read_text(encoding="utf-8")
     assert "OnUnitActiveSec=5min" in watchdog
     # Страж бюджетов: раз в час, и пропущенный запуск догоняется — иначе
     # выключенная на ночь ВМ проспала бы исчерпание ключа до следующего утра.
-    budget = (ROOT / "deploy" / "ws-budget.timer").read_text(encoding="utf-8")
+    budget = _directives((ROOT / "deploy" / "ws-budget.timer").read_text(encoding="utf-8"))
     assert "OnUnitActiveSec=1h" in budget and "Persistent=true" in budget
     assert "install-timers.sh" in (ROOT / "deploy" / "ws-budget.service").read_text(encoding="utf-8")
     install = (ROOT / "deploy" / "install-timers.sh").read_text(encoding="utf-8")
-    assert install.count("ws-budget.timer") >= 3, "страж бюджетов не ставится и не снимается"
+    # Каждый юнит из deploy/ должен ставиться скриптом, а каждый таймер — ещё и
+    # включаться и сниматься. Раньше имена были вписаны в каждую команду
+    # отдельно, и добавленный таймер легко оставался бы неустановленным.
+    for unit in sorted(set(units) | {"ws-warmup.timer", "ws-watchdog.timer",
+                                     "ws-budget.timer", "ws-backup.timer"}):
+        assert unit in install, f"{unit} не ставится deploy/install-timers.sh"
+    assert install.count('enable --now "${TIMERS[@]}"') == 1, "таймеры не включаются списком"
+    assert install.count('disable --now "${TIMERS[@]}"') == 1, "таймеры не снимаются списком"

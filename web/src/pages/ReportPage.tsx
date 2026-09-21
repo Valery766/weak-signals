@@ -15,6 +15,8 @@ import { useJobContext } from '../JobContext';
 import { loadLast } from '../session';
 import type { QueryResult } from '../types';
 
+import { BACKGROUND_MAX_MS, MAX_POLL_FAILS, RETRY_MS } from '../useJob';
+
 const POLL_MS = 1500;
 
 /**
@@ -41,28 +43,61 @@ export function ReportPage() {
   const [finishedAt, setFinishedAt] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [stage, setStage] = useState<string>('');
+  const [note, setNote] = useState<string | null>(null);
   const timer = useRef<number | null>(null);
 
+  // Эта страница — последняя надежда жюри: ссылка на неё стоит и в блоке
+  // ошибки поиска, и в «недавних запросах». Поэтому опрос здесь такой же
+  // упрямый, как в useJob: единичный 502 от nginx или перезапуск контейнера
+  // не имеют права превращать живое задание в «Отчёт не собран».
   useEffect(() => {
     if (fromState) {
       setResult(fromState);
       return;
     }
     let alive = true;
+    let fails = 0;
+    let backgroundSince: number | null = null;
     const tick = async () => {
       try {
         const job = await getJob(jobId, saved?.query ?? '');
         if (!alive) return;
+        fails = 0;
         if (job.status === 'done' && job.result) {
           setResult(job.result);
           setFinishedAt(job.finished_at ?? job.created_at ?? null);
-        } else if (job.status === 'error') setError(job.error ?? 'неизвестная ошибка');
-        else {
-          setStage(job.stage ?? 'идёт поиск');
-          timer.current = window.setTimeout(tick, POLL_MS);
+          return;
         }
+        if (job.status === 'error') {
+          // Предел времени вышел, а расчёт идёт: ждём его, а не показываем ошибку.
+          const keeps =
+            job['продолжается_в_фоне'] ||
+            (typeof job.error === 'string' && job.error.includes('Расчёт продолжается'));
+          if (keeps) {
+            const since = backgroundSince ?? Date.now();
+            backgroundSince = since;
+            if (Date.now() - since < BACKGROUND_MAX_MS) {
+              setStage(job.stage ?? 'идёт поиск');
+              setNote('отведённое время вышло, но расчёт продолжается — ждём результат');
+              timer.current = window.setTimeout(tick, POLL_MS * 2);
+              return;
+            }
+          }
+          setError(job.error ?? 'неизвестная ошибка');
+          return;
+        }
+        setStage(job.stage ?? 'идёт поиск');
+        setNote(null);
+        timer.current = window.setTimeout(tick, POLL_MS);
       } catch (e) {
-        if (alive) setError((e as Error).message);
+        if (!alive) return;
+        fails += 1;
+        if (fails >= MAX_POLL_FAILS) {
+          setError(`не удалось получить отчёт (${fails} попыток подряд): ${(e as Error).message}`);
+          return;
+        }
+        setNote(`стенд не ответил (${(e as Error).message}); повторяем, попытка ${fails}`);
+        timer.current = window.setTimeout(tick, RETRY_MS);
       }
     };
     void tick();
@@ -79,6 +114,10 @@ export function ReportPage() {
         <div className="error-box" style={{ marginTop: 30 }}>
           <b>Отчёт не собран</b>
           <code>{error}</code>
+          <p className="error-box__rescue">
+            Задание <code>{jobId}</code>. Если расчёт ещё идёт, страницу можно обновить через
+            несколько минут — результат сохраняется на сервере и открывается по этой же ссылке.
+          </p>
         </div>
         <p style={{ marginTop: 16 }}>
           <Link to="/">← вернуться к поиску</Link>
@@ -91,6 +130,7 @@ export function ReportPage() {
     return (
       <div className="page page--narrow">
         <p className="loading">Собираем отчёт… {stage && <>текущий шаг: {stage}</>}</p>
+        {note && <p className="progress__note progress__note--wait">{note}</p>}
       </div>
     );
   }

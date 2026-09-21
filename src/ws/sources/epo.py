@@ -78,8 +78,15 @@ class EPOSource:
             log.warning("EPO отдал не JSON (вероятно, таймаут запроса)")
             return None
 
-    def year_counts(self, term: str, years: list[int]) -> dict[int, int]:
-        """EP-публикаций, в названии которых есть фраза, по годам публикации."""
+    def year_counts(self, term: str, years: list[int]) -> dict[int, int] | None:
+        """EP-публикаций, в названии которых есть фраза, по годам публикации.
+
+        `None` — SPARQL-конечная точка не ответила (она отвечает таймаутом
+        чаще прочих источников, см. `_sparql`). Нулевой ряд тогда означал бы
+        «патентных заявок нет», а у патентов это сильное утверждение: именно
+        их отсутствие отличает зарождающуюся технологию от зрелой. Отличать
+        обязан экстрактор признаков (ревизия 1, п. 4).
+        """
         term = clean_term(term)
         if not term:
             return {}
@@ -94,7 +101,7 @@ class EPOSource:
             rows = self._sparql(q)
             if rows is None:
                 log.warning("EPO: ряд по «%s» не получен", term)
-                return {}
+                return None
             hit = {r["y"]["value"]: int(r["n"]["value"]) for r in rows if "y" in r}
             self.cache.set(key, hit)
         # Только точная фраза: откат на двухсловное «ядро» термина измерял

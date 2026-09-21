@@ -3,11 +3,27 @@
 Правила одинаковы для всех источников (arXiv, Crossref, EPO, Wikipedia):
 таймаут не больше 20 с, до трёх повторов с растущей паузой, отказ источника
 не роняет пайплайн — вызывающий получает None и предупреждение в лог.
+
+## Keep-alive (правка 21.09.2026, ревизия 1, п. 13)
+
+Раньше здесь стояли модульные `httpx.get` и `httpx.post`. Каждый такой вызов
+создаёт клиент, устанавливает соединение, делает рукопожатие TLS и закрывает
+всё обратно. Этим слоем ходят arXiv, Crossref, EPO, Wikipedia, аналитические
+отчёты и венчурная пресса — на холодном запросе это сотни лишних рукопожатий
+по 200–400 мс с адреса дата-центра.
+
+Команда уже разбирала ровно этот случай на Google News (`gnews.py`,
+«новое соединение на каждый запрос — 14 удачных из 30, keep-alive — 28 из
+30») и починила его там, а здесь оставила. Теперь и здесь один общий клиент
+на процесс: соединения переиспользуются, а заголовки и таймаут по-прежнему
+задаются на КАЖДЫЙ запрос — поэтому перебор User-Agent у arXiv работает как
+работал.
 """
 
 from __future__ import annotations
 
 import logging
+import threading
 import time
 
 import httpx
@@ -26,6 +42,32 @@ RETRIES = 3
 PAUSE = 2.0
 
 RETRY_CODES = (408, 429, 500, 502, 503, 504)
+
+# Общий клиент на процесс. Заголовки и таймаут идут на запрос, поэтому
+# клиенту не нужно знать ни про UA, ни про источник.
+_client_lock = threading.Lock()
+_client: httpx.Client | None = None
+
+
+def client() -> httpx.Client:
+    """Общий httpx-клиент с keep-alive. Потокобезопасно и идемпотентно."""
+    global _client
+    with _client_lock:
+        if _client is None or _client.is_closed:
+            _client = httpx.Client(timeout=TIMEOUT, follow_redirects=True)
+        return _client
+
+
+def reset_client() -> None:
+    """Закрыть общий клиент (нужно тестам и после долгого простоя)."""
+    global _client
+    with _client_lock:
+        if _client is not None:
+            try:
+                _client.close()
+            except Exception:      # noqa: BLE001 — закрытие не обязано удаваться
+                pass
+        _client = None
 
 
 def get(url: str, params: dict | None = None, *,
@@ -48,8 +90,7 @@ def get(url: str, params: dict | None = None, *,
         if headers:
             h.update(headers)
         try:
-            r = httpx.get(url, params=params, headers=h, timeout=timeout,
-                          follow_redirects=True)
+            r = client().get(url, params=params, headers=h, timeout=timeout)
             if r.status_code == 200:
                 return r
             last = f"HTTP {r.status_code}"
@@ -77,8 +118,7 @@ def post(url: str, data: dict, *,
         if headers:
             h.update(headers)
         try:
-            r = httpx.post(url, data=data, headers=h, timeout=timeout,
-                           follow_redirects=True)
+            r = client().post(url, data=data, headers=h, timeout=timeout)
             if r.status_code == 200:
                 return r
             last = f"HTTP {r.status_code}"

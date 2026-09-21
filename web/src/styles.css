@@ -193,6 +193,27 @@ h1, h2, h3, h4 { margin: 0; font-weight: 650; letter-spacing: -0.01em; line-heig
 }
 .error-box b { display: block; margin-bottom: 4px; }
 .error-box code { font-family: var(--mono); font-size: 12.5px; word-break: break-word; }
+/* Выход из ошибки: номер задания и ссылка на его отчёт. Без этого блока
+   единственный сбой опроса оставлял жюри наедине с текстом «502 Bad Gateway». */
+.error-box__rescue { margin: 10px 0 0; font-size: 13px; line-height: 1.5; }
+.error-box__rescue code { background: rgba(0, 0, 0, 0.05); padding: 1px 5px; border-radius: 4px; }
+
+/* Пояснения под полосой прогресса: ожидание фонового расчёта и повтор опроса. */
+.progress__note--wait { color: var(--text-1); font-weight: 600; }
+.progress__note--retry { color: #8a5a12; }
+
+/* ---------- Тонкая строка о бюджетах источников ---------- */
+
+.stand-notice {
+  border-bottom: 1px solid #edd9a8;
+  background: #fdf6e6;
+  color: #6b4f12;
+  font-size: 12.5px;
+  line-height: 1.5;
+  padding: 6px 20px;
+}
+.stand-notice b { font-weight: 600; }
+.stand-notice__when { color: var(--muted); }
 
 /* ---------- Счётчики ---------- */
 

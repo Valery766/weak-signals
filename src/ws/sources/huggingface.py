@@ -41,8 +41,15 @@ class HuggingFace:
         self.cache = DiskCache(f"huggingface-{kind}", ttl_hours)
         self.max_items = max_items
 
-    def _fetch(self, term: str, limit: int, full: bool = False) -> list[dict]:
-        """Постраничная выкачка результатов поиска (сортировка по дате создания)."""
+    def _fetch(self, term: str, limit: int, full: bool = False) -> list[dict] | None:
+        """Постраничная выкачка результатов поиска (сортировка по дате создания).
+
+        `None` — Hub не ответил. Это не то же самое, что пустой список:
+        раньше оба случая давали `[]`, и **неполный результат ложился в кэш
+        на неделю** — один таймаут делал «моделей нет» правдой до истечения
+        TTL, а признаки получали нули вместо отметки «источник не ответил»
+        (ревизия 1, пп. 4 и 12). Теперь в кэш идёт только полный ответ.
+        """
         key = f"{SERIES_VERSION}|{self.kind}|{term}|{limit}|{int(full)}"
         cached = self.cache.get(key)
         if cached is not None:
@@ -61,7 +68,11 @@ class HuggingFace:
             data = get_json(self.api, params=params)
             if data is None:
                 log.warning("Hugging Face: нет ответа по «%s»", term)
-                break
+                # Ни в кэш, ни в признаки. Недосчитанный ряд опаснее
+                # отсутствующего: он показывает технологию тише и моложе,
+                # чем она есть, то есть двигает её В ТОП как «слабый
+                # сигнал». Честное «не знаю» такого не делает.
+                return None
             if not data:   # пустой список — просто нет моделей с таким названием
                 break
             if not isinstance(data, list):
@@ -73,8 +84,12 @@ class HuggingFace:
         cache_set(self.cache, key, items)
         return items
 
-    def year_counts(self, term: str, years: list[int]) -> dict[int, int]:
+    def year_counts(self, term: str, years: list[int]) -> dict[int, int] | None:
         """Сколько моделей/датасетов с термином создано в каждый год.
+
+        `None` — Hub не ответил, ряда нет вовсе. Нули здесь означали бы
+        «моделей с таким названием не выкладывали», а это другое утверждение:
+        экстрактор признаков обязан их различать (ревизия 1, п. 4).
 
         Поиск Hub уже фразовый: он сопоставляет запрос с идентификатором
         модели целиком, разделители внутри имени ему безразличны. Проверено
@@ -87,6 +102,8 @@ class HuggingFace:
         """
         term = clean_term(term)
         items = self._fetch(term, self.max_items)
+        if items is None:
+            return None
         hist = Counter()
         for it in items:
             created = it.get("createdAt") or it.get("lastModified") or ""
@@ -98,7 +115,7 @@ class HuggingFace:
 
     def search(self, term: str, limit: int = 20) -> list[SourceDoc]:
         """Свежие модели/датасеты по термину, самые новые первыми."""
-        items = self._fetch(clean_term(term), max(limit, 20))[:limit]
+        items = (self._fetch(clean_term(term), max(limit, 20)) or [])[:limit]
         base = "https://huggingface.co/" + ("" if self.kind == "models" else "datasets/")
         docs = []
         for it in items:

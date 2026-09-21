@@ -224,8 +224,15 @@ class News:
         """Есть ли точная фраза в заголовке или в тексте новости."""
         return has_phrase(f"{title or ''} {_strip_html(summary or '')}", forms)
 
-    def year_counts(self, term: str, years: list[int]) -> dict[int, int]:
-        """Сколько новостей с точной фразой вышло в каждый год (по сохранённым)."""
+    def year_counts(self, term: str, years: list[int]) -> dict[int, int] | None:
+        """Сколько новостей с точной фразой вышло в каждый год (по сохранённым).
+
+        `None` — хранилище не ответило (база занята записью прогрева лент или
+        файл недоступен). Нули означали бы «новостей с этой фразой не
+        выходило», а это самостоятельное утверждение: признаки новостной
+        скорости — одни из сильнейших, и подменять отказ базы нулями нельзя
+        (ревизия 1, п. 4).
+        """
         cond = self._where(term)
         forms = phrase_forms(term)
         out = {y: 0 for y in years}
@@ -239,7 +246,7 @@ class News:
                 ).all()
         except SQLAlchemyError as exc:
             log.warning("поиск по новостям не удался: %s", exc)
-            return out
+            return None
         for dt, title, summary in rows:
             if dt and dt.year in out and self._hit(title, summary, forms):
                 out[dt.year] += 1

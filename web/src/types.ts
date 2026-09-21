@@ -181,6 +181,16 @@ export interface Job {
   seconds?: number | null;
   created_at?: string | null;
   finished_at?: string | null;
+  /**
+   * Доля пройденного, 0…1. Сервер считает её по шагу конвейера, а не по длине
+   * лога; поле может отсутствовать (старый стенд) — интерфейс это переживает.
+   */
+  progress?: number | null;
+  /**
+   * Предел времени вышел, но прогон продолжается в фоне. Для интерфейса это
+   * значит «не переставай опрашивать»: результат обычно доезжает через минуты.
+   */
+  'продолжается_в_фоне'?: boolean;
 }
 
 /** Сводка задания для списка «недавние запросы» (GET /api/jobs). */
@@ -262,4 +272,17 @@ export interface SourceInfo {
 
 export interface SourcesInfo {
   sources: SourceInfo[];
+}
+
+/**
+ * Раздел «страж» из GET /api/health: последний вердикт ночной проверки
+ * бюджетов источников (`tools/stand_budget.py`, таймер ws-budget).
+ */
+export interface Watchdog {
+  итог?: string;
+  проверено?: string | null;
+  сколько_часов_назад?: number;
+  устарел?: boolean;
+  тревоги?: string[];
+  вердикты?: { источник?: string; уровень?: string; текст?: string }[];
 }

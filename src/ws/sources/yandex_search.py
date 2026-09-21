@@ -48,9 +48,11 @@ from datetime import datetime
 
 import httpx
 
+from . import health, runctx
 from ._http import PAUSE, RETRIES, RETRY_CODES, TIMEOUT, USER_AGENT
 from .base import (BLOG, CODE, ENCYCLOPEDIA, NEWS, PREPRINT, PUBLICATION, SOCIAL,
                    DiskCache, SourceDoc, clean_term)
+from .http import cache_set
 
 log = logging.getLogger("ws.sources.yandex")
 
@@ -67,6 +69,32 @@ MAX_REQUESTS = int(os.getenv("WS_YANDEX_SEARCH_MAX") or 40)
 BUDGET_WINDOW_S = float(os.getenv("WS_YANDEX_SEARCH_WINDOW_S") or 900)
 # Групп на странице (одна группа = один домен, один документ в группе).
 GROUPS = int(os.getenv("WS_YANDEX_SEARCH_GROUPS") or 8)
+
+# Ключ счётчика обращений в контексте прогона.
+BUDGET_KEY = "yandex"
+
+
+def reset_budget() -> None:
+    """Открыть бюджет обращений заново — в начале пользовательского запроса.
+
+    Того же вида, что `gnews.reset_budget` и `openalex.reset_budget`; зовётся
+    оттуда же (разбор запроса), потому что у Яндекс.Поиска сброса не звал
+    никто и потолок «на запрос» работал как «на четверть часа».
+    """
+    runctx.reset(BUDGET_KEY, MAX_REQUESTS, BUDGET_WINDOW_S, name="запрос")
+    health.tracker(BUDGET_KEY, "Яндекс.Поиск").unlimit()
+
+
+def spent_requests() -> int:
+    """Обращений израсходовано в текущем окне (прогоном или всем процессом)."""
+    return runctx.spent(BUDGET_KEY)
+
+
+# Подписка на начало пользовательского запроса. Разбор запроса зовёт сбросы
+# Google News и OpenAlex; веб-поиск подписывается сам, потому что его `reset()`
+# не звал никто — и потолок «40 обращений на запрос» работал как «40 на
+# четверть часа» (ревизия 3, §4).
+runctx.on_request_start(reset_budget)
 
 # --- уровни доверия и типы документов по домену ---------------------------
 # Ключ — домен; совпадением считается он сам или любой его поддомен
@@ -210,47 +238,49 @@ class YandexSearch:
         self.timeout = timeout
         self.enabled = bool(self.api_key and self.folder_id)
         self._lock = threading.Lock()
-        self._spent = 0                 # сетевых обращений в текущем окне бюджета
-        self._window_start = 0.0
-        self._limit_logged = False
+        self.health = health.tracker(BUDGET_KEY, self.name)
         if not self.enabled:
             log.info("Яндекс.Поиск выключен: нет YC_API_KEY или YC_FOLDER_ID")
 
     # --- расход ----------------------------------------------------------
+    #
+    # Счётчик обращений лежит не в объекте коннектора, а в контексте прогона
+    # (`ws.sources.runctx`), и по двум причинам сразу.
+    #
+    # 1. Коннектор живёт одним экземпляром на весь процесс (`app.runtime`),
+    #    поэтому «его» счётчик был общим на все запросы жюри разом.
+    # 2. `reset()` был определён, но его **не звал никто** — проверено grep по
+    #    `src/` и `app.py` (ревизия 3, §4). Первый вопрос жюри выбирал 40
+    #    обращений, и следующие 15 минут веб-поиска не было вовсе: а это
+    #    единственный источник русских веб-страниц помимо RSS-лент. Теперь
+    #    сброс делает `reset_budget()` модуля, и его зовёт разбор запроса
+    #    вместе со сбросами Google News и OpenAlex.
     @property
     def requests_made(self) -> int:
         """Сетевых обращений в текущем окне бюджета."""
-        return self._spent
+        return spent_requests()
 
     @property
     def spent_rub(self) -> float:
         """Потрачено рублей в текущем окне бюджета."""
-        return round(self._spent * PRICE_RUB, 2)
+        return round(self.requests_made * PRICE_RUB, 2)
 
     def reset(self) -> None:
-        """Открыть бюджет заново — вызывается в начале пользовательского запроса."""
-        with self._lock:
-            self._spent = 0
-            self._window_start = 0.0
-            self._limit_logged = False
+        """Открыть бюджет заново. Оставлен ради прежнего интерфейса."""
+        reset_budget()
 
     def _take_slot(self, term: str) -> int:
-        """Занять оплачиваемое обращение: его номер в окне или 0, если бюджет исчерпан."""
-        with self._lock:
-            now = time.monotonic()
-            if self._window_start and now - self._window_start > BUDGET_WINDOW_S:
-                self._spent, self._window_start, self._limit_logged = 0, 0.0, False
-            if self._spent >= self.max_requests:
-                if not self._limit_logged:
-                    log.warning("Яндекс.Поиск: лимит %d обращений на запрос исчерпан "
-                                "(потрачено %.2f ₽), дальше молчим; «%s» пропущен",
-                                self.max_requests, self.spent_rub, term)
-                    self._limit_logged = True
-                return 0
-            if not self._window_start:
-                self._window_start = now
-            self._spent += 1
-            return self._spent
+        """Занять оплачиваемое обращение: 1, если можно, или 0, если бюджет исчерпан."""
+        if runctx.take(BUDGET_KEY, 1, run_limit=self.max_requests, cap=MAX_REQUESTS,
+                       window_s=BUDGET_WINDOW_S):
+            return 1
+        if runctx.mark_logged(BUDGET_KEY):
+            log.warning("Яндекс.Поиск: лимит %d обращений на запрос исчерпан "
+                        "(потрачено %.2f ₽), дальше молчим; «%s» пропущен",
+                        self.max_requests, self.spent_rub, term)
+        self.health.limited(f"исчерпан лимит {self.max_requests} обращений на запрос "
+                            f"(оплачиваемый поиск, {PRICE_RUB} ₽ за обращение)")
+        return 0
 
     # --- сеть ------------------------------------------------------------
     def _post(self, body: dict) -> dict | None:
@@ -307,7 +337,9 @@ class YandexSearch:
         items = parse_xml(xml)
         log.info("Яндекс.Поиск «%s»: %d документов, обращение %d из %d, %.2f ₽ (всего %.2f ₽)",
                  term, len(items), slot, self.max_requests, PRICE_RUB, self.spent_rub)
-        self.cache.set(key, items)
+        # Обращение уже оплачено — отказ диска не имеет права стоить нам
+        # результата (`cache_set` гасит ошибку ввода-вывода в предупреждение).
+        cache_set(self.cache, key, items)
         return items
 
     # --- контракт источника ----------------------------------------------

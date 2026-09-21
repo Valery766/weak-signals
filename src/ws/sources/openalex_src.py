@@ -28,6 +28,7 @@ from ..openalex import OpenAlex, OpenAlexBudgetSpent, abstract_text
 from . import health
 from .base import (PUBLICATION, SERIES_VERSION, DiskCache, SourceDoc,
                    clean_term)
+from .http import cache_set
 
 log = logging.getLogger(__name__)
 
@@ -79,12 +80,23 @@ class OpenAlexSource:
             except Exception as e:      # noqa: BLE001 — отказ ворот не должен стоить документов
                 self._failed("ряд", term, e)
                 return None
-            self.cache.set(key, got)
+            cache_set(self.cache, key, got)
             self.health.ok()
         return sum(int(v) for v in got.values())
 
-    def year_counts(self, term: str, years: list[int]) -> dict[int, int]:
+    def year_counts(self, term: str, years: list[int]) -> dict[int, int] | None:
         """Ряд по годам: точная фраза в названии или аннотации, один вызов API.
+
+        **None — ряда нет вовсе** (источник не ответил либо выбран потолок
+        кредитов), и это не то же самое, что пустой ряд. Раньше здесь
+        возвращался `{}`, экстрактор признаков превращал его в нули, и
+        «OpenAlex молчал» становилось неотличимо от «публикаций нет»: у
+        кандидата обнулялись `openalex_present`, `_recent_share`, `_growth`,
+        переставали срабатывать правила зрелости `MATURE_OA_*`, а проверка
+        названия теряла индексный след и начинала снимать настоящие имена
+        как «кусок шапки» (ревизия 1, п. 4). Запрет писать нули при отказе
+        прямо назван в docstring `OpenAlexUnavailable` — теперь он соблюдён.
+
 
         Кавычки в фильтре `title_and_abstract.search` — это фразовый поиск
         OpenAlex. Раньше здесь стоял И-поиск (все слова термина по отдельности,
@@ -111,8 +123,8 @@ class OpenAlexSource:
                 got = {str(y): n for y, n in raw.items()}
             except Exception as e:
                 self._failed("ряд", term, e)
-                return {}
-            self.cache.set(key, got)
+                return None
+            cache_set(self.cache, key, got)
             self.health.ok()
         return {y: int(got.get(str(y), 0)) for y in years}
 
@@ -137,7 +149,7 @@ class OpenAlexSource:
             except Exception as e:
                 self._failed("И-объём", term, e)
                 return 0
-            self.cache.set(key, got)
+            cache_set(self.cache, key, got)
             self.health.ok()
         return sum(int(got.get(str(y), 0)) for y in years)
 
@@ -176,6 +188,6 @@ class OpenAlexSource:
                     "snippet": abstract_text(w.get("abstract_inverted_index"))[:600],
                     "extra": {"cited": w.get("cited_by_count", 0)},
                 })
-            self.cache.set(key, got)
+            cache_set(self.cache, key, got)
             self.health.ok()
         return [SourceDoc(**d) for d in got[:limit]]

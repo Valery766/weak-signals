@@ -84,13 +84,12 @@ from __future__ import annotations
 
 import logging
 import os
-import threading
 import time
 from typing import Iterator
 
 import httpx
 
-from .sources import health
+from .sources import health, runctx
 
 log = logging.getLogger(__name__)
 BASE = "https://api.openalex.org"
@@ -141,17 +140,22 @@ SERIES_RESERVE = int(os.getenv("WS_OPENALEX_SERIES_RESERVE") or 400)
 # Явный `reset_budget()` в разборе запроса делает то же самое сразу.
 BUDGET_WINDOW_S = float(os.getenv("WS_OPENALEX_WINDOW_S") or 900)
 
-_budget_lock = threading.Lock()
-_spent = 0
-_window_start = 0.0
-_limit_logged = False
+# Ключ счётчика в контексте прогона. Счётчик больше НЕ модульный глобал:
+# при `WS_QUERY_WORKERS=2` разбор запроса соседа обнулял счётчик живого
+# прогона, и потолок «на запрос» переставал действовать ровно под нагрузкой
+# (ревизия 1, п. 5; ревизия 3, §4). Подробности механики — в
+# `ws.sources.runctx`.
+BUDGET_KEY = "openalex"
 
 
 def reset_budget() -> None:
-    """Открыть бюджет кредитов заново — в начале пользовательского запроса."""
-    global _spent, _window_start, _limit_logged
-    with _budget_lock:
-        _spent, _window_start, _limit_logged = 0, 0.0, False
+    """Открыть бюджет кредитов заново — в начале пользовательского запроса.
+
+    Интерфейс прежний, смысл другой: обнуляется счётчик ЭТОГО прогона, а не
+    общий на процесс. Соседний запрос своего расхода при этом не теряет и
+    чужого не открывает.
+    """
+    runctx.reset(BUDGET_KEY, MAX_CREDITS, BUDGET_WINDOW_S, name="запрос")
     health.tracker("openalex", "OpenAlex").unlimit()
 
 
@@ -160,10 +164,16 @@ def spent_credits() -> int:
 
     Имя не случайное: сводку расхода стенда (`app._raw_spend`) интересует
     именно счётчик источника — он знает цену вызова точнее заголовков,
-    которых анонимный пул не всегда отдаёт.
+    которых анонимный пул не всегда отдаёт. Из потока своего прогона отвечает
+    расходом этого прогона, из постороннего (поток HTTP стенда) — расходом
+    всего процесса.
     """
-    with _budget_lock:
-        return _spent
+    return runctx.spent(BUDGET_KEY)
+
+
+def process_credits() -> int:
+    """Расход всех прогонов процесса в текущем окне."""
+    return runctx.process_spent(BUDGET_KEY)
 
 
 def note_spent(cost: int) -> None:
@@ -173,11 +183,7 @@ def note_spent(cost: int) -> None:
     (`OpenAlex.remaining`) обязана ответить остатком, даже когда потолок
     выбран, иначе оператор не узнает, чем всё кончилось.
     """
-    global _spent, _window_start
-    with _budget_lock:
-        if not _window_start:
-            _window_start = time.monotonic()
-        _spent += max(int(cost), 0)
+    runctx.note(BUDGET_KEY, cost, window_s=BUDGET_WINDOW_S)
 
 
 def take(cost: int, what: str) -> bool:
@@ -186,32 +192,24 @@ def take(cost: int, what: str) -> bool:
     `what` — что именно спрашивали (фраза или путь), попадает в лог: по нему
     видно, на чём кончился бюджет.
     """
-    global _spent, _window_start, _limit_logged
     cost = max(int(cost), 0)
     if MAX_CREDITS <= 0:
         note_spent(cost)
         return True
-    with _budget_lock:
-        now = time.monotonic()
-        if _window_start and now - _window_start > BUDGET_WINDOW_S:
-            _spent, _window_start, _limit_logged = 0, 0.0, False
-        # Дешёвому вызову доступен весь потолок, дорогому — потолок без
-        # заповедника: ряды признаков важнее широкого поиска документов.
-        limit = MAX_CREDITS if cost <= SERIES_COST else max(MAX_CREDITS - SERIES_RESERVE, 0)
-        if _spent + cost > limit:
-            reason = (f"исчерпан бюджет {MAX_CREDITS} кредитов на запрос"
-                      + (f" (поиску документов отведены первые {limit})"
-                         if limit != MAX_CREDITS else ""))
-            if not _limit_logged:
-                log.warning("OpenAlex: %s; израсходовано %d, «%s» пропущен — "
-                            "дальше отвечаем из кэша", reason, _spent, what)
-                _limit_logged = True
-            health.tracker("openalex", "OpenAlex").limited(reason)
-            return False
-        if not _window_start:
-            _window_start = now
-        _spent += cost
+    # Дешёвому вызову доступен весь потолок, дорогому — потолок без
+    # заповедника: ряды признаков важнее широкого поиска документов.
+    limit = MAX_CREDITS if cost <= SERIES_COST else max(MAX_CREDITS - SERIES_RESERVE, 0)
+    if runctx.take(BUDGET_KEY, cost, run_limit=limit, cap=MAX_CREDITS,
+                   window_s=BUDGET_WINDOW_S):
         return True
+    reason = (f"исчерпан бюджет {MAX_CREDITS} кредитов на запрос"
+              + (f" (поиску документов отведены первые {limit})"
+                 if limit != MAX_CREDITS else ""))
+    if runctx.mark_logged(BUDGET_KEY):
+        log.warning("OpenAlex: %s; израсходовано %d, «%s» пропущен — "
+                    "дальше отвечаем из кэша", reason, runctx.spent(BUDGET_KEY), what)
+    health.tracker("openalex", "OpenAlex").limited(reason)
+    return False
 
 
 class OpenAlexBudgetSpent(RuntimeError):

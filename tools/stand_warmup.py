@@ -37,6 +37,52 @@ def now() -> str:
     return datetime.now(timezone.utc).astimezone().strftime("%Y-%m-%d %H:%M:%S %z")
 
 
+def parse_window(value: str) -> tuple[int, int]:
+    """«02:00-06:00» → (120, 360): границы окна в минутах от полуночи.
+
+    Окно может переходить через полночь («23:00-05:00») — тогда начало больше
+    конца, и проверка считает это двумя отрезками.
+    """
+    try:
+        left, right = value.split("-", 1)
+        out = []
+        for part in (left, right):
+            hh, mm = part.strip().split(":", 1)
+            hours, minutes = int(hh), int(mm)
+            if not (0 <= hours <= 23 and 0 <= minutes <= 59):
+                raise ValueError(part)
+            out.append(hours * 60 + minutes)
+        return out[0], out[1]
+    except (ValueError, IndexError) as exc:
+        raise argparse.ArgumentTypeError(
+            f"окно задаётся как ЧЧ:ММ-ЧЧ:ММ, получено {value!r}") from exc
+
+
+def in_window(window: tuple[int, int], minutes: int) -> bool:
+    """Попадает ли момент (минут от полуночи) в окно."""
+    start, end = window
+    if start <= end:
+        return start <= minutes < end
+    return minutes >= start or minutes < end      # окно через полночь
+
+
+def write_summary(path: str | None, summary: dict, journal: "Journal") -> None:
+    """Записать машинную сводку последнего прогона.
+
+    Сводку пишем и тогда, когда прогрев не состоялся. Иначе
+    `warmup-last.json` показывал бы вчерашний успех и выглядел бы
+    благополучно как раз в те дни, когда прогрева не было вовсе.
+    """
+    if not path:
+        return
+    try:
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+        Path(path).write_text(json.dumps(summary, ensure_ascii=False, indent=2),
+                              encoding="utf-8")
+    except OSError as exc:
+        journal.say(f"не удалось записать сводку {path}: {exc}")
+
+
 class Journal:
     """Лог прогрева: в файл и на экран, с обрезкой по размеру."""
 
@@ -65,10 +111,11 @@ class Journal:
                 print(f"не удалось записать лог: {exc}", file=sys.stderr)
 
 
-def _attempt(stand: Stand, text: str, wait_s: float, force: bool) -> dict:
+def _attempt(stand: Stand, text: str, wait_s: float, force: bool,
+             openalex_max: int | None = None) -> dict:
     """Одна попытка прогрева области: поставить задание и дождаться итога."""
     t0 = time.time()
-    reply = stand.submit(text, force=force)
+    reply = stand.submit(text, force=force, openalex_max=openalex_max)
     if reply.status != 200 or not reply.data.get("job_id"):
         return {"запрос": text, "итог": "отказ", "код": reply.status,
                 "сообщение": reply.detail, "секунд": round(time.time() - t0, 1)}
@@ -84,7 +131,7 @@ def _attempt(stand: Stand, text: str, wait_s: float, force: bool) -> dict:
 
 def warm(stand: Stand, queries: list[str], journal: Journal, wait_s: float = 1500.0,
          force: bool = False, pause_s: float = 5.0, retries: int = 1,
-         retry_pause_s: float = 30.0) -> dict:
+         retry_pause_s: float = 30.0, openalex_max: int | None = None) -> dict:
     """Прогнать список запросов по одному. Возвращает сводку по каждой области.
 
     Неудачную область пробуем ещё раз (`retries`). Это не упрямство, а прямое
@@ -112,13 +159,13 @@ def warm(stand: Stand, queries: list[str], journal: Journal, wait_s: float = 150
     rows: list[dict] = []
     started = time.time()
     for i, text in enumerate(queries, 1):
-        row = _attempt(stand, text, wait_s, force)
+        row = _attempt(stand, text, wait_s, force, openalex_max)
         for _ in range(max(0, retries)):
             if row["итог"] == "done":
                 break
             journal.say(report(i, row, tail=f"; повтор через {retry_pause_s:.0f} с"))
             time.sleep(retry_pause_s)
-            retry = _attempt(stand, text, wait_s, force)
+            retry = _attempt(stand, text, wait_s, force, openalex_max)
             retry["попытка"] = 2
             retry["первая_попытка"] = {"итог": row["итог"],
                                        "ошибка": row.get("ошибка") or row.get("сообщение"),
@@ -150,9 +197,36 @@ def main(argv: list[str] | None = None) -> int:
                     help="пауза перед повтором неудачной области, с")
     ap.add_argument("--force", action="store_true",
                     help="считать заново, минуя дедупликацию (дороже: расходует токены)")
+    ap.add_argument("--openalex-max", type=int, default=None,
+                    help="потолок кредитов OpenAlex на каждый прогревочный запрос; "
+                         "сервис его только понижает, поднять действующий нельзя")
+    ap.add_argument("--only-between", type=parse_window, default=None, metavar="ЧЧ:ММ-ЧЧ:ММ",
+                    help="начинать прогрев только в этом окне местного времени ВМ; "
+                         "вне окна выйти без работы (код 0)")
+    ap.add_argument("--require-ttl-min", type=int, default=None, metavar="МИНУТ",
+                    help="не начинать прогрев, если окно дедупликации стенда "
+                         "(/api/health → настройки.кэш_результата_мин) короче этого "
+                         "числа минут: результат протухнет раньше, чем придёт жюри, "
+                         "и кредиты уйдут впустую")
     args = ap.parse_args(argv)
 
     journal = Journal(args.log)
+    if args.only_between is not None:
+        local = datetime.now(timezone.utc).astimezone()
+        minutes = local.hour * 60 + local.minute
+        if not in_window(args.only_between, minutes):
+            # Дневной прогрев занимает дорожку конвейера на полтора часа и
+            # выбирает остаток суточного бюджета OpenAlex — ровно тогда, когда
+            # стендом пользуется жюри (ревизия 2, п. 10). Это не ошибка
+            # запуска, поэтому код 0: systemd не должен считать юнит упавшим.
+            причина = (f"сейчас {local:%H:%M %z}, а окно прогрева "
+                       f"{args.only_between[0] // 60:02d}:{args.only_between[0] % 60:02d}-"
+                       f"{args.only_between[1] // 60:02d}:{args.only_between[1] % 60:02d} "
+                       f"местного времени ВМ")
+            journal.say(f"прогрев пропущен: {причина}")
+            write_summary(args.summary, {"начало": now(), "итог": "пропущен",
+                                         "причина": причина, "стенд": args.base_url}, journal)
+            return 0
     queries = QUERIES
     if args.queries:
         queries = [q.strip() for q in Path(args.queries).read_text(encoding="utf-8").splitlines()
@@ -169,22 +243,44 @@ def main(argv: list[str] | None = None) -> int:
                     "прогревать нечего, конвейер не работает")
         return 2
 
+    # Прогрев имеет смысл только если его результат доживёт до жюри. Окно
+    # дедупликации стенда короче суток означает, что шесть посчитанных ночью
+    # областей перестанут отдаваться ещё до обеда, и кредиты OpenAlex будут
+    # потрачены впустую (ревизия 2, п. 1). Это же условие ловит и половинчатую
+    # выкладку: WS_RESULT_TTL_MIN=1440 и понижение потолка `openalex_max` едут
+    # на стенд ОДНОЙ выкладкой, поэтому короткий TTL значит, что API ещё старый
+    # и просьбу о меньшем потолке молча игнорирует — то есть прогрев обойдётся
+    # в полную цену, 6 × 1 500 кредитов. Проверка дешёвая: поле уже есть в
+    # /api/health и у старой сборки.
+    ttl = (health.data.get("настройки") or {}).get("кэш_результата_мин")
+    if args.require_ttl_min:
+        if not isinstance(ttl, int) or ttl < args.require_ttl_min:
+            причина = (f"окно дедупликации стенда — {ttl!r} мин при требуемых "
+                       f"{args.require_ttl_min}: результат прогрева протухнет раньше, чем "
+                       f"придёт жюри. Прогрев не начат, чтобы не тратить кредиты OpenAlex "
+                       f"впустую. Что делать: выложить код (deploy/deploy.sh) и проверить "
+                       f"/api/health → настройки.кэш_результата_мин")
+            journal.say(f"ПРОГРЕВ НЕ НАЧАТ: {причина}")
+            write_summary(args.summary, {"начало": now(), "итог": "пропущен",
+                                         "причина": причина, "стенд": args.base_url,
+                                         "версия": health.data.get("версия")}, journal)
+            return 0
+
+    потолок = (f", потолок OpenAlex {args.openalex_max} кредитов на запрос"
+               if args.openalex_max else "")
     journal.say(f"=== прогрев начат: {len(queries)} областей, стенд {args.base_url}, "
-                f"версия {health.data.get('версия')} ===")
+                f"версия {health.data.get('версия')}{потолок} ===")
     summary = warm(stand, queries, journal, wait_s=args.wait, force=args.force,
                    pause_s=args.pause, retries=args.retries,
-                   retry_pause_s=args.retry_pause)
+                   retry_pause_s=args.retry_pause, openalex_max=args.openalex_max)
     summary["стенд"] = args.base_url
+    summary["потолок_openalex"] = args.openalex_max
     summary["версия"] = health.data.get("версия")
+    summary["кэш_результата_мин"] = ttl
+    summary["итог"] = "прогрет" if summary["успешно"] == summary["всего"] else "частично"
     journal.say(f"=== прогрев закончен: {summary['успешно']} из {summary['всего']} за "
                 f"{summary['секунд']} с ===")
-    if args.summary:
-        try:
-            Path(args.summary).parent.mkdir(parents=True, exist_ok=True)
-            Path(args.summary).write_text(json.dumps(summary, ensure_ascii=False, indent=2),
-                                          encoding="utf-8")
-        except OSError as exc:
-            journal.say(f"не удалось записать сводку {args.summary}: {exc}")
+    write_summary(args.summary, summary, journal)
     return 0 if summary["успешно"] == summary["всего"] else 1
 
 

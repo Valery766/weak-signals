@@ -20,9 +20,13 @@ rsync -az --delete -e "ssh -i $KEY -o StrictHostKeyChecking=accept-new" \
   --exclude .venv --exclude web/node_modules --exclude web/dist --exclude '__pycache__' \
   --exclude cache --exclude out --exclude core --exclude '.git' --exclude 'tools/screenshots/node_modules' \
   ./ "$HOST:$DEST/"
-scp -i "$KEY" -o StrictHostKeyChecking=accept-new .env "$HOST:$DEST/.env"
+# Секрет едет с правами 600 и не проезжает через общий /tmp (ревизия 2, п. 7).
+# Раньше было: `scp` без -p (режим по umask, на ВМ получалось 664, то есть
+# ключи Yandex и OpenAlex читал любой пользователь машины) и запись .env в
+# предсказуемый путь /tmp/env с последующим `mv` вместе с его режимом.
+scp -p -i "$KEY" -o StrictHostKeyChecking=accept-new .env "$HOST:$DEST/.env"
 VERSION="$(git rev-parse --short HEAD)$(git diff --quiet || echo '-dirty')"
-ssh -i "$KEY" "$HOST" "grep -v '^WS_VERSION=' $DEST/.env > /tmp/env && echo WS_VERSION=$VERSION >> /tmp/env && mv /tmp/env $DEST/.env"
+ssh -i "$KEY" "$HOST" "umask 077 && tmp=\$(mktemp '$DEST/.env.XXXXXX') && grep -v '^WS_VERSION=' $DEST/.env > \$tmp && echo WS_VERSION=$VERSION >> \$tmp && chmod 600 \$tmp && mv \$tmp $DEST/.env && chmod 600 $DEST/.env"
 ssh -i "$KEY" "$HOST" "cd $DEST && sudo $COMPOSE up -d --build && sudo $COMPOSE ps"
 
 # Таймеры ночного прогрева и сторожа здоровья: юниты лежат в репозитории, при

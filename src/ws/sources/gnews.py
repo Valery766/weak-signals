@@ -101,7 +101,7 @@ from urllib.parse import quote_plus
 import feedparser
 import httpx
 
-from . import health
+from . import health, runctx
 from .base import NEWS, DiskCache, SourceDoc, clean_term
 from .http import cache_set
 
@@ -155,49 +155,53 @@ MAX_REQUESTS = int(os.getenv("WS_GNEWS_MAX") or 30)
 # Явный `reset_budget()` делает то же самое сразу.
 BUDGET_WINDOW_S = float(os.getenv("WS_GNEWS_WINDOW_S") or 900)
 
-_budget_lock = threading.Lock()
-_spent = 0
-_window_start = 0.0
-_limit_logged = False
+# Ключ счётчика в контексте прогона. Раньше это был модульный глобал, и
+# `reset_budget()` соседнего запроса обнулял счётчик живого — потолок «30
+# обращений на запрос» превращался в «30 на каждый разбор запроса», то есть
+# защита адреса от бана Google не работала ровно при двух воркерах
+# (ревизия 1, п. 5). Механика — в `ws.sources.runctx`.
+BUDGET_KEY = "gnews"
 
 
 def reset_budget() -> None:
-    """Открыть бюджет обращений заново — в начале пользовательского запроса."""
-    global _spent, _window_start, _limit_logged
-    with _budget_lock:
-        _spent, _window_start, _limit_logged = 0, 0.0, False
+    """Открыть бюджет обращений заново — в начале пользовательского запроса.
+
+    Интерфейс прежний; обнуляется счётчик ЭТОГО прогона, а не общий на
+    процесс.
+    """
+    runctx.reset(BUDGET_KEY, MAX_REQUESTS, BUDGET_WINDOW_S, name="запрос")
     health.tracker("gnews", "Google News").unlimit()
 
 
 def spent_requests() -> int:
-    """Сколько обращений израсходовано в текущем окне — для отчёта и тестов."""
-    with _budget_lock:
-        return _spent
+    """Сколько обращений израсходовано в текущем окне — для отчёта и тестов.
+
+    Из потока своего прогона — расход этого прогона; из постороннего (поток
+    HTTP, сводка расхода стенда) — расход всего процесса.
+    """
+    return runctx.spent(BUDGET_KEY)
+
+
+def process_requests() -> int:
+    """Расход всех прогонов процесса в текущем окне."""
+    return runctx.process_spent(BUDGET_KEY)
 
 
 def _take_slot(term: str, cap: int) -> int:
-    """Занять обращение: его номер в окне или 0, если бюджет исчерпан.
+    """Занять обращение: 1, если можно идти в сеть, или 0, если бюджет исчерпан.
 
     `cap` — подбюджет конкретного экземпляра коннектора; общий потолок
     `MAX_REQUESTS` при этом действует всегда, потому что запас у адреса один
     на всех.
     """
-    global _spent, _window_start, _limit_logged
-    with _budget_lock:
-        now = time.monotonic()
-        if _window_start and now - _window_start > BUDGET_WINDOW_S:
-            _spent, _window_start, _limit_logged = 0, 0.0, False
-        limit = min(cap, MAX_REQUESTS)
-        if _spent >= limit:
-            if not _limit_logged:
-                log.warning("Google News: бюджет %d обращений на запрос исчерпан, "
-                            "дальше отвечаем из кэша; «%s» пропущен", limit, term)
-                _limit_logged = True
-            return 0
-        if not _window_start:
-            _window_start = now
-        _spent += 1
-        return _spent
+    limit = min(cap, MAX_REQUESTS)
+    if runctx.take(BUDGET_KEY, 1, run_limit=limit, cap=MAX_REQUESTS,
+                   window_s=BUDGET_WINDOW_S):
+        return 1
+    if runctx.mark_logged(BUDGET_KEY):
+        log.warning("Google News: бюджет %d обращений на запрос исчерпан, "
+                    "дальше отвечаем из кэша; «%s» пропущен", limit, term)
+    return 0
 
 
 # Признаки страницы «Sorry...» — Google объявил адрес источником автоматических

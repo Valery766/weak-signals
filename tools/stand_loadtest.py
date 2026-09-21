@@ -97,8 +97,18 @@ class Stand:
                      seconds=time.time() - t0, text=raw)
 
     def submit(self, text: str, ip: str | None = None, top: int = 15,
-               force: bool = False) -> Reply:
-        return self.request("POST", "/api/query", {"text": text, "top": top, "force": force}, ip)
+               force: bool = False, openalex_max: int | None = None) -> Reply:
+        """Поставить запрос в очередь стенда.
+
+        `openalex_max` — потолок кредитов OpenAlex на этот прогон. Сервис его
+        только ПОНИЖАЕТ (app._openalex_cap_value), поднять действующий потолок
+        через API нельзя; им пользуется ночной прогрев, чтобы не съесть
+        суточный бюджет ключа перед рабочим днём жюри.
+        """
+        body: dict = {"text": text, "top": top, "force": force}
+        if openalex_max is not None:
+            body["openalex_max"] = int(openalex_max)
+        return self.request("POST", "/api/query", body, ip)
 
     def job(self, job_id: str, ip: str | None = None) -> Reply:
         return self.request("GET", f"/api/job/{job_id}", None, ip)

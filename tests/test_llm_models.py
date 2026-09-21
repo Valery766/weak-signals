@@ -345,8 +345,10 @@ def test_falls_back_to_spare_model(api, studio, caplog):
         text = api.complete("извлечение технологий", "система", "документы")
 
     assert text == studio.text
-    # Три попытки на основной модели, затем запасная.
-    assert studio.models == ["qwen3.6-35b-a3b"] * 3 + ["yandexgpt-5.1"]
+    # Все попытки на основной модели, затем запасная. Число попыток берём из
+    # модуля: с 21.09.2026 их две, а не три (`RETRIES`, ограничение худшего
+    # случая по времени), и тест не должен помнить старое число.
+    assert studio.models == ["qwen3.6-35b-a3b"] * llm_mod.RETRIES + ["yandexgpt-5.1"]
     assert studio.requests[-1]["url"] == ENDPOINT
     assert api.calls[-1].model.startswith("YandexGPT 5.1 Pro"), "в model_log — та модель, что ответила"
     assert api.calls[-1].step == "извлечение технологий"

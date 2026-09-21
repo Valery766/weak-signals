@@ -203,8 +203,12 @@ def test_failed_batch_does_not_break_the_query(studio, tmp_path):
 
     Пустой вердикт `ws.stage2` трактует как «оставить кандидата»: лучше лишний
     кандидат под остальными правилами, чем пустая выдача.
+
+    Падают ВСЕ попытки: с 21.09.2026 у пакета есть повторы (`RETRIES`), и
+    одиночный 429 больше не оставляет кандидатов без фильтра — деградация
+    наступает только тогда, когда не ответила ни одна попытка.
     """
-    studio.fail = 1
+    studio.fail = clf_mod.RETRIES
     said: list[str] = []
     c = Classifier(api_key="k", folder="f", model="yandexgpt-5.1")
     got = c.classify("fintech", TERMS, tmp_path / "cache.json", progress=said.append)
@@ -220,10 +224,13 @@ def test_failed_batch_is_not_cached(studio, tmp_path):
     кандидаты больше никогда не проходили фильтр «технология или нет».
     """
     cache = tmp_path / "cache.json"
-    studio.fail = 1
+    studio.fail = clf_mod.RETRIES
     first = Classifier(api_key="k", folder="f", model="yandexgpt-5.1")
     assert first.classify("fintech", TERMS, cache) == {t: "" for t in TERMS}
-    assert json.loads(cache.read_text()) == {}
+    # Кэшировать нечего, поэтому файл и не создаётся (раньше на его месте
+    # оказывался пустой словарь): «нет записи» — то же самое, что «нет
+    # вердикта», и следующий прогон спросит модель заново.
+    assert not cache.exists() or json.loads(cache.read_text()) == {}
 
     second = Classifier(api_key="k", folder="f", model="yandexgpt-5.1")
     got = second.classify("fintech", TERMS, cache)
@@ -237,7 +244,10 @@ def test_batches_are_split_by_size(studio, tmp_path):
     c, _ = run("yandexgpt-5.1", tmp_path, terms=terms, batch=3)
     assert c.calls == 3
     sizes = [len(json.loads(r["payload"]["messages"][1]["text"])) for r in studio.requests]
-    assert sizes == [3, 3, 1]
+    # Порядок пакетов не проверяем: с 21.09.2026 они уходят параллельно
+    # (`WORKERS`), и кто придёт первым — дело планировщика. На результат это
+    # не влияет: вердикты складываются по терминам, а не по порядку пакетов.
+    assert sorted(sizes) == [1, 3, 3]
 
 
 def test_without_keys_nothing_goes_to_the_network(tmp_path, monkeypatch):

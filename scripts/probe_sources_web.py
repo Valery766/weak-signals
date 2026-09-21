@@ -55,6 +55,7 @@ def probe(src, term: str) -> dict:
     except Exception as exc:  # noqa: BLE001
         counts, err = {}, f"{type(exc).__name__}: {exc}"
         out(f"    ОШИБКА year_counts: {err}")
+    counts = counts or {}          # None = источник не ответил (см. base.Source)
     t1 = time.time()
     try:
         docs = src.search(term, limit=2)

@@ -26,7 +26,16 @@ services:
       WS_QUERY_WORKERS: ${WS_QUERY_WORKERS:-2}
       WS_QUEUE_MAX: ${WS_QUEUE_MAX:-20}
       WS_QUERY_TIMEOUT_S: ${WS_QUERY_TIMEOUT_S:-600}
-      WS_RESULT_TTL_MIN: ${WS_RESULT_TTL_MIN:-360}
+      # Сутки, а не шесть часов. Причина замерена: ночной прогрев считает шесть
+      # областей ТЗ в 03:30 UTC, при TTL=360 его результаты переставали
+      # отдаваться дедупликацией уже к 10:30 МСК — то есть ровно к началу
+      # рабочего дня жюри прогрев обесценивался, и область считалась заново,
+      # уже на выбранном бюджете OpenAlex (ревизия 2, п. 1). Сутки покрывают
+      # весь день экспертизы одним ночным прогревом.
+      WS_RESULT_TTL_MIN: ${WS_RESULT_TTL_MIN:-1440}
+      # Сколько ещё держать дорожку конвейера за брошенным по таймауту
+      # прогоном, прежде чем пустить следующий (см. app._busy_slots).
+      WS_ORPHAN_GRACE_S: ${WS_ORPHAN_GRACE_S:-600}
       WS_RATE_PER_IP: ${WS_RATE_PER_IP:-10}
       WS_RATE_WINDOW_MIN: ${WS_RATE_WINDOW_MIN:-10}
       WS_MAX_QUERY_CHARS: ${WS_MAX_QUERY_CHARS:-300}
@@ -50,6 +59,14 @@ services:
     build: ./web
     ports:
       - "3000:80"
+    # Без своей проверки зависший nginx выглядел здоровым: снаружи стенд не
+    # отвечал, а сторож перезапускал api — то есть не то (ревизия 2, п. 4).
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1/ || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
     depends_on:
       - api
 

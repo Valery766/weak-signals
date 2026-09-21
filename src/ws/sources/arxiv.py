@@ -174,8 +174,14 @@ class ArxivSource:
             log.warning("arXiv: %s", openalex_api.key_exhausted())
         return r
 
-    def _openalex_years(self, term: str, years: list[int]) -> dict[int, int]:
-        """Запасной ряд: работы arXiv в индексе OpenAlex, один вызов."""
+    def _openalex_years(self, term: str, years: list[int]) -> dict[int, int] | None:
+        """Запасной ряд: работы arXiv в индексе OpenAlex, один вызов.
+
+        None — ряд выяснить не вышло (индекс не ответил или выбран потолок
+        кредитов). Нули в таком случае писать нельзя: ряд препринтов —
+        второй по силе положительный предиктор модели, и «мы не спросили»
+        не имеет права выглядеть как «препринтов нет» (ревизия 1, п. 4).
+        """
         key = f"oa|years|{term}"
         hit = self.cache.get(key)
         if hit is not None:
@@ -196,11 +202,11 @@ class ArxivSource:
         }
         r = self._openalex_get(params)
         if r is None:
-            return {}
+            return None
         try:
             groups = r.json().get("group_by", [])
         except ValueError:
-            return {}
+            return None
         self.fallback_used = True
         by_year = {str(g.get("key")): g.get("count", 0) for g in groups
                    if str(g.get("key", "")).isdigit()}
@@ -209,8 +215,8 @@ class ArxivSource:
 
     # --- контракт источника ---------------------------------------------
 
-    def year_counts(self, term: str, years: list[int]) -> dict[int, int]:
-        """Сколько препринтов с фразой подано в каждом году."""
+    def year_counts(self, term: str, years: list[int]) -> dict[int, int] | None:
+        """Сколько препринтов с фразой подано в каждом году. None — не выяснили."""
         term = clean_term(term)
         if not term:
             return {}
@@ -236,6 +242,10 @@ class ArxivSource:
                 # arXiv недоступен — добираем весь ряд через OpenAlex
                 log.warning("arXiv: ряд по «%s» берём через OpenAlex", term)
                 alt = self._openalex_years(term, years)
+                if alt is None:
+                    # Ни arXiv, ни индекс OpenAlex не ответили. Годы из кэша
+                    # есть, но дописать остальные нулями значит соврать.
+                    return None
                 for yy, n in alt.items():
                     out.setdefault(yy, n)
                 return {y: out.get(y, 0) for y in years}

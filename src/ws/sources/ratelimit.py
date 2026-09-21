@@ -30,13 +30,45 @@
 
 Модуль намеренно не знает ни про GitHub, ни про httpx: ему дают минимальный
 интервал и показывают заголовки ответа.
+
+## Правка 21.09.2026: сон под замком, бюджет ожидания и отказ ждать
+
+Ревизия 1, п. 3 разобрала три способа, которыми прежний `wait()` мог
+заморозить стенд на всю экспертизу:
+
+* **спали `time.sleep(pause)` внутри `with self._lock`.** Замок один на
+  процесс, поэтому паузу ждал не только тот, кому она назначена: поток,
+  которому очередь подойдёт через две секунды, всё это время не мог даже
+  спросить, когда ему идти. Теперь момент старта вычисляется под замком и
+  тут же **резервируется** (`self._next = start`), а спит поток уже снаружи.
+  Очередь та же — потоки по-прежнему стартуют строго по одному в
+  `min_interval`, — но замок держится микросекунды вместо десятков секунд;
+* **суммарного предела ожидания не было.** `MAX_WAIT_S = 75` ограничивал
+  ОДНО ожидание, а `_request` на 403/429 делал `continue` и шёл в `wait()`
+  снова. Полтораста обращений фазы признаков × 75 с = три часа, и это при
+  таймауте запроса в 1200 с. Теперь у каждого пользовательского запроса есть
+  общий бюджет ожидания (`WS_RATELIMIT_BUDGET_S`, по умолчанию 120 с на
+  источник): он кончился — источник для этого запроса молчит;
+* **ждали закрытый лимит, даже когда ждать бессмысленно.** GitHub на 403
+  называет сброс через час. Ждать его внутри запроса жюри незачем: теперь
+  при `blocked_until` дальше `SKIP_AFTER_S` (по умолчанию 150 с) `wait()`
+  сразу возвращает False, коннектор отдаёт пустой ряд, а в реестре здоровья
+  появляется честная отметка «ограничен» — её видно и в `/api/health`, и в
+  отчёте о прогоне.
+
+`wait()` поэтому возвращает **bool**: True — можно идти в сеть, False — в
+сеть не идём. Прежний контракт «вернулись из wait() — стучимся» был
+источником обоих зависаний.
 """
 
 from __future__ import annotations
 
 import logging
+import os
 import threading
 import time
+
+from . import health, runctx
 
 log = logging.getLogger("ws.sources.ratelimit")
 
@@ -45,37 +77,111 @@ log = logging.getLogger("ws.sources.ratelimit")
 MAX_WAIT_S = 75.0
 
 
+def _env_float(name: str, default: float) -> float:
+    try:
+        value = float(os.getenv(name) or 0)
+    except ValueError:
+        return default
+    return value if value > 0 else default
+
+
+# Сколько секунд один пользовательский запрос готов суммарно простоять в
+# очереди к ОДНОМУ источнику. Фаза признаков и так самая дорогая (медиана
+# 262 с из 404 с прогона, замер по шести холодным прогонам 20.09), и ждать
+# в ней дольше двух минут одного источника бессмысленно: остальные семь
+# ответят и без него, а ряд отсутствующего источника честно помечается
+# неизвестным (см. `ws.features`).
+def BUDGET_S() -> float:            # noqa: N802 — читается при каждом запросе
+    return _env_float("WS_RATELIMIT_BUDGET_S", 120.0)
+
+
+# Окно процессного счётчика ожидания. Поток, которому прогон не передали,
+# бюджет ожидания всё равно тратит — иначе предохранителя у него нет вовсе;
+# но раз сбрасывать этот счётчик некому, он прокручивается по окну.
+# Привязанные потоки (`runctx.bind`) считают точно на свой запрос, и окно им
+# не нужно.
+WAIT_WINDOW_S = 300.0
+
+
+# Закрытый лимит дальше этого — не ждём вовсе. GitHub на 403 называет сброс
+# через час; полтора часа ожидания внутри запроса жюри не нужны никому.
+def SKIP_AFTER_S() -> float:        # noqa: N802
+    return _env_float("WS_RATELIMIT_SKIP_AFTER_S", 150.0)
+
+
 class RateLimiter:
     """Минимальный интервал между запросами плюс уважение к лимиту сервера."""
 
-    def __init__(self, name: str, min_interval: float):
+    def __init__(self, name: str, min_interval: float, title: str = ""):
         self.name = name
+        self.title = title or name
         self.min_interval = min_interval
         self._lock = threading.Lock()
-        self._last = 0.0
+        # Когда фактически ушёл в сеть предыдущий поток. Следующий стартует
+        # не раньше, чем через `min_interval` после него.
+        self._last_start = 0.0
         # До какого момента источник закрыт (лимит исчерпан).
         self._blocked_until = 0.0
         self.waited_s = 0.0        # сколько всего проспали — видно в отчёте
         self.blocks = 0            # сколько раз упирались в исчерпанный лимит
+        self.skipped = 0           # сколько раз решили не ждать вовсе
 
     # --- перед запросом ---------------------------------------------------
 
-    def wait(self) -> None:
-        """Дождаться момента, когда можно обратиться к источнику.
+    def wait(self) -> bool:
+        """Дождаться своей очереди. False — в сеть идти не нужно.
 
-        Спит под замком: смысл именно в том, чтобы потоки шли по очереди, а не
-        просыпались все разом и стреляли одновременно.
+        Ни одной секунды сна под замком: под замком только арифметика
+        «когда можно», сам сон — снаружи. После сна момент проверяется
+        заново, поэтому фактические старты по-прежнему разнесены ровно на
+        `min_interval` — очередь осталась очередью, а замок больше не держит
+        потоки, которым идти уже можно.
+
+        Отказываемся ждать в трёх случаях: лимит закрыт дальше
+        `SKIP_AFTER_S`, у запроса кончился общий бюджет ожидания и одно
+        ожидание переросло `MAX_WAIT_S`.
         """
-        with self._lock:
-            now = time.time()
-            until = max(self._last + self.min_interval, self._blocked_until)
-            pause = min(until - now, MAX_WAIT_S)
-            if pause > 0:
-                if self._blocked_until > now:
+        skip_after, budget = SKIP_AFTER_S(), BUDGET_S()
+        slept = 0.0
+        while True:
+            with self._lock:
+                now = time.time()
+                blocked_for = self._blocked_until - now
+                if blocked_for > skip_after:
+                    return self._skip(f"лимит источника закрыт ещё на {int(blocked_for)} с — "
+                                      f"дольше {int(skip_after)} с в запросе не ждём")
+                pause = max(self._last_start + self.min_interval, self._blocked_until) - now
+                if pause <= 0:
+                    # Очередь подошла: занимаем её и уходим в сеть.
+                    self._last_start = now
+                    if slept:
+                        self.waited_s += slept
+                    return True
+                if slept + pause > MAX_WAIT_S:
+                    return self._skip(f"одно ожидание дольше {int(MAX_WAIT_S)} с "
+                                      f"(источник закрыт или очередь слишком длинная)")
+                left = budget - runctx.spent(self._wait_key) - slept
+                if pause > left:
+                    return self._skip(f"бюджет ожидания {int(budget)} с на запрос исчерпан "
+                                      f"(очередь просила ещё {pause:.0f} с)")
+                if blocked_for > 0:
                     log.info("%s: лимит исчерпан, ждём %.1f с до сброса", self.name, pause)
-                time.sleep(pause)
-                self.waited_s += pause
-            self._last = time.time()
+            # Бюджет списываем ДО сна: соседние потоки должны видеть занятое
+            # время сразу, иначе десять потоков разом решат, что бюджет цел.
+            runctx.note(self._wait_key, int(round(pause)), window_s=WAIT_WINDOW_S)
+            time.sleep(pause)
+            slept += pause
+
+    def _skip(self, reason: str) -> bool:
+        """Отметить пропуск источника и вернуть False. Зовётся под замком."""
+        self.skipped += 1
+        health.tracker(self.name, self.title).limited(reason)
+        log.warning("%s: %s — источник в этом запросе пропущен", self.name, reason)
+        return False
+
+    @property
+    def _wait_key(self) -> str:
+        return f"ожидание:{self.name}"
 
     # --- после ответа -----------------------------------------------------
 
@@ -103,18 +209,30 @@ class RateLimiter:
                             self.name, wait, f" ({reason})" if reason else "")
 
     def retry_after(self, headers, default: float = 5.0) -> float:
-        """Сколько ждать по заголовкам отказа (`Retry-After` или сброс лимита)."""
+        """Сколько ждать по заголовкам отказа (`Retry-After` или сброс лимита).
+
+        Верхняя граница НЕ режется: `block_until` должен знать настоящий
+        момент сброса, иначе поток раз за разом упирается в «ещё 75 секунд»
+        вместо того, чтобы один раз признать источник закрытым на час и
+        пропустить его (см. `wait`). Ограничение времени сна живёт в `wait`.
+        """
         ra = _float(headers.get("retry-after"))
         if ra is not None:
-            return min(ra, MAX_WAIT_S)
+            return max(ra, 0.0)
         reset = _int(headers.get("x-ratelimit-reset"))
         if reset is not None:
-            return max(0.0, min(reset - time.time(), MAX_WAIT_S))
+            return max(0.0, reset - time.time())
         return default
 
     def snapshot(self) -> dict:
-        return {"ожидание_с": round(self.waited_s, 1), "упёрлись_в_лимит": self.blocks,
-                "интервал_с": self.min_interval}
+        out = {"ожидание_с": round(self.waited_s, 1), "упёрлись_в_лимит": self.blocks,
+               "интервал_с": self.min_interval}
+        if self.skipped:
+            out["пропущено_без_ожидания"] = self.skipped
+        blocked_for = self._blocked_until - time.time()
+        if blocked_for > 0:
+            out["закрыт_ещё_с"] = int(blocked_for)
+        return out
 
 
 def _int(value) -> int | None:
@@ -135,7 +253,7 @@ _LIMITERS: dict[str, RateLimiter] = {}
 _LIMITERS_LOCK = threading.Lock()
 
 
-def limiter(name: str, min_interval: float) -> RateLimiter:
+def limiter(name: str, min_interval: float, title: str = "") -> RateLimiter:
     """Ограничитель по имени — один на процесс.
 
     Идемпотентно: сколько бы объектов коннектора ни создали, темп у них общий.
@@ -146,11 +264,24 @@ def limiter(name: str, min_interval: float) -> RateLimiter:
     with _LIMITERS_LOCK:
         lim = _LIMITERS.get(name)
         if lim is None:
-            lim = RateLimiter(name, min_interval)
+            lim = RateLimiter(name, min_interval, title)
             _LIMITERS[name] = lim
         elif min_interval > lim.min_interval:
             lim.min_interval = min_interval
         return lim
+
+
+def snapshot() -> dict:
+    """Что происходило с очередями источников — для отчёта о прогоне.
+
+    Ревизия 3, §8 п. 3: пропорция «TechCrunch против GitHub» внутри шага
+    признаков была выведена арифметикой, а не измерена, потому что наружу
+    ничего не выводилось. Теперь выводится.
+    """
+    with _LIMITERS_LOCK:
+        items = list(_LIMITERS.items())
+    return {name: lim.snapshot() for name, lim in items
+            if lim.waited_s or lim.blocks or lim.skipped}
 
 
 def reset() -> None:

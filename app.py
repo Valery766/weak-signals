@@ -54,7 +54,7 @@ import subprocess  # noqa: E402
 import time  # noqa: E402
 import unicodedata  # noqa: E402
 from collections import deque  # noqa: E402
-from contextlib import asynccontextmanager  # noqa: E402
+from contextlib import asynccontextmanager, contextmanager  # noqa: E402
 from datetime import datetime, timedelta, timezone  # noqa: E402
 
 import uvicorn  # noqa: E402
@@ -86,7 +86,11 @@ def _env_flag(name: str) -> bool:
 QUERY_WORKERS = _env_int("WS_QUERY_WORKERS", 2, 1, 16)          # одновременных прогонов
 QUEUE_MAX = _env_int("WS_QUEUE_MAX", 20, 1, 500)                # сколько ждёт в очереди
 QUERY_TIMEOUT_S = _env_int("WS_QUERY_TIMEOUT_S", 600, 5, 7200)   # предел на задание
-RESULT_TTL_MIN = _env_int("WS_RESULT_TTL_MIN", 360, 0, 43200)   # окно дедупликации
+# Окно дедупликации — сутки. Было шесть часов, и тогда результаты ночного
+# прогрева переставали отдаваться к 10:30 МСК, то есть ровно к началу рабочего
+# дня жюри: область считалась заново и уже на выбранном бюджете OpenAlex
+# (ревизия 2, п. 1). Сутки покрывают весь день экспертизы одним прогревом.
+RESULT_TTL_MIN = _env_int("WS_RESULT_TTL_MIN", 1440, 0, 43200)
 RATE_PER_IP = _env_int("WS_RATE_PER_IP", 10, 1, 1000)           # новых заданий с IP
 RATE_WINDOW_S = _env_int("WS_RATE_WINDOW_MIN", 10, 1, 1440) * 60
 MAX_QUERY_CHARS = _env_int("WS_MAX_QUERY_CHARS", 300, 10, 4000)
@@ -94,6 +98,12 @@ FAKE_QUERY = _env_flag("WS_FAKE_QUERY")                          # заглуш�
 FAKE_QUERY_S = _env_int("WS_FAKE_QUERY_SECONDS", 5, 0, 600)
 JOBS_IN_MEMORY = 40                                              # хвост истории в памяти
 LOG_TAIL = 200                                                   # строк лога на задание
+# Сколько ещё ждать брошенный по таймауту прогон, прежде чем перестать
+# придерживать ради него дорожку конвейера. Замер 21.09.2026: обрыв соединения
+# с моделью на шаге карточек растягивал прогон до 7 816 с — ждать столько
+# нельзя, но и бросаться следующим расчётом через секунду после таймаута тоже
+# (сирота в это время держит все общие ограничители источников).
+ORPHAN_GRACE_S = _env_int("WS_ORPHAN_GRACE_S", 600, 0, 7200)
 
 # Логи. Один обработчик на всё дерево `ws.*` — иначе под uvicorn сообщения
 # источников и LLM-слоя не видны в `docker compose logs api`.
@@ -148,6 +158,10 @@ INDEX: dict[str, str] = {}              # нормализованный зап�
 RATE: dict[str, deque[float]] = {}      # IP → отметки времени запусков
 WORKERS: list[threading.Thread] = []
 STOPPING = threading.Event()
+# job_id → время старта прогона конвейера. Нужен, чтобы отличить работающий
+# прогон от брошенного и не держать дорожку ради сироты вечно.
+PIPELINE_STARTED: dict[str, float] = {}
+_PIPELINE_LOCK = threading.Lock()
 STATS = {"выполнено": 0, "ошибок": 0, "таймаутов": 0, "повторов_из_кэша": 0, "зависших": 0}
 
 
@@ -196,6 +210,13 @@ def _job_public(job: dict, position: int | None = None) -> dict:
         "finished_at": job.get("finished_at"),
         "seconds": job.get("seconds"),
         "deduplicated": bool(job.get("deduplicated")),
+        # Доля пройденного, 0…1. Считается по шагу конвейера, а не по длине
+        # лога: интерфейс рисует по ней полосу и не имеет права её выдумывать.
+        "progress": job.get("progress"),
+        # Предел времени вышел, а прогон продолжается. Интерфейсу это значит
+        # «не переставай опрашивать»: результат обычно доезжает через минуты,
+        # и раньше он терялся молча (ревизия 3, § 4).
+        "продолжается_в_фоне": bool(job.get("timed_out")) and _pipeline_alive(job["job_id"]),
     }
     return out
 
@@ -220,9 +241,86 @@ def _trim_jobs() -> None:
             INDEX.pop(job["key"], None)
 
 
+# Доля прогона, пройденная к НАЧАЛУ каждого шага конвейера. Не выдумана:
+# посчитана по шести холодным прогонам 20.09.2026 (медианы по шагам — разбор
+# запроса 3 %, сбор документов 13 %, извлечение и фильтр 5 %, признаки и
+# подтверждения 73 %, ранг 0,2 %, карточки 4 %). Ключ — начало строки прогресса,
+# которую пишет конвейер; порядок здесь и есть порядок шагов.
+PIPELINE_MARKS: tuple[tuple[str, float], ...] = (
+    ("разбираю запрос", 0.00),
+    ("область:", 0.03),
+    ("собираю свежие документы", 0.04),
+    ("событийный обход", 0.10),
+    ("вторая волна", 0.13),
+    ("собрано документов", 0.16),
+    ("извлекаю названия технологий", 0.17),
+    ("склеено", 0.20),
+    ("без подтверждения названия", 0.21),
+    ("кандидатов:", 0.22),
+    ("собираю подтверждения и считаю признаки", 0.23),
+    # Этот участок конвейер проходит двумя счётчиками сразу, в два потока:
+    # «признаки: N/M» пишет расчёт признаков (features.py, stage2.features_within),
+    # «подтверждения: N/M — …» — сбор первоисточников (stage2.ev_say). Обе строки
+    # ведут по одному и тому же списку кандидатов и ведут к одной и той же
+    # границе, поэтому у них одна доля начала и один участок; доля берётся по
+    # тому из двух, кто ушёл дальше (она не уменьшается).
+    ("признаки:", 0.23),
+    ("подтверждения:", 0.23),
+    ("признаки не посчитаны", 0.93),
+    ("проверяю терминность названий", 0.94),
+    ("снято как уточнения", 0.95),
+    ("сведено имён", 0.95),
+    ("позиций в топ", 0.96),
+    ("пишу карточки", 0.96),
+    ("кейсов без организации", 0.99),
+    ("позиций без проверяемого кейса", 0.99),
+    ("готово", 1.00),
+)
+# Внутри какого шага доля считается по счётчику «N/M» из самой строки.
+# «признаки: 17/40» — это 73 % прогона, ровно тот участок, на котором полоса
+# раньше замирала на 95 % и стояла там пять минут (ревизия 3, § 4).
+_COUNTER_RE = re.compile(r"(\d+)\s*/\s*(\d+)")
+
+
+def _progress_fraction(msg: str, previous: float) -> float:
+    """Доля прогона по строке прогресса: 0…1, никогда не уменьшается.
+
+    Считается по шагу, а не по длине лога. Длина лога врала дважды: строк
+    «признаки: N/40» набегает больше, чем шагов в списке, поэтому полоса
+    упиралась в потолок на первой минуте прогона длиной в семь, а счётчик
+    показывал «шаг 51» при одиннадцати шагах.
+    """
+    text = (msg or "").strip().lower()
+    base, span = previous, 0.0
+    for i, (mark, value) in enumerate(PIPELINE_MARKS):
+        if text.startswith(mark):
+            base = value
+            # Конец участка — ближайшая метка СТРОГО правее, а не просто
+            # следующая по списку. Иначе две метки с одной долей (у шага
+            # признаков их две: «признаки:» и «подтверждения:») давали бы
+            # первой из них нулевой участок, и счётчик «N/M» внутри самого
+            # длинного шага прогона перестал бы двигать полосу вовсе.
+            span = next((v - value for _, v in PIPELINE_MARKS[i + 1:] if v > value), 0.0)
+            break
+    else:
+        return previous
+    hit = _COUNTER_RE.search(text)
+    if hit and span > 0:
+        done, total = int(hit.group(1)), int(hit.group(2))
+        if total > 0:
+            base += span * max(0.0, min(1.0, done / total))
+    return round(max(previous, min(1.0, base)), 4)
+
+
 def _progress(job_id: str):
-    """Колбэк прогресса для конвейера: пишет шаг и лог в реестр заданий."""
-    def say(msg: str) -> None:
+    """Колбэк прогресса для конвейера: пишет шаг, лог и долю в реестр заданий.
+
+    `progress=` — необязательный именованный аргумент: если конвейер сам знает
+    свою долю (доля посчитанных кандидатов, номер этапа), он передаёт её, и
+    она сильнее любой оценки по тексту. Старые вызовы `say("...")` работают
+    без изменений.
+    """
+    def say(msg: str, *, progress: float | None = None) -> None:
         with LOCK:
             job = JOBS.get(job_id)
             if job is None:
@@ -231,6 +329,11 @@ def _progress(job_id: str):
             job["log"].append(msg)
             if len(job["log"]) > LOG_TAIL:
                 del job["log"][: len(job["log"]) - LOG_TAIL]
+            was = float(job.get("progress") or 0.0)
+            if isinstance(progress, (int, float)) and not isinstance(progress, bool):
+                job["progress"] = round(max(was, min(1.0, max(0.0, float(progress)))), 4)
+            else:
+                job["progress"] = _progress_fraction(msg, was)
     return say
 
 
@@ -257,6 +360,7 @@ def _finish_job(job_id: str, status: str, result: dict | None = None,
         job["seconds"] = round(time.time() - job["created_ts"], 1)
         if status == "done":
             job["stage"] = "готово"
+            job["progress"] = 1.0
             STATS["выполнено"] += 1
             INDEX[job["key"]] = job_id       # поздний результат снова годится для дедупликации
         elif job.get("timed_out") and _pipeline_alive(job_id):
@@ -352,13 +456,22 @@ def _run_pipeline(job_id: str) -> None:
             if rt["query_model_info"].get("fallback"):
                 progress(f"ВНИМАНИЕ: нет {MODEL_PATHS[QUERY_MODEL_KEY].name} — кандидатов классифицирует "
                          f"{rt['query_model_info'].get('file')}, обученная на другом стиле терминов")
-            # Цена этого запроса: обращения, кредиты и рубли по каждому
-            # источнику. Считается разницей показаний до и после прогона.
-            ledger = SpendLedger(rt["sources"])
-            result = stage2.run_query(text, llm, rt["sources"], rt["extractor"], rt["model"],
-                                      top=int(params.get("top", 15)), progress=progress,
-                                      model_info=rt["query_model_info"])
-            _attach_spend(result, ledger)
+            # Счётчики источников и денег — только про этот запрос: при двух
+            # воркерах соседний прогон иначе попадает в отчёт жюри (п. 9, 10).
+            with _source_request_scope() as isolated, \
+                    _openalex_cap(params.get("openalex_max")) as cap:
+                if cap:
+                    progress(f"потолок OpenAlex на этот запрос понижен до {cap} кредитов")
+                # Цена этого запроса: обращения, кредиты и рубли по каждому
+                # источнику. Считается разницей показаний до и после прогона.
+                ledger = SpendLedger(rt["sources"])
+                result = stage2.run_query(text, llm, rt["sources"], rt["extractor"], rt["model"],
+                                          top=int(params.get("top", 15)), progress=progress,
+                                          model_info=rt["query_model_info"])
+                _attach_spend(result, ledger)
+                if isinstance(result, dict) and isinstance(result.get("stats"), dict):
+                    result["stats"]["счётчики_изолированы"] = bool(isolated)
+                    _clean_counters(result["stats"])
             try:
                 result["db_query_id"] = db.persist_result(rt["db"], result)
                 with LOCK:
@@ -371,6 +484,14 @@ def _run_pipeline(job_id: str) -> None:
     except Exception as exc:  # noqa: BLE001
         log.exception("event=job_failed job=%s", job_id)
         _finish_job(job_id, "error", error=f"{type(exc).__name__}: {exc}")
+    finally:
+        # Дорожка конвейера освободилась. Для брошенного по таймауту прогона
+        # это единственный момент, когда об этом можно сказать вслух: воркер
+        # его уже не ждёт и сам не проснётся.
+        with _PIPELINE_LOCK:
+            PIPELINE_STARTED.pop(job_id, None)
+        with QUEUE_CV:
+            QUEUE_CV.notify_all()
 
 
 def _execute_with_timeout(job_id: str) -> None:
@@ -385,9 +506,13 @@ def _execute_with_timeout(job_id: str) -> None:
     """
     thread = threading.Thread(target=_run_pipeline, args=(job_id,), daemon=True,
                               name=f"ws-pipeline-{job_id}")
+    with _PIPELINE_LOCK:
+        PIPELINE_STARTED[job_id] = time.time()
     thread.start()
     thread.join(QUERY_TIMEOUT_S)
     if not thread.is_alive():
+        with _PIPELINE_LOCK:
+            PIPELINE_STARTED.pop(job_id, None)
         return
     with LOCK:
         job = JOBS.get(job_id)
@@ -396,7 +521,8 @@ def _execute_with_timeout(job_id: str) -> None:
         job["timed_out"] = True
         STATS["таймаутов"] += 1
         STATS["зависших"] += 1
-    log.warning("event=job_timeout job=%s limit=%ss", job_id, QUERY_TIMEOUT_S)
+    log.warning("event=job_timeout job=%s limit=%ss — прогон продолжается в фоне и держит "
+                "дорожку конвейера ещё до %s с", job_id, QUERY_TIMEOUT_S, ORPHAN_GRACE_S)
     _finish_job(job_id, "error",
                 error=f"превышено отведённое время ({QUERY_TIMEOUT_S} с). Расчёт продолжается "
                       "в фоне и обычно заканчивается в ближайшие минуты: повторите тот же "
@@ -409,7 +535,12 @@ def _worker_loop(number: int) -> None:
     try:
         while not STOPPING.is_set():
             with QUEUE_CV:
-                while not QUEUE and not STOPPING.is_set():
+                # Ждём и очередь, и свободную дорожку. Дорожку может занимать
+                # брошенный по таймауту прогон — он не заметен в JOBS как
+                # «running», но ВМ и лимиты источников занимает по-настоящему
+                # (см. _live_pipelines). Смерть такого потока никто не
+                # сигналит, поэтому ждём с шагом в секунду, а не бесконечно.
+                while not STOPPING.is_set() and (not QUEUE or _busy_slots() >= QUERY_WORKERS):
                     QUEUE_CV.wait(timeout=1.0)
                 if STOPPING.is_set():
                     break
@@ -473,6 +604,49 @@ def _pipeline_alive(job_id: str) -> bool:
     return any(t.name == name and t.is_alive() for t in threading.enumerate())
 
 
+def _live_pipelines() -> list[tuple[str, float]]:
+    """Прогоны конвейера, идущие прямо сейчас: (job_id, сколько секунд идёт).
+
+    Предел времени освобождает воркера, но не сам прогон: конвейер синхронный,
+    прервать его нечем, и поток `ws-pipeline-*` продолжает работать (ревизия 1,
+    п. 8). Такой сирота никуда не делся из общих очередей — он стоит в
+    ограничителе GitHub, держит шаг TechCrunch, тратит кредиты OpenAlex. Если
+    воркер в этот момент возьмёт следующее задание, одновременных конвейеров
+    станет больше, чем воркеров, и каждый следующий вопрос жюри будет считаться
+    дольше предыдущего: положительная обратная связь, «чем хуже, тем хуже».
+    """
+    live = {t.name[len("ws-pipeline-"):] for t in threading.enumerate()
+            if t.name.startswith("ws-pipeline-") and t.is_alive()}
+    now = time.time()
+    with _PIPELINE_LOCK:
+        for job_id in [k for k in PIPELINE_STARTED if k not in live]:
+            PIPELINE_STARTED.pop(job_id, None)
+        return sorted((job_id, round(now - PIPELINE_STARTED.get(job_id, now), 1))
+                      for job_id in live)
+
+
+def _busy_slots() -> int:
+    """Сколько дорожек конвейера занято — столько новых прогонов начинать нельзя.
+
+    Брошенный прогон занимает дорожку, но не навсегда: если он не кончился и
+    за `ORPHAN_GRACE_S` после своего предела времени, ждать его дальше значит
+    остановить стенд насмерть. С этого момента он дорожку не держит — в логе
+    остаётся строка, а в `/api/health` он виден как «брошенный».
+    """
+    grace = QUERY_TIMEOUT_S + ORPHAN_GRACE_S
+    return sum(1 for _, age in _live_pipelines() if age < grace)
+
+
+def _orphan_pipelines() -> list[dict]:
+    """Брошенные по таймауту прогоны, которые всё ещё считаются, — для /api/health."""
+    ages = dict(_live_pipelines())
+    with LOCK:
+        return [{"job_id": j["job_id"], "идёт_с": round(ages[j["job_id"]], 1),
+                 "запрос": j.get("query", "")}
+                for j in JOBS.values()
+                if j.get("timed_out") and j["job_id"] in ages]
+
+
 def _reap_lost_jobs() -> list[str]:
     """Добить задания, чей обработчик исчез.
 
@@ -533,8 +707,55 @@ def _rate_check(ip: str) -> int | None:
 # Приложение
 # ---------------------------------------------------------------------------
 
+def _recover_stale_db_jobs() -> list[str]:
+    """Закрыть задания, оставшиеся в базе «в работе» после жёсткой остановки.
+
+    `_shutdown()` досохраняет незаконченные задания при штатной остановке, но
+    SIGKILL (OOM-killer на ВМ 4 ГБ, `docker kill`, падение демона docker)
+    штатным не бывает: finally не выполняется, и строка задания остаётся
+    навсегда в состоянии «queued»/«running». Ссылка жюри на такой отчёт
+    показывала бы вечный индикатор ожидания, а дедупликация считала бы
+    задание свежим и отдавала бы его на каждый повтор формулировки
+    (ревизия 2, п. 5).
+
+    Ошибки базы не мешают старту: без починки сервис работает, просто в
+    истории остаются подвисшие строки.
+    """
+    fixed: list[str] = []
+    try:
+        factory = db_factory()
+        rows = db.recent_jobs(factory, 100)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("event=recover_jobs_failed error=%s", exc)
+        return fixed
+    for row in rows:
+        if row.get("status") not in ("queued", "running"):
+            continue
+        try:
+            saved = db.load_job(factory, row["job_id"]) or dict(row)
+            created = saved.get("created_at")
+            if isinstance(created, str):
+                try:
+                    saved["created_at"] = datetime.fromisoformat(created)
+                except ValueError:
+                    saved["created_at"] = None
+            saved["status"] = "error"
+            saved["error"] = ("сервис был остановлен во время выполнения запроса "
+                              "(перезапуск контейнера или нехватка памяти) — повторите поиск, "
+                              "источники уже в кэше")
+            saved["finished_at"] = _now()
+            db.save_job(factory, saved)
+            fixed.append(row["job_id"])
+        except Exception as exc:  # noqa: BLE001
+            log.warning("event=recover_job_failed job=%s error=%s", row.get("job_id"), exc)
+    if fixed:
+        log.warning("event=recovered_stale_jobs count=%s jobs=%s", len(fixed), ",".join(fixed))
+    return fixed
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    _recover_stale_db_jobs()
     ensure_workers()
     log.info("event=startup workers=%s queue_max=%s timeout=%ss ttl=%sмин version=%s fake=%s",
              QUERY_WORKERS, QUEUE_MAX, QUERY_TIMEOUT_S, RESULT_TTL_MIN, VERSION, int(FAKE_QUERY))
@@ -598,6 +819,11 @@ class QueryRequest(BaseModel):
     text: str
     top: int = 15
     force: bool = False      # принудительно считать заново, минуя дедупликацию
+    # Потолок кредитов OpenAlex на этот прогон. Только ПОНИЖАЕТ действующий
+    # (см. _openalex_cap_value), поэтому поле безопасно на публичном
+    # эндпоинте: им пользуется ночной прогрев, чтобы не съесть суточный
+    # бюджет ключа перед рабочим днём жюри.
+    openalex_max: int | None = None
 
 
 def _submit(kind: str, text: str, top: int, params: dict, request: Request,
@@ -670,7 +896,7 @@ def _submit(kind: str, text: str, top: int, params: dict, request: Request,
             "log": [], "result": None, "error": None, "query": text, "norm": norm,
             "key": key, "top": top, "params": params, "created_ts": time.time(),
             "created_at": _now().isoformat(), "finished_at": None, "seconds": None,
-            "ip": ip,
+            "ip": ip, "progress": 0.0,
         }
         INDEX[key] = job_id
         QUEUE.append(job_id)
@@ -678,6 +904,14 @@ def _submit(kind: str, text: str, top: int, params: dict, request: Request,
         QUEUE_CV.notify()
         _trim_jobs()
     log.info("event=job_queued job=%s position=%s ip=%s query=%r", job_id, position, ip, text)
+    # Строка задания появляется в базе в момент постановки в очередь, а не по
+    # завершении: если процесс убьют посередине (OOM на ВМ 4 ГБ), ссылка жюри
+    # на отчёт отдаст внятную ошибку, а не 404 «нет такой задачи» (ревизия 2,
+    # п. 5). Ошибку записи _persist_job гасит сам — запрос от неё не падает.
+    with LOCK:
+        snapshot = dict(JOBS.get(job_id) or {})
+    if snapshot:
+        _persist_job(snapshot)
     return {"job_id": job_id, "status": "queued", "deduplicated": False,
             "queue_position": position}
 
@@ -707,7 +941,10 @@ def _restore_job(saved: dict) -> None:
 def query(req: QueryRequest, request: Request) -> dict:
     """Этап 2: свободный запрос, ответ — ТОП-15 с источниками и причинами исключения."""
     top = max(1, min(int(req.top or 15), 50))
-    return _submit("query", req.text, top, {"top": top}, request, force=bool(req.force))
+    params = {"top": top}
+    if req.openalex_max is not None:
+        params["openalex_max"] = int(req.openalex_max)
+    return _submit("query", req.text, top, params, request, force=bool(req.force))
 
 
 @app.post("/api/analyze")
@@ -935,10 +1172,14 @@ def _raw_spend(sources: dict) -> dict[str, dict]:
 def _spend_delta(now: dict[str, dict], before: dict[str, dict]) -> dict[str, dict]:
     """Разница показаний: что израсходовано между двумя снимками.
 
-    Счётчик источника может обнулиться прямо во время прогона (у Яндекс.Поиска
-    и Google News бюджет открывается заново каждые 15 минут). Тогда разница
-    ушла бы в минус; в этом случае честнее взять текущее значение — оно уже
-    относится к нашему окну.
+    Счётчик источника может обнулиться прямо во время прогона: у Яндекс.Поиска
+    и Google News бюджет открывается заново каждые 15 минут, а при двух
+    воркерах соседний запрос зовёт `reset_budget() → unlimit()` в середине
+    нашего окна и обнуляет «пропущено_по_лимиту». Тогда разница ушла бы в
+    минус, и жюри прочитало бы в отчёте по своему запросу
+    «пропущено_по_лимиту: -22» (ревизия 1, п. 10). В этом случае честнее взять
+    текущее значение — оно уже относится к нашему окну, — и ни при каких
+    обстоятельствах не отдавать наружу отрицательное число.
     """
     out: dict[str, dict] = {}
     for key, row in now.items():
@@ -946,9 +1187,128 @@ def _spend_delta(now: dict[str, dict], before: dict[str, dict]) -> dict[str, dic
         delta = {}
         for field, value in row.items():
             old = was.get(field) or 0
-            delta[field] = value - old if value >= old else value
+            delta[field] = max(0, value - old) if value >= old else max(0, value)
         out[key] = delta
     return out
+
+
+def _openalex_cap_value(asked) -> int | None:
+    """Проверить потолок кредитов OpenAlex, запрошенный на один прогон.
+
+    Правило одно и оно делает поле безопасным для публичного эндпоинта:
+    потолок можно только ПОНИЗИТЬ. Ноль, отрицательное, мусор и любое
+    значение не меньше действующего — это «ничего не менять». Поднять
+    потолок и разорить ключ через POST /api/query нельзя.
+    """
+    try:
+        value = int(asked)
+    except (TypeError, ValueError):
+        return None
+    if value <= 0:
+        return None
+    module = sys.modules.get("ws.openalex")
+    current = getattr(module, "MAX_CREDITS", 0) if module is not None else 0
+    if not isinstance(current, int) or current <= 0:
+        return value          # потолок снят вовсе — просьба понизить всё равно в силе
+    return value if value < current else None
+
+
+@contextmanager
+def _openalex_cap(asked):
+    """Понизить потолок кредитов OpenAlex на время одного прогона.
+
+    Зачем. Ночной прогрев шести областей ТЗ съедал почти весь суточный бюджет
+    ключа (6 × 1 500 = 9 000 из 10 000) за полтора часа после его сброса, и
+    рабочий день жюри целиком проходил на нулевом остатке (ревизия 2, п. 1).
+    Прогреву столько кредитов и не нужно: его задача — сложить в кэш результат
+    запроса, а результат жюри получает дедупликацией целиком, не пересчитывая.
+    Поэтому `tools/stand_warmup.py` просит себе потолок поменьше
+    (`--openalex-max`), а вопросы жюри идут с полным.
+
+    Как. Счётчик и потолок OpenAlex — общие на процесс, поэтому понижение
+    применяется, только когда другого прогона рядом нет: иначе соседний вопрос
+    жюри считался бы по прогревочному потолку. Ночью, когда работает таймер
+    прогрева, это условие выполняется всегда; днём понижение просто не
+    применяется, о чём остаётся строка в логе. Значение возвращается на место
+    в `finally` при любом исходе.
+    """
+    limit = _openalex_cap_value(asked)
+    module = sys.modules.get("ws.openalex")
+    if limit is None or module is None:
+        yield None
+        return
+    if len(_live_pipelines()) > 1:
+        log.info("event=openalex_cap_skipped limit=%s — рядом считается другой запрос", limit)
+        yield None
+        return
+    was = module.MAX_CREDITS
+    module.MAX_CREDITS = limit
+    log.info("event=openalex_cap limit=%s was=%s", limit, was)
+    try:
+        yield limit
+    finally:
+        module.MAX_CREDITS = was
+
+
+@contextmanager
+def _source_request_scope():
+    """Счётчики источников — про этот запрос, а не про соседний.
+
+    Реестр здоровья (`ws.sources.health`) и сводка расхода считают разницу
+    ГЛОБАЛЬНЫХ счётчиков до и после прогона. При `WS_QUERY_WORKERS=2` окно
+    запроса A включает обращения и отказы запроса B, и жюри читает в отчёте по
+    своему запросу чужие цифры — «Google News отвечал через раз: отказов 14 из
+    40 обращений» про чужой поиск (ревизия 1, п. 9).
+
+    Правильное место для изоляции — сам реестр: счётчики заводятся на контекст
+    прогона (`contextvars`), и тогда никакой разницы снимать не надо. Мы этим
+    контекстом пользуемся, если он есть, и работаем по-старому, если его ещё
+    нет: разница глобальных счётчиков, но без отрицательных значений.
+
+    Возвращает True, если изоляция настоящая, — это видно в `stats.расход.окно`
+    и в тесте.
+    """
+    sources_health = sys.modules.get("ws.sources.health")
+    if sources_health is None:
+        try:
+            from ws.sources import health as sources_health
+        except Exception:  # noqa: BLE001 — учёт не имеет права ломать запрос
+            yield False
+            return
+    opener = getattr(sources_health, "request_scope", None)
+    if not callable(opener):
+        yield False
+        return
+    try:
+        scope = opener()
+    except Exception as exc:  # noqa: BLE001
+        log.warning("event=source_scope_failed error=%s", exc)
+        yield False
+        return
+    with scope:
+        yield True
+
+
+def _clean_counters(stats: dict) -> None:
+    """Последний заслон перед жюри: в отчёте о прогоне нет отрицательных счётчиков.
+
+    Раздел `stats["источники"]` собирает конвейер (`ws.sources.health.Window`),
+    и он тоже считает разницу глобальных счётчиков. Пока изоляция по запросу не
+    везде, отрицательное «пропущено_по_лимиту» может доехать до отчёта отсюда.
+    Проверка дешёвая и безусловная: отрицательных обращений не бывает.
+    """
+    section = stats.get("источники")
+    if not isinstance(section, dict):
+        return
+    for row in section.values():
+        if not isinstance(row, dict):
+            continue
+        for field in ("обращений", "отказов", "пропущено_по_лимиту",
+                      "ответов_из_старого_кэша"):
+            value = row.get(field)
+            if isinstance(value, (int, float)) and not isinstance(value, bool) and value < 0:
+                log.warning("event=negative_counter field=%s value=%s", field, value)
+                row[field] = 0
 
 
 def _openalex_budget(client) -> dict:
@@ -1214,6 +1574,62 @@ def _sources_health() -> dict:
     return out
 
 
+# Сводка ночного стража бюджетов: он пишет её на диск ВМ, а /srv/ws-data
+# смонтирован в контейнер как /data. Путь переопределяется на случай другой
+# раскладки каталогов.
+WATCH_SUMMARY = Path(os.getenv("WS_WATCH_SUMMARY")
+                     or (Path(os.getenv("WS_DATA_DIR") or "/data") / "budget-last.json"))
+WATCH_STALE_H = 3.0      # старше — считаем, что страж молчит
+
+
+def _watchdog_section() -> dict:
+    """Последний вердикт стража бюджетов — там, где его увидят.
+
+    Страж (`tools/stand_budget.py`, таймер `ws-budget`) раз в час считает
+    остатки и пишет вердикты в `/srv/ws-data/budget.log`, а «тревогу» показывает
+    кодом выхода 1 в `systemctl list-timers`. За две недели экспертизы в
+    `list-timers` не смотрит никто: 21.09.2026 юнит был в состоянии failed с
+    02:12 UTC, и узнал об этом только ревизор, зайдя по ssh (ревизия 2, п. 11).
+    Поэтому вердикт едет туда, куда и так смотрят каждый день, — в `/api/health`
+    и тонкой строкой в интерфейс.
+
+    Молчание стража — тоже вердикт: сводка старше трёх часов (таймер раз в час)
+    означает, что проверок нет, и это видно отдельной строкой.
+    """
+    out: dict = {"файл": str(WATCH_SUMMARY)}
+    try:
+        raw = WATCH_SUMMARY.read_text(encoding="utf-8")
+        age = time.time() - WATCH_SUMMARY.stat().st_mtime
+    except OSError:
+        out["итог"] = "страж не отчитывался"
+        out["текст"] = ("сводки стража бюджетов нет — проверьте таймер ws-budget "
+                        "(systemctl list-timers 'ws-*')")
+        out["тревоги"] = [out["текст"]]
+        return out
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        out["итог"] = "сводка стража нечитаема"
+        return out
+    if not isinstance(data, dict):
+        out["итог"] = "сводка стража нечитаема"
+        return out
+    rows = [r for r in (data.get("вердикты") or []) if isinstance(r, dict)]
+    out["итог"] = data.get("итог") or "нет вердикта"
+    out["проверено"] = data.get("проверено")
+    out["сколько_часов_назад"] = round(age / 3600, 1)
+    out["вердикты"] = [{"источник": r.get("источник"), "уровень": r.get("уровень"),
+                        "текст": r.get("текст")} for r in rows]
+    тревоги = [r.get("текст") for r in rows if (r.get("уровень") or "") != "норма"]
+    if age > WATCH_STALE_H * 3600:
+        out["устарел"] = True
+        тревоги.insert(0, f"страж бюджетов молчит {out['сколько_часов_назад']} ч — "
+                          f"проверьте таймер ws-budget")
+    if тревоги:
+        out["тревоги"] = [t for t in тревоги if t]
+    return out
+
+
 @app.get("/api/health")
 def health() -> JSONResponse:
     """Состояние стенда: база, модель, источники, ключ LLM, очередь, версия кода."""
@@ -1233,6 +1649,8 @@ def health() -> JSONResponse:
     # чей обработчик исчез. Пустой пул после ремонта — настоящая авария.
     pool = ensure_workers()
     lost = _reap_lost_jobs()
+    orphans = _orphan_pipelines()
+    busy_slots = _busy_slots()
     llm_ok = bool(os.getenv("YC_API_KEY") and os.getenv("YC_FOLDER_ID"))
 
     with LOCK:
@@ -1262,7 +1680,14 @@ def health() -> JSONResponse:
                     "лимит_очереди": QUEUE_MAX, **counters,
                     "восстановлено_воркеров": pool["поднято"],
                     "потеряно_заданий": len(lost),
+                    # Прогоны, брошенные по таймауту, но всё ещё считающие: они
+                    # занимают дорожку конвейера и общие ограничители источников.
+                    "брошенных_прогонов": orphans,
+                    "занято_дорожек": busy_slots,
                     "ошибка_пула": pool["ошибка"]},
+        # Последний вердикт ночного стража бюджетов: его лог никто не читает,
+        # а сюда смотрят и мы, и сторож здоровья, и интерфейс.
+        "страж": _watchdog_section(),
         "настройки": {"воркеров": QUERY_WORKERS, "таймаут_с": QUERY_TIMEOUT_S,
                       "кэш_результата_мин": RESULT_TTL_MIN, "лимит_с_ip": RATE_PER_IP,
                       "окно_лимита_мин": RATE_WINDOW_S // 60,
@@ -1351,35 +1776,47 @@ def db_factory():
 
 
 def runtime() -> dict:
+    """Ленивая инициализация: коннекторы, модели, сессия базы.
+
+    Собирается в отдельный словарь и присваивается `_RT` ЦЕЛИКОМ — только
+    когда все части на месте. Раньше ключи клались в `_RT` по одному, а
+    страж был `if not _RT`: одна неудача посередине (Postgres ещё не
+    поднялся, кончился диск) навсегда оставляла в `_RT` наполовину собранный
+    словарь без `db`, и достроиться он больше не пытался — лечилось только
+    перезапуском контейнера (ревизия 1, п. 11).
+    """
     with _RT_LOCK:
-        if not _RT:
-            extractor = build_extractor()
-            _RT["extractor"] = extractor
-            _RT["sources"] = extractor.sources
-            # Остаток бюджета OpenAlex приходит в заголовках каждого ответа —
-            # снимаем их на лету, чтобы /api/health отвечал остатком, а не
-            # лишним платным запросом (см. «Сводка расхода по источникам»).
-            _attach_openalex_meter(_RT["sources"])
-            models = {key: _load_model(key) for key in MODEL_PATHS}
-            _RT["models"] = models
-            # Кандидатов этапа 2 классифицирует рабочая модель stage1: имена
-            # кандидатов — короткие английские термины LLM, ровно тот стиль, на
-            # котором она обучена. WS_QUERY_MODEL=stage2 переключает на вариант
-            # expert (сравнение моделей). Нет выбранного файла — откат на второй.
-            want = QUERY_MODEL_KEY
-            other = "stage2" if want == "stage1" else "stage1"
-            if models[want] is not None:
-                _RT["model"], info = models[want], dict(MODEL_CARDS[want])
-            elif models[other] is not None:
-                _RT["model"], info = models[other], dict(MODEL_CARDS[other], fallback=True)
-                log.warning("event=query_model_missing file=%s fallback=%s — кандидатов этапа 2 "
-                            "классифицирует модель, обученная на другом стиле терминов",
-                            MODEL_PATHS[want].name, MODEL_PATHS[other].name)
-            else:
-                _RT["model"], info = None, {}
-                log.error("event=no_models — нет ни stage1.joblib, ни stage2.joblib")
-            _RT["query_model_info"] = info
-            _RT["db"] = db_factory()
+        if _RT:
+            return _RT
+        rt: dict = {}
+        extractor = build_extractor()
+        rt["extractor"] = extractor
+        rt["sources"] = extractor.sources
+        # Остаток бюджета OpenAlex приходит в заголовках каждого ответа —
+        # снимаем их на лету, чтобы /api/health отвечал остатком, а не
+        # лишним платным запросом (см. «Сводка расхода по источникам»).
+        _attach_openalex_meter(rt["sources"])
+        models = {key: _load_model(key) for key in MODEL_PATHS}
+        rt["models"] = models
+        # Кандидатов этапа 2 классифицирует рабочая модель stage1: имена
+        # кандидатов — короткие английские термины LLM, ровно тот стиль, на
+        # котором она обучена. WS_QUERY_MODEL=stage2 переключает на вариант
+        # expert (сравнение моделей). Нет выбранного файла — откат на второй.
+        want = QUERY_MODEL_KEY
+        other = "stage2" if want == "stage1" else "stage1"
+        if models[want] is not None:
+            rt["model"], info = models[want], dict(MODEL_CARDS[want])
+        elif models[other] is not None:
+            rt["model"], info = models[other], dict(MODEL_CARDS[other], fallback=True)
+            log.warning("event=query_model_missing file=%s fallback=%s — кандидатов этапа 2 "
+                        "классифицирует модель, обученная на другом стиле терминов",
+                        MODEL_PATHS[want].name, MODEL_PATHS[other].name)
+        else:
+            rt["model"], info = None, {}
+            log.error("event=no_models — нет ни stage1.joblib, ни stage2.joblib")
+        rt["query_model_info"] = info
+        rt["db"] = db_factory()
+        _RT.update(rt)          # всё собралось — публикуем одним присваиванием
         return _RT
 
 

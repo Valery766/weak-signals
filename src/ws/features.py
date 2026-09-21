@@ -25,9 +25,12 @@ from __future__ import annotations
 
 import logging
 import math
+import os
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 
+from .sources import runctx
 from .sources.base import Source
 
 log = logging.getLogger(__name__)
@@ -64,6 +67,49 @@ BAG_SOURCES = {
     "techcrunch": "статьи TechCrunch",
     "github": "репозитории GitHub",
 }
+
+
+# --- «источник ответил» против «источник ничего не нашёл» ------------------
+#
+# Ревизия 1, п. 4. `year_counts` любого коннектора мог вернуть пустоту и при
+# отказе, и при честном «публикаций нет», а `series_features` превращал оба
+# случая в одинаковые нули: `{источник}_total = 0`, `_recent_share = 0`,
+# `_growth = log(1/1) = 0`. Для модели и для правил этапа 2 это два РАЗНЫХ
+# утверждения, и смешивать их нельзя: на холодном запросе потолок кредитов
+# OpenAlex выбирается примерно на середине шага признаков, и дальше все
+# кандидаты получали `openalex_present = 0` — ломались и вероятность модели,
+# и правила зрелости `MATURE_OA_*`, и проверка названия.
+#
+# Поэтому у каждого счётного источника есть признак `{источник}_known`:
+#   1 — источник ответил (ряд есть, пусть и пустой);
+#   0 — источник не ответил или был пропущен по потолку; рядовых признаков
+#       по нему в словаре НЕТ ВОВСЕ — ни нулей, ни чего-либо ещё.
+#
+# В модель `_known` не подаётся: вход модели (`MODEL_FEATURES`) должен
+# остаться прежним, обученный файл принимает ровно 71 признак. Отсутствующий
+# признак `to_vector` заполняет нулём — численно всё как раньше, но
+# потребитель теперь МОЖЕТ отличить одно от другого и обязан это делать.
+KNOWN_SUFFIX = "_known"
+
+
+def known(feats: dict, source: str) -> bool:
+    """Ответил ли источник по этому термину.
+
+    Значения по умолчанию нет смысла делать «неизвестно»: словари признаков
+    из датасета (`data/features/*.jsonl`) посчитаны до этой правки и `_known`
+    не содержат, а там все ряды получены, иначе строка бы не сохранилась.
+    """
+    return float(feats.get(f"{source}{KNOWN_SUFFIX}", 1.0)) >= 1.0
+
+
+def unknown_sources(feats: dict) -> list[str]:
+    """Ключи источников, которые по этому термину не ответили.
+
+    Готовая строка для `stats` прогона и для карточки инсайта: этап 2 берёт
+    русские названия из `COUNT_SOURCES`, например
+    `", ".join(COUNT_SOURCES[k] for k in unknown_sources(feats))`.
+    """
+    return [k for k in COUNT_SOURCES if not known(feats, k)]
 
 
 def _log1p(x: float) -> float:
@@ -116,6 +162,11 @@ def derived(f: dict[str, float]) -> dict[str, float]:
 
     # --- 1. присутствие, новизна и сглаженный наклон по каждому источнику ---
     for k in COUNT_SOURCES:
+        if not known(f, k):
+            # Источник не ответил. Ни один производный признак по нему не
+            # пишем: «ноль» здесь означал бы «источник ответил, ничего нет»,
+            # а это другое утверждение (см. `{источник}_known` ниже).
+            continue
         present = 1.0 if f.get(f"{k}_total", 0.0) > 0 else 0.0
         first_age = f.get(f"{k}_first_age", float(WINDOW_YEARS + 2))
         out[f"{k}_present"] = present
@@ -129,6 +180,8 @@ def derived(f: dict[str, float]) -> dict[str, float]:
     # только зарождающийся термин). Оба слагаемых — логарифмы, поэтому
     # разность и есть логарифм доли.
     for k in BAG_SOURCES:
+        if not known(f, k):
+            continue
         bag = f.get(f"bag_{k}_volume", 0.0)
         out[f"phrase_share_{k}"] = (f.get(f"{k}_total", 0.0) - bag) if bag > 0 else 0.0
 
@@ -137,7 +190,7 @@ def derived(f: dict[str, float]) -> dict[str, float]:
     # сильнее, чем её отсутствие (у всех 100 позитивов статьи нет, возраст 0).
     out["wiki_maturity"] = (1.0 if f.get("wiki_exists_en") else 0.0) * min(f.get("wiki_age", 0.0), 10.0) / 10.0
 
-    srcs = [k for k in COUNT_SOURCES if f.get(f"{k}_total", 0.0) > 0]
+    srcs = [k for k in COUNT_SOURCES if known(f, k) and f.get(f"{k}_total", 0.0) > 0]
     n = float(len(srcs))
     if not srcs:
         out.update({"min_first_age": float(WINDOW_YEARS + 2), "max_first_age": 0.0, "w_first_age": 0.0,
@@ -449,6 +502,33 @@ NOT_IN_MODEL.update({_n: "знак против смысла" for _n in (
 MODEL_FEATURES: list[str] = [_n for _n in FEATURE_RU if _n not in NOT_IN_MODEL]
 
 
+# Потолок потоков на расчёт признаков. Раньше потолка не было вовсе:
+# `extract_many(names, workers=6)` запускал шесть потоков, и КАЖДЫЙ в
+# `extract()` создавал свой `ThreadPoolExecutor(max_workers=len(COUNT_SOURCES))`
+# — восемь потоков на термин, 48 живых потоков одновременно, и 448 созданий
+# пула за запрос на 56 кандидатах (ревизия 1, п. 14). На ВМ 2 vCPU / 4 ГБ при
+# двух воркерах это под 170 потоков вместе с подтверждениями.
+#
+# Теперь пул один на экстрактор и создаётся один раз. Размер: столько, чтобы
+# восемь источников одного термина шли параллельно и при этом несколько
+# терминов перекрывались (узкие места — GitHub и TechCrunch — всё равно
+# держат свои общие ограничители темпа, поэтому больше потоков скорости не
+# добавят, а память съедят).
+POOL_SIZE = 16
+# Сколько терминов считаем одновременно. Держится отдельным маленьким пулом:
+# скорость шага задают общие ограничители темпа GitHub и TechCrunch, а не
+# число терминов в работе.
+TERM_LANES = 6
+
+
+def _pool_size() -> int:
+    try:
+        n = int(os.getenv("WS_FEATURE_THREADS") or 0)
+    except ValueError:
+        n = 0
+    return max(n or POOL_SIZE, 2)
+
+
 @dataclass
 class FeatureExtractor:
     """Считает вектор признаков по названию технологии."""
@@ -461,55 +541,110 @@ class FeatureExtractor:
     def __post_init__(self) -> None:
         if not self.years:
             self.years = list(range(self.end_year - WINDOW_YEARS + 1, self.end_year + 1))
+        self._pool: ThreadPoolExecutor | None = None
+        self._pool_lock = threading.Lock()
+
+    # --- общий пул -------------------------------------------------------
+    def pool(self) -> ThreadPoolExecutor:
+        """Один пул на экстрактор: создаётся лениво, живёт до `close()`."""
+        with self._pool_lock:
+            if self._pool is None:
+                self._pool = ThreadPoolExecutor(max_workers=_pool_size(),
+                                                thread_name_prefix="ws-feat")
+            return self._pool
+
+    def close(self) -> None:
+        """Отпустить потоки. Идемпотентно."""
+        with self._pool_lock:
+            pool, self._pool = self._pool, None
+        if pool is not None:
+            pool.shutdown(wait=False)
 
     # --- один термин -----------------------------------------------------
     def extract(self, term: str) -> dict[str, float]:
         f: dict[str, float] = {}
-        totals: dict[str, float] = {}
 
-        def one(key: str) -> tuple[str, dict[int, int]]:
+        def one(key: str) -> tuple[str, dict[int, int] | None]:
+            """Ряд по годам. None — источник не ответил (не то же, что пустой ряд)."""
             src = self.sources.get(key)
             if src is None:
-                return key, {}
+                return key, None
             try:
-                return key, src.year_counts(term, self.years) or {}
+                return key, src.year_counts(term, self.years)
             except Exception as e:  # источник не должен ронять расчёт
                 log.warning("источник %s отказал на «%s»: %s", key, term, e)
-                return key, {}
+                return key, None
 
         def bag(key: str) -> tuple[str, tuple[int, int]]:
-            """Контекстный И-объём: за всё окно и за последние два года."""
+            """Контекстный И-объём: за всё окно и за последние два года.
+
+            Если коннектор умеет отвечать обоими числами сразу (`bag_totals`),
+            спрашиваем так: у GitHub это экономит целый поиск на кандидата
+            при общей паузе 2,1 с (ревизия 3, §6 п. 2).
+            """
             src = self.sources.get(key)
-            fn = getattr(src, "bag_total", None) if src is not None else None
-            if fn is None:
+            if src is None:
                 return key, (0, 0)
+            both = getattr(src, "bag_totals", None)
             try:
+                if both is not None:
+                    a, b = both(term, self.years)
+                    return key, (int(a or 0), int(b or 0))
+                fn = getattr(src, "bag_total", None)
+                if fn is None:
+                    return key, (0, 0)
                 return key, (int(fn(term, self.years) or 0),
                              int(fn(term, self.years[-2:]) or 0))
             except Exception as e:
                 log.warning("И-объём %s отказал на «%s»: %s", key, term, e)
                 return key, (0, 0)
 
-        # Источники независимы и у каждого свой лимит — опрашиваем параллельно.
-        with ThreadPoolExecutor(max_workers=len(COUNT_SOURCES)) as ex:
-            bags = ex.map(bag, BAG_SOURCES)
-            for key, counts in ex.map(one, COUNT_SOURCES):
-                sf = series_features(key, counts, self.years)
-                f.update(sf)
-                totals[key] = sum(counts.get(y, 0) for y in self.years)
-            for key, (total, last2) in bags:
-                f[f"bag_{key}_volume"] = _log1p(total)
-                f[f"bag_{key}_last2"] = _log1p(last2)
-                f[f"bag_{key}_recent_share"] = (last2 / total) if total else 0.0
+        def wiki() -> dict:
+            if self.wikipedia is None:
+                return {}
+            try:
+                return self.wikipedia.profile(term) or {}
+            except Exception as e:
+                log.warning("википедия отказала на «%s»: %s", term, e)
+                return {}
+
+        def news() -> dict:
+            if self.news_store is None:
+                return {}
+            try:
+                return self.news_store.recent_counts(term, days=(30, 90, 365)) or {}
+            except Exception as e:
+                log.warning("новостное хранилище отказало на «%s»: %s", term, e)
+                return {}
+
+        # Источники независимы и у каждого свой лимит — опрашиваем параллельно
+        # в ОБЩЕМ пуле. `runctx.bind` переносит прогон в поток пула: иначе
+        # потолки источников считались бы не на этот пользовательский запрос,
+        # а в общий процессный счётчик (см. `ws.sources.runctx`).
+        ex = self.pool()
+        counts = list(ex.map(runctx.bind(one), COUNT_SOURCES))
+        bags = list(ex.map(runctx.bind(bag), BAG_SOURCES))
+        # Википедия и новостное хранилище шли последовательно ПОСЛЕ закрытия
+        # пула — теперь в том же пуле, вместе с источниками.
+        prof_future = ex.submit(runctx.bind(wiki))
+        rc_future = ex.submit(runctx.bind(news))
+
+        for key, series in counts:
+            if series is None:
+                # Источник не ответил: пишем только отметку, рядовых признаков
+                # по нему нет вовсе. Ноль означал бы «ответил, ничего нет».
+                f[f"{key}{KNOWN_SUFFIX}"] = 0.0
+                continue
+            f[f"{key}{KNOWN_SUFFIX}"] = 1.0
+            f.update(series_features(key, series, self.years))
+        for key, (total, last2) in bags:
+            f[f"bag_{key}_volume"] = _log1p(total)
+            f[f"bag_{key}_last2"] = _log1p(last2)
+            f[f"bag_{key}_recent_share"] = (last2 / total) if total else 0.0
 
         # Википедия — прямой признак зрелости: у зарождающейся технологии
         # либо нет статьи, либо она свежая и малопосещаемая.
-        prof = {}
-        if self.wikipedia is not None:
-            try:
-                prof = self.wikipedia.profile(term) or {}
-            except Exception as e:
-                log.warning("википедия отказала на «%s»: %s", term, e)
+        prof = prof_future.result()
         created = prof.get("created") or ""
         age = (self.end_year - int(created[:4])) if created[:4].isdigit() else 0
         f.update({
@@ -520,12 +655,7 @@ class FeatureExtractor:
         })
 
         # Новостная скорость по накопленному хранилищу лент.
-        rc = {}
-        if self.news_store is not None:
-            try:
-                rc = self.news_store.recent_counts(term, days=(30, 90, 365)) or {}
-            except Exception as e:
-                log.warning("новостное хранилище отказало на «%s»: %s", term, e)
+        rc = rc_future.result()
         n30, n90, n365 = (rc.get(30, 0), rc.get(90, 0), rc.get(365, 0))
         f.update({
             "news_30d": _log1p(n30),
@@ -542,14 +672,36 @@ class FeatureExtractor:
 
     # --- много терминов --------------------------------------------------
     def extract_many(self, terms: list[str], workers: int = 4, progress=None) -> dict[str, dict[str, float]]:
-        """Признаки для списка терминов; параллелизм умеренный, лимиты держат коннекторы."""
+        """Признаки для списка терминов; параллелизм умеренный, лимиты держат коннекторы.
+
+        Потоков на шаг теперь два уровня и оба с потолком: `workers` терминов
+        одновременно (но не больше `TERM_LANES`) и общий пул источников на
+        `POOL_SIZE` потоков, один на весь шаг. Пулы источников больше не
+        создаются на каждый термин — на 56 кандидатах это было 448 созданий
+        пула и до 48 живых потоков разом (ревизия 1, п. 14).
+
+        Пулы РАЗНЫЕ намеренно: задачи-термины ждут задач-источников, и будь
+        пул один, термины могли бы занять все потоки и ждать сами себя.
+        """
         out: dict[str, dict[str, float]] = {}
-        with ThreadPoolExecutor(max_workers=workers) as ex:
-            for term, feats in zip(terms, ex.map(self.extract, terms)):
+        if not terms:
+            return out
+        lanes = max(1, min(int(workers) or 1, TERM_LANES))
+        self.pool()                      # общий пул источников поднимаем заранее
+        with ThreadPoolExecutor(max_workers=lanes, thread_name_prefix="ws-term") as ex:
+            for term, feats in zip(terms, ex.map(runctx.bind(self._safe_extract), terms)):
                 out[term] = feats
                 if progress:
                     progress(f"признаки: {len(out)}/{len(terms)} — {term}")
         return out
+
+    def _safe_extract(self, term: str) -> dict[str, float]:
+        """Один термин так, чтобы его отказ не ронял весь шаг признаков."""
+        try:
+            return self.extract(term)
+        except Exception as e:      # noqa: BLE001
+            log.warning("признаки «%s» не посчитаны: %s", term, e)
+            return {}
 
 
 def feature_names() -> list[str]:

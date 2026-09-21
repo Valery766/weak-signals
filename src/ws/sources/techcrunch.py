@@ -25,8 +25,8 @@ from __future__ import annotations
 
 import logging
 import threading
-import time
 
+from . import health, ratelimit
 from .base import (NEWS, SERIES_VERSION, DiskCache, SourceDoc, clean_term,
                    has_phrase, phrase_forms)
 from .http import cache_set, request
@@ -41,6 +41,11 @@ API = "https://techcrunch.com/wp-json/wp/v2/posts"
 # мешку слов) фразовых попаданий единицы.
 MAX_PAGES = 3
 
+# Сколько статей одного окна мы готовы просмотреть целиком, чтобы разложить
+# фразу по годам локально. Ровно `MAX_PAGES * 100`: больше страниц у одного
+# запроса мы и так не берём.
+WINDOW_LIMIT = MAX_PAGES * 100
+
 
 class TechCrunch:
     """Коннектор к архиву TechCrunch."""
@@ -54,12 +59,18 @@ class TechCrunch:
         # WordPress REST у TechCrunch отвечает 403 на плотную очередь запросов.
         # Замер 17.09.2026: 24 запроса в три потока с шагом 0,3 с — все 200,
         # 0,30 с на запрос (в один поток выходило 0,90 с — время съедала сеть,
-        # а не сервер). Фразовый ряд требует до 8–20 запросов на термин, так
-        # что именно этот запас и делает пересчёт реальным по времени.
+        # а не сервер).
+        #
+        # Шаг держит ОБЩИЙ ограничитель (`ratelimit`), а не собственный замок:
+        # прежний `with self._lock: time.sleep(gap)` спал под замком ровно так
+        # же, как разобранный в ревизии 1 (п. 3) ограничитель GitHub, то есть
+        # держал в очереди и те потоки, которым идти было можно. Заодно у
+        # шага появился бюджет ожидания на запрос и общий счётчик «сколько
+        # секунд прогон простоял в очереди к TechCrunch» — его не было вовсе
+        # (ревизия 3, §8 п. 3).
         self._sem = threading.Semaphore(workers)
-        self._lock = threading.Lock()
-        self._gap = gap
-        self._last = 0.0
+        self.limiter = ratelimit.limiter("techcrunch", gap, self.name)
+        self.health = health.tracker("techcrunch", self.name)
 
     def _get(self, params: dict, key_prefix: str = ""):
         """Запрос с кэшированием тела ответа (нужен `search`)."""
@@ -75,20 +86,22 @@ class TechCrunch:
     def _fetch(self, params: dict, key: str = ""):
         """Один вызов API без кэша: возвращает {"total", "items"} или None."""
         with self._sem:
-            with self._lock:
-                gap = self._gap - (time.monotonic() - self._last)
-                if gap > 0:
-                    time.sleep(gap)
-                self._last = time.monotonic()
+            if not self.limiter.wait():
+                # Не отказ: отметку «ограничен» поставил сам ограничитель.
+                log.info("TechCrunch: %s пропущен — очередь дороже бюджета запроса", key)
+                return None
             resp = request(API, params=params)
         if resp is None:
+            self.health.fail("источник не ответил")
             log.warning("TechCrunch: нет ответа на %s", key)
             return None
         try:
             body = resp.json()
         except Exception as exc:  # noqa: BLE001
+            self.health.fail(f"не разобрали ответ: {exc}")
             log.warning("TechCrunch: не разобрали JSON: %s", exc)
             return None
+        self.health.ok()
         return {"total": int(resp.headers.get("X-WP-Total", 0) or 0), "items": body}
 
     def _year_phrase_count(self, term: str, year: int, forms: tuple[str, ...]) -> int | None:
@@ -131,21 +144,73 @@ class TechCrunch:
             return 0
         return hits if total <= seen else int(round(total * hits / seen))
 
-    def year_counts(self, term: str, years: list[int]) -> dict[int, int]:
-        """Ряд по годам: статьи с точной фразой в заголовке или лиде.
+    # --- ряд по годам ------------------------------------------------------
 
-        Считается по годам (`_year_phrase_count`), 1–3 запроса на год вместо
-        прежних трёх на весь ряд. Дороже по времени, но прежний ряд был
-        главным источником грязи в признаках: 66 статей 2019 года по «agentic
-        payments» делали любой новый термин восьмилетним, а сам ряд —
-        убывающим (66 в 2019 → 58 в 2026), то есть с обратной динамикой.
-        В кэш ложится посчитанное число, поэтому повторные прогоны бесплатны.
+    def _bag_params(self, t: str, years: list[int]) -> dict:
+        """Параметры дешёвого вопроса «сколько всего статей в окне» (И-объём)."""
+        return {"search": t, "after": f"{years[0]}-01-01T00:00:00",
+                "before": f"{years[-1]}-12-31T23:59:59",
+                "per_page": 1, "_fields": "id"}
+
+    @staticmethod
+    def _key(params: dict, prefix: str = "") -> str:
+        return prefix + "|".join(f"{k}={v}" for k, v in sorted(params.items()))
+
+    def _window_counts(self, t: str, years: list[int],
+                       forms: tuple[str, ...]) -> tuple[str, dict[int, int]]:
+        """Ряд по годам ОДНИМ оконным запросом (1–3 страницы вместо 8–24).
+
+        Возвращает («ok», ряд) — просмотрены все статьи окна, счёт точный;
+        («много», {}) — статей в окне больше, чем мы готовы просмотреть, нужен
+        прежний погодовой путь; («нет», {}) — источник не ответил.
         """
-        t = clean_term(term)
         out = {y: 0 for y in years}
-        forms = phrase_forms(t)
-        if not forms:
-            return out
+        seen = 0
+        total = None
+        for page in range(1, MAX_PAGES + 1):
+            data = self._fetch({
+                "search": t,
+                "after": f"{years[0]}-01-01T00:00:00",
+                "before": f"{years[-1]}-12-31T23:59:59",
+                "per_page": 100,
+                "page": page,
+                "orderby": "date",
+                "order": "desc",
+                "_fields": "id,date,title,excerpt",
+            }, key=f"окно {t} {years[0]}-{years[-1]} стр. {page}")
+            if data is None:
+                return ("нет", {})
+            items = data.get("items") or []
+            if total is None:
+                total = int(data.get("total") or 0)
+                # Тот же ответ знает И-объём окна — кладём его в кэш под ключом
+                # дешёвого вопроса, и `bag_total` за него уже не платит.
+                cache_set(self.cache, self._key(self._bag_params(t, years)),
+                          {"total": total, "items": []})
+                if total > WINDOW_LIMIT:
+                    return ("много", {})
+            for post in items:
+                if not has_phrase(_blob(post), forms):
+                    continue
+                y = int((post.get("date") or "0000")[:4] or 0)
+                if y in out:
+                    out[y] += 1
+            seen += len(items)
+            if seen >= (total or 0) or len(items) < 100:
+                return ("ok", out)
+        return ("ok", out) if seen >= (total or 0) else ("много", {})
+
+    def _per_year_counts(self, t: str, years: list[int],
+                         forms: tuple[str, ...]) -> dict[int, int] | None:
+        """Прежний путь: по одному вопросу на год. Нужен зрелым темам.
+
+        Оконный запрос покрывает только те фразы, у которых в окне не больше
+        `WINDOW_LIMIT` статей по мешку слов. У «open banking» их 678 за один
+        2022 год — там окно не спасает, и год приходится считать отдельно, с
+        переносом доли фразовых попаданий из выборки.
+        """
+        out = {y: 0 for y in years}
+        got = 0
         for y in years:
             # В кэш ложится только посчитанное число: сотня статей на каждый
             # год каждого термина раздула бы каталог кэша до сотен мегабайт.
@@ -153,13 +218,69 @@ class TechCrunch:
             hit = self.cache.get(key)
             if hit is not None:
                 out[y] = int(hit)
+                got += 1
                 continue
             n = self._year_phrase_count(t, y, forms)
             if n is None:
                 continue                      # источник не ответил — год пропускаем
             out[y] = n
+            got += 1
             cache_set(self.cache, key, n)
-        return out
+        # Ни одного года выяснить не вышло — это не пустой ряд, а отсутствие
+        # ряда: нулями его подменять нельзя (ревизия 1, п. 4).
+        return out if got else None
+
+    def year_counts(self, term: str, years: list[int]) -> dict[int, int] | None:
+        """Ряд по годам: статьи с точной фразой в заголовке или лиде. None — не выяснили.
+
+        Правка 21.09.2026 (ревизия 3, §6 п. 1). Раньше ряд считался по одному
+        вопросу на КАЖДЫЙ год окна (`WINDOW_YEARS = 8`), и каждый год мог
+        потребовать до `MAX_PAGES` страниц — 8–24 запроса на кандидата при
+        общем шаге очереди 0,35 с. На сорока кандидатах это 140–364 секунды
+        чистого ожидания и главная часть самого дорогого шага прогона.
+
+        Теперь ряд берётся **одним оконным запросом** с локальной раскладкой
+        по годам — ровно так, как это давно сделано у GitHub
+        (`github.py`, `year_counts`). Счёт остаётся точным: пока статей в
+        окне не больше `WINDOW_LIMIT`, мы видим их все и раскладываем по
+        полю `date`. Тема, у которой статей больше, честно уходит на прежний
+        погодовой путь — там счёт масштабируется по доле, как и раньше.
+        Качество ряда не меняется ни для одной фразы, меняется только цена.
+
+        В кэш ложится посчитанный ряд, поэтому повторные прогоны бесплатны.
+        """
+        t = clean_term(term)
+        out = {y: 0 for y in years}
+        forms = phrase_forms(t)
+        if not forms:
+            return out
+
+        win_key = f"{SERIES_VERSION}|win{MAX_PAGES}|{t}|{years[0]}-{years[-1]}"
+        hit = self.cache.get(win_key)
+        if isinstance(hit, dict):
+            for y in years:
+                out[y] = int(hit.get(str(y), 0))
+            return out
+
+        # Погодовой кэш прошлых прогонов дороже нового запроса: если все годы
+        # окна уже посчитаны, в сеть не идём вовсе.
+        warm = {y: self.cache.get(f"{SERIES_VERSION}|count{MAX_PAGES}|{t}|{y}") for y in years}
+        if all(v is not None for v in warm.values()):
+            out = {y: int(v) for y, v in warm.items()}
+            cache_set(self.cache, win_key, {str(y): n for y, n in out.items()})
+            return out
+
+        status, counts = self._window_counts(t, years, forms)
+        if status == "ok":
+            cache_set(self.cache, win_key, {str(y): n for y, n in counts.items()})
+            return counts
+        if status == "нет":
+            return None                       # источник не ответил — ряда нет, и кэша тоже
+        counts = self._per_year_counts(t, years, forms)
+        if counts is None:
+            return None
+        cache_set(self.cache, win_key, {str(y): n for y, n in counts.items()})
+        return counts
 
     def bag_total(self, term: str, years: list[int]) -> int:
         """Контекстный объём: статьи по мешку слов за переданные годы, один запрос.
@@ -168,14 +289,15 @@ class TechCrunch:
         негоден (66 статей 2019 года про «agentic payments» — это «agents» и
         «payments» по отдельности), но как контекст полезен: показывает, есть
         ли вообще пресса вокруг слов названия и насколько она свежая.
-        Экстрактор зовёт метод дважды — на всё окно и на последние два года.
+
+        Экстрактор зовёт метод дважды — на всё окно и на последние два года, —
+        но объём ВСЕГО окна уже знает `year_counts`: он кладёт его в кэш под
+        этим же ключом. Так из двух запросов остаётся один.
         """
         t = clean_term(term)
         if not t:
             return 0
-        data = self._get({"search": t, "after": f"{years[0]}-01-01T00:00:00",
-                          "before": f"{years[-1]}-12-31T23:59:59",
-                          "per_page": 1, "_fields": "id"})
+        data = self._get(self._bag_params(t, years))
         return int(data.get("total") or 0) if data else 0
 
     def search(self, term: str, limit: int = 20) -> list[SourceDoc]:

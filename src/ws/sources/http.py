@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import logging
+import threading
 import time
 
 import httpx
@@ -21,18 +22,34 @@ RETRIES = 3
 log = logging.getLogger("ws.sources")
 
 _clients: dict[tuple, httpx.Client] = {}
+# Замок вокруг пула. Без него два потока на первом обращении создавали два
+# клиента, один перезаписывал другого в словаре, а потерянный не закрывался —
+# утечка сокетов на процессе, живущем неделями (ревизия 1, п. 13).
+_clients_lock = threading.Lock()
 
 
 def client(headers: dict | None = None) -> httpx.Client:
     """Переиспользуемый httpx-клиент (keep-alive экономит рукопожатия TLS)."""
     key = tuple(sorted((headers or {}).items()))
-    c = _clients.get(key)
-    if c is None or c.is_closed:
-        h = {"User-Agent": UA, "Accept": "application/json"}
-        h.update(headers or {})
-        c = httpx.Client(timeout=TIMEOUT, headers=h, follow_redirects=True)
-        _clients[key] = c
-    return c
+    with _clients_lock:
+        c = _clients.get(key)
+        if c is None or c.is_closed:
+            h = {"User-Agent": UA, "Accept": "application/json"}
+            h.update(headers or {})
+            c = httpx.Client(timeout=TIMEOUT, headers=h, follow_redirects=True)
+            _clients[key] = c
+        return c
+
+
+def reset_clients() -> None:
+    """Закрыть и забыть все клиенты (нужно тестам)."""
+    with _clients_lock:
+        for c in _clients.values():
+            try:
+                c.close()
+            except Exception:      # noqa: BLE001
+                pass
+        _clients.clear()
 
 
 def _retry_after(resp: httpx.Response) -> float:

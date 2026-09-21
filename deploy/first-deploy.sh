@@ -34,9 +34,13 @@ scp -q "$TMP" stand:/tmp/ws-code.tar && rm -f "$TMP"
 ssh stand 'sudo rm -rf /srv/weak-signals && sudo mkdir -p /srv/weak-signals /srv/ws-data \
   && sudo chown ubuntu:ubuntu /srv/weak-signals /srv/ws-data \
   && tar -xf /tmp/ws-code.tar -C /srv/weak-signals && rm /tmp/ws-code.tar'
-scp -q .env stand:/srv/weak-signals/.env
+# Секрет едет с правами 600 и не проезжает через общий /tmp (ревизия 2, п. 7).
+# Раньше было: `scp` без -p (режим по umask, на ВМ получалось 664, то есть
+# ключи Yandex и OpenAlex читал любой пользователь машины) и запись .env в
+# предсказуемый путь /tmp/env с последующим `mv` вместе с его режимом.
+scp -q -p .env stand:/srv/weak-signals/.env
 # Версия для /api/health: в контейнере нет git.
-ssh stand "grep -v '^WS_VERSION=' /srv/weak-signals/.env > /tmp/env && echo WS_VERSION=$VERSION >> /tmp/env && mv /tmp/env /srv/weak-signals/.env"
+ssh stand "umask 077 && tmp=\$(mktemp '/srv/weak-signals/.env.XXXXXX') && grep -v '^WS_VERSION=' /srv/weak-signals/.env > \$tmp && echo WS_VERSION=$VERSION >> \$tmp && chmod 600 \$tmp && mv \$tmp /srv/weak-signals/.env && chmod 600 /srv/weak-signals/.env"
 echo "код ($VERSION) и .env скопированы"
 
 echo "--- 3/5 прогретые кэши источников ---"

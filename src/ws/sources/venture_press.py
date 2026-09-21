@@ -59,6 +59,7 @@ from concurrent.futures import ThreadPoolExecutor
 import httpx
 
 from . import health
+from . import runctx
 from ._http import USER_AGENT
 from .base import NEWS, DiskCache, SourceDoc, clean_term
 from .http import cache_set
@@ -564,8 +565,11 @@ class VenturePress:
             return out
 
         docs: list[SourceDoc] = []
+        # `runctx.bind`: потоки пула не наследуют контекст, и без обёртки
+        # потолки источников считались бы не на этот запрос, а в общий
+        # процессный счётчик (`ws.sources.runctx`).
         with ThreadPoolExecutor(max_workers=min(SITE_WORKERS, len(self.sites) or 1)) as ex:
-            for part in ex.map(one, self.sites):
+            for part in ex.map(runctx.bind(one), self.sites):
                 docs.extend(part)
         # Порядок детерминирован: свежие сверху, при равной дате — по ссылке.
         # Иначе один и тот же запрос давал бы разный пул в зависимости от того,
@@ -669,7 +673,7 @@ class VenturePress:
         лента: list[list[SourceDoc]] = []
         архив: list[list[SourceDoc]] = []
         with ThreadPoolExecutor(max_workers=min(EVENT_WORKERS, len(jobs))) as ex:
-            for главный, docs in ex.map(one, jobs):
+            for главный, docs in ex.map(runctx.bind(one), jobs):
                 if главный:
                     # Запросы по направлению — это лента: свежие сверху.
                     docs.sort(key=lambda d: (d.published or "", d.url), reverse=True)

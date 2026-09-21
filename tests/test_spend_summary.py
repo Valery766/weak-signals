@@ -261,7 +261,10 @@ def test_health_показывает_расход(monkeypatch):
 
 def test_кредиты_считает_коннектор_а_не_заголовки(monkeypatch):
     """Анонимный пул цену вызова в заголовке отдаёт не всегда, коннектор знает её всегда."""
-    monkeypatch.setattr(openalex_mod, "_spent", 398, raising=False)
+    # Счётчик кредитов больше не модульный глобал `_spent`: он живёт в
+    # контексте прогона (`ws.sources.runctx`), поэтому подменяем публичный
+    # `spent_credits` — именно его и спрашивает сводка расхода.
+    monkeypatch.setattr(openalex_mod, "spent_credits", lambda: 398)
 
     строка = appmod._spend_report({"openalex": FakeOpenAlexSource(cost_usd=0.0026)})["источники"]["openalex"]
 
@@ -273,7 +276,7 @@ def test_кредиты_считает_коннектор_а_не_заголов
 def test_потолок_кредитов_на_запрос_виден(monkeypatch):
     """Дневной лимит бережёт сутки, потолок на запрос — один вопрос жюри."""
     monkeypatch.setattr(openalex_mod, "MAX_CREDITS", 1500, raising=False)
-    monkeypatch.setattr(openalex_mod, "_spent", 400, raising=False)
+    monkeypatch.setattr(openalex_mod, "spent_credits", lambda: 400)
 
     бюджет = appmod._spend_report({"openalex": FakeOpenAlexSource()})["источники"]["openalex"]["бюджет"]
 

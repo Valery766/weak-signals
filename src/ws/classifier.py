@@ -23,8 +23,12 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import re
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import httpx
@@ -88,6 +92,58 @@ MAX_TOKENS = 2000
 # Qwen3.6-35B, 2,3 с у YandexGPT 5.1, 9,6 с у Qwen3 235B), а отказ этого шага
 # не фатален, поэтому ждать его три минуты незачем.
 TIMEOUT_S = float(os.getenv("WS_LLM_TIMEOUT_S") or 90)
+
+log = logging.getLogger(__name__)
+
+# Пакеты классификации независимы друг от друга, поэтому идут параллельно:
+# 5–6 пакетов подряд — это 6–12 секунд ответа жюри на шаге, где в это время
+# больше ничего не происходит. Потоков немного: у каталога квота на
+# одновременные сессии генерации, а воркеров стенда два.
+WORKERS = int(os.getenv("WS_CLASSIFY_WORKERS") or 3)
+# Повторы на пакет. До 21.09.2026 повторов не было вовсе: один сетевой сбой
+# оставлял 25 кандидатов без фильтра, и они уезжали в выдачу непроверенными.
+RETRIES = int(os.getenv("WS_CLASSIFY_RETRIES") or 2)
+RETRY_SLEEP_S = 1.0
+
+# Кэш вердиктов — один файл на сервис, а запросов на стенде два одновременно
+# (`WS_QUERY_WORKERS=2`). Замок на процесс плюс атомарная замена файла: без
+# них один запрос затирал вердикты другого (оплаченные токены на выброс), а
+# читатель мог попасть на середину записи и, поймав `JSONDecodeError`, молча
+# отбросить ВЕСЬ кэш классификации.
+_CACHE_LOCK = threading.Lock()
+
+
+def _read_cache(path: Path) -> dict[str, str]:
+    """Вердикты с диска; нечитаемый файл — пустой кэш (пересчитаем)."""
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return {}
+    return {str(k): str(v) for k, v in data.items()} if isinstance(data, dict) else {}
+
+
+def _merge_cache(path: Path, fresh: dict[str, str]) -> None:
+    """Дописать новые вердикты в файл, ничего не потеряв.
+
+    Под замком: перечитываем файл (там могли появиться вердикты соседнего
+    запроса), накладываем свои и заменяем файл целиком через временный —
+    `os.replace` атомарен, поэтому читатель видит либо старый файл, либо
+    новый, но никогда не половину.
+    """
+    if not fresh:
+        return
+    with _CACHE_LOCK:
+        merged = _read_cache(path)
+        merged.update(fresh)
+        tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp.write_text(json.dumps(merged, ensure_ascii=False))
+            tmp.replace(path)
+        except OSError as e:
+            log.warning("кэш классификации не записан: %s", e)
+            tmp.unlink(missing_ok=True)
+
 
 # Сколько подобластей направления показывается модели в промпте. Правило
 # относимости ниже сверяется ровно с этим списком: спорить с моделью можно
@@ -257,6 +313,9 @@ class Classifier:
         # видеть, как часто, а не узнавать об этом из кода.
         self.overruled = 0
         self.overruled_terms: list[str] = []
+        # Счётчики правит несколько потоков (пакеты идут параллельно):
+        # `self.calls += 1` — чтение, сложение и запись, а не одна операция.
+        self._counter_lock = threading.Lock()
 
     @property
     def available(self) -> bool:
@@ -306,13 +365,15 @@ class Classifier:
         url, payload = self._payload(system, terms)
         r = client.post(url, json=payload, timeout=self.timeout,
                         headers={"Authorization": f"Api-Key {self.api_key}"})
-        self.calls += 1
+        with self._counter_lock:
+            self.calls += 1
         r.raise_for_status()
         # Разбор ответа (включая снятие блока рассуждений Qwen) — общий с `ws.llm`.
         text, tokens_in, tokens_out, version = read_answer(transport_of(self.model), r.json())
-        self.tokens += tokens_in + tokens_out
-        if version:
-            self.version = version
+        with self._counter_lock:
+            self.tokens += tokens_in + tokens_out
+            if version:
+                self.version = version
 
         m = re.search(r"\[.*\]", text, re.S)
         if not m:
@@ -330,12 +391,8 @@ class Classifier:
     def classify(self, area: str, terms: list[str], cache_file: Path,
                  progress=None, topic_ru: str = "", search_terms: list[str] | None = None) -> dict[str, str]:
         cache_file.parent.mkdir(parents=True, exist_ok=True)
-        cache: dict[str, str] = {}
-        if cache_file.exists():
-            try:
-                cache = json.loads(cache_file.read_text())
-            except Exception:
-                cache = {}
+        with _CACHE_LOCK:
+            cache = _read_cache(cache_file)
 
         system = self._system(area, topic_ru, search_terms)
         # В ключ кэша входят отпечаток промпта и модель. Промпт — иначе после
@@ -350,18 +407,53 @@ class Classifier:
         todo = [t for t in terms if ckey(t) not in cache]
 
         if todo and self.available:
-            with httpx.Client() as c:
-                for i in range(0, len(todo), self.batch):
-                    chunk = todo[i:i + self.batch]
+            chunks = [todo[i:i + self.batch] for i in range(0, len(todo), self.batch)]
+            fresh: dict[str, str] = {}          # что добавилось в кэш этим запросом
+            done = 0
+            guard = threading.Lock()
+
+            def ask_chunk(chunk: list[str], c: httpx.Client) -> dict[str, str]:
+                """Один пакет с повторами на СЕТЕВОЙ сбой.
+
+                Повторы нужны потому, что отказ пакета стоит дорого: 25
+                кандидатов уезжают в выдачу вообще без фильтра «технология
+                или нет». До 21.09.2026 повтора не было ни одного, и один
+                429 оставлял без проверки четверть кандидатов.
+
+                Повторяется только сбой обращения (429, таймаут, 5xx).
+                Разобранный, но пустой ответ не повторяется: модель ответила,
+                и при `temperature=0` второй такой же запрос даст то же
+                самое — это были бы выброшенные токены и лишнее время.
+                """
+                for attempt in range(max(1, RETRIES)):
                     try:
-                        got = self._ask(system, chunk, c)
-                    except Exception as exc:
-                        if progress:
+                        return self._ask(system, chunk, c)
+                    except Exception as exc:    # noqa: BLE001 — сеть, 429, 5xx
+                        log.warning("классификация, пакет из %d, попытка %d: %s",
+                                    len(chunk), attempt + 1, exc)
+                        if attempt + 1 < RETRIES:
+                            time.sleep(RETRY_SLEEP_S * (attempt + 1))
+                        elif progress:
                             progress(f"    классификатор: ошибка пакета — {exc}")
-                        got = {}
+                return {}
+
+            def one(job) -> None:
+                nonlocal done
+                chunk, c = job
+                got = ask_chunk(chunk, c)
+                with guard:
+                    done += len(chunk)
                     if got:
                         for t in chunk:
-                            cache[ckey(t)] = got.get(t.lower(), "")
+                            verdict = got.get(t.lower(), "")
+                            # Термин, которого в ответе нет, — НЕ вердикт
+                            # «пусто»: пустая строка означала бы «фильтр не
+                            # сработал», кандидат уехал бы дальше без проверки,
+                            # и в кэше это осталось бы навсегда. Такой термин
+                            # просто не кэшируем — спросим в следующий раз.
+                            if verdict:
+                                cache[ckey(t)] = verdict
+                                fresh[ckey(t)] = verdict
                     else:
                         # Отказ пакета (429, таймаут, нечитаемый ответ) — не
                         # данные: в кэш он не идёт, иначе один сбой навсегда
@@ -370,8 +462,16 @@ class Classifier:
                         # кандидат едет дальше и попадёт под остальные правила.
                         self.failed_batches += 1
                     if progress:
-                        progress(f"    классификация: {min(i + self.batch, len(todo))}/{len(todo)}")
-            cache_file.write_text(json.dumps(cache, ensure_ascii=False))
+                        progress(f"    классификация: {min(done, len(todo))}/{len(todo)}")
+
+            with httpx.Client() as c:
+                if len(chunks) == 1 or WORKERS <= 1:
+                    for chunk in chunks:
+                        one((chunk, c))
+                else:
+                    with ThreadPoolExecutor(max_workers=min(WORKERS, len(chunks))) as ex:
+                        list(ex.map(one, [(chunk, c) for chunk in chunks]))
+            _merge_cache(cache_file, fresh)
 
         verdicts = {t: cache.get(ckey(t), "") for t in terms}
         return self._apply_relevance(area, verdicts, search_terms, progress)

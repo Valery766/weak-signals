@@ -20,22 +20,39 @@ services:
     volumes:
       - /srv/ws-data:/data
     restart: unless-stopped
+    # Потолки памяти. ВМ — 3 914 МБ на всё, и без потолков ядро при нехватке
+    # убивает самый жирный процесс, то есть uvicorn: lifespan-finally не
+    # отрабатывает, задание не досохраняется, ссылка жюри отдаёт 404
+    # (ревизия 2, п. 5). С потолком аварию переживает хотя бы база и Caddy, а
+    # задание закрывается при следующем старте (app._recover_stale_db_jobs).
+    # Цифры от замера на простое: api 156 МБ, worker 73 МБ, web 4,5 МБ,
+    # caddy 13 МБ, db 46 МБ. Потолки даны с многократным запасом.
+    mem_limit: 1920m
+    # 10 секунд по умолчанию не хватает: _shutdown() досохраняет до 22 заданий
+    # в базу, а на медленной базе это дольше (ревизия 2, п. 12).
+    stop_grace_period: 30s
 
   worker:
     volumes:
       - /srv/ws-data:/data
     restart: unless-stopped
+    mem_limit: 512m
+    stop_grace_period: 30s
 
   db:
     restart: unless-stopped
+    mem_limit: 512m
+    stop_grace_period: 30s
 
   web:
     ports: !reset []
     restart: unless-stopped
+    mem_limit: 128m
 
   caddy:
     image: caddy:2-alpine
     restart: unless-stopped
+    mem_limit: 128m
     ports:
       - "80:80"
       - "443:443"
@@ -43,6 +60,15 @@ services:
       - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
       - caddy_config:/config
+    # Проверка своя: зависший Caddy наружу выглядит как «стенда нет», а сторож
+    # без этого чинил только api (ревизия 2, п. 4). Порт 2019 — служебный
+    # интерфейс Caddy, наружу он не опубликован.
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:2019/config/ || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
     depends_on:
       - web
 

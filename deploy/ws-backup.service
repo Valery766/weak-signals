@@ -1,0 +1,17 @@
+# Суточная резервная копия базы стенда: pg_dump в /srv/ws-data/backups.
+# Ставится скриптом deploy/install-timers.sh, запускается ws-backup.timer.
+[Unit]
+Description=Слабые сигналы: резервная копия базы стенда
+After=docker.service
+Wants=docker.service
+
+[Service]
+Type=oneshot
+User=root
+WorkingDirectory=/srv/weak-signals
+ExecStart=/bin/bash /srv/weak-signals/tools/stand_backup.sh
+# База — 20 МБ, дамп занимает секунды; предел на случай зависшего pg_dump.
+TimeoutStartSec=600
+Nice=10
+
+# Секции [Install] нет намеренно: юнит запускается таймером и стоит disabled.

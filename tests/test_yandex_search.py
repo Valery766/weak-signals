@@ -80,6 +80,22 @@ def answer(xml: str = XML) -> dict:
     return {"rawData": base64.b64encode(xml.encode()).decode()}
 
 
+@pytest.fixture(autouse=True)
+def _fresh_budget():
+    """Бюджет обращений открываем перед каждым тестом.
+
+    С 21.09.2026 счётчик живёт не в объекте коннектора, а в контексте прогона
+    (`ws.sources.runctx`): коннектор в сервисе один на процесс, и «свой»
+    счётчик объекта на деле был общим на все запросы жюри. Поэтому чистым
+    объектом изоляция больше не достигается — нужен сброс, как в тестах
+    Google News.
+    """
+    import ws.sources.yandex_search as ys_mod
+    ys_mod.reset_budget()
+    yield
+    ys_mod.reset_budget()
+
+
 @pytest.fixture
 def source(tmp_path):
     """Источник с ключом-заглушкой и собственным каталогом кэша."""

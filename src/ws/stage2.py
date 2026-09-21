@@ -119,9 +119,11 @@ import logging
 import math
 import os
 import re
+import threading
 import time
 from collections import Counter
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import TimeoutError as FuturesTimeout
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -130,7 +132,7 @@ from .classifier import Classifier, OFFTOPIC, TECH
 from .features import FEATURE_RU, FeatureExtractor
 from .llm import LLM, CallLog, report_names_topic
 from .model import Stage1Model
-from .sources import health
+from .sources import health, runctx
 from .sources.base import (BLOG, CODE, COMPANY, DATA, ENCYCLOPEDIA, MODEL, NEWS, PATENT,
                            PREPRINT, PUBLICATION, REPORT, SourceDoc)
 
@@ -238,6 +240,29 @@ NEWSY = ("gnews", "news", "techcrunch", "yandex", "yc")
 # лишним подтверждениях. Синонимы при этом никуда не делись — их получают все
 # бесплатные источники, которые и дают три четверти подтверждений.
 EVIDENCE_NAME_ONLY = ("openalex", "arxiv")
+
+# --- бюджеты времени -------------------------------------------------------
+# Ответ жюри обязан быть ограничен сверху. Два потолка, оба мягкие: по их
+# истечении конвейер не падает, а отдаёт то, что успел, с честной отметкой.
+#
+# `PIPELINE_BUDGET_S` — общий бюджет прогона. После него признаки по
+# оставшимся кандидатам не считаются (кандидат уходит в исключённые с
+# названной причиной), подтверждения не ищутся, а карточки пишутся по тому,
+# что есть. 900 секунд выбраны так, чтобы вместе с бюджетом карточек
+# уложиться в `WS_QUERY_TIMEOUT_S=1200` стенда с запасом: медиана холодного
+# прогона 404 с, худший наблюдаемый нормальный — 471 с.
+#
+# `CARD_BUDGET_S` — бюджет шага карточек, отдельный: шаг стоит после общего
+# дедлайна и обязан отработать даже тогда, когда общий бюджет уже исчерпан.
+PIPELINE_BUDGET_S = float(os.getenv("WS_PIPELINE_BUDGET_S") or 900)
+CARD_BUDGET_S = float(os.getenv("WS_CARD_BUDGET_S") or 120)
+CARD_WORKERS = int(os.getenv("WS_CARD_WORKERS") or 6)
+# Признаки считаются пачками, а не одним списком: между пачками проверяется
+# общий бюджет. Пачка вдвое больше числа потоков — паузы источников всё равно
+# общие на процесс, поэтому дробление почти ничего не стоит, а проверка
+# бюджета становится частой.
+FEATURE_WORKERS = int(os.getenv("WS_FEATURE_WORKERS") or 6)
+
 MAX_CANDIDATES = int(os.getenv("WS_MAX_CANDIDATES", "40"))
 # Бюджет кандидатов, которым считаются признаки. 25 было мало: после проверки
 # названия и правил зрелости в ТОП оставалось 8–13 позиций вместо 15 по ТЗ.
@@ -1611,7 +1636,10 @@ def rubric_core_stats(sources: dict, names: list[str], feats_all: dict,
 
     uniq = sorted({c for cs in plan.values() for c in cs})
     with ThreadPoolExecutor(max_workers=max(1, min(workers, len(uniq)))) as ex:
-        counts = dict(ex.map(total, uniq))
+        # `runctx.bind` — чтобы обращения к источникам списывались со счёта
+        # ЭТОГО запроса: поток пула стартует с пустым контекстом и без
+        # обёртки тратил бы общий процессный бюджет (см. `ws.sources.runctx`).
+        counts = dict(ex.map(runctx.bind(total), uniq))
     out: dict[str, dict] = {}
     for n, cs in plan.items():
         best = max(cs, key=lambda c: counts.get(c, -1))
@@ -1944,7 +1972,7 @@ def harvest(sources: dict, terms: list[str], min_year: int, progress=None,
                 return key, []
 
         with ThreadPoolExecutor(max_workers=8) as ex:
-            for key, docs in ex.map(one, batch):
+            for key, docs in ex.map(runctx.bind(one), batch):
                 add(key, docs)
 
     # Событийный обход венчурной прессы — второй механизм сбора рядом с
@@ -1968,7 +1996,7 @@ def harvest(sources: dict, terms: list[str], min_year: int, progress=None,
     events_job = events_pool = None
     if press is not None and hasattr(press, "events"):
         events_pool = ThreadPoolExecutor(max_workers=1)
-        events_job = events_pool.submit(press.events,
+        events_job = events_pool.submit(runctx.bind(press.events),
                                         topic or (terms[0] if terms else ""),
                                         PRESS_EVENT_DOCS, wide)
 
@@ -2065,7 +2093,7 @@ def search_evidence(sources: dict, name: str, limit: int = 4,
     seen: set[str] = set()
     found: list[SourceDoc] = []
     with ThreadPoolExecutor(max_workers=min(len(jobs), 8) or 1) as ex:
-        for triples in ex.map(one, jobs):
+        for triples in ex.map(runctx.bind(one), jobs):
             for q, is_firm, d in triples:
                 tk = _title_key(d)
                 # Новость о компании засчитываем, только если в ней есть и слова
@@ -2082,28 +2110,49 @@ def search_evidence(sources: dict, name: str, limit: int = 4,
 
 def evidence_for(sources: dict, name: str, base: list[SourceDoc], limit: int = 4,
                  aliases: list[str] | None = None, companies: list[str] | None = None,
-                 use_cache: bool = True) -> list[SourceDoc]:
+                 use_cache: bool = True, progress=None,
+                 search: bool = True) -> list[SourceDoc]:
     """Документы-подтверждения кандидата: из общей выборки плюс прямой поиск.
 
     Результат прямого поиска кэшируется на сутки по ключу «название +
     синонимы + компании»: при повторе того же запроса подтверждения берутся
     с диска, а не из десяти сетевых вызовов. Документы-первоисточники (base)
     в кэш не попадают — они зависят от текущей выборки.
+
+    `search=False` — прямой поиск не делать: отдать только первоисточники
+    кандидата (и то, что уже лежит в кэше). Так шаг ведёт себя после
+    исчерпания общего бюджета прогона: в сеть не идём, но документы, из
+    которых кандидат извлечён, остаются при нём — иначе позиция выглядела бы
+    как «недостаточно подтверждений», и причина в выдаче была бы неверная.
+
+    `progress` — строка в лог прогона по каждому кандидату. Шаг идёт
+    ПАРАЛЛЕЛЬНО признакам и бывает длиннее их: в прогоне 20.09 по
+    промышленному ИИ между последней строкой «признаки: 40/40» и следующей
+    строкой прогресса прошло 739 секунд полной тишины — интерфейс жюри всё
+    это время выглядел зависшим. Тишины на шаге, который может занять больше
+    десяти минут, быть не должно.
     """
     key = json.dumps([name, sorted((aliases or [])[:2]), sorted((companies or [])[:2]), limit],
                      ensure_ascii=False)
     found: list[SourceDoc] | None = None
+    from_cache = False
     if use_cache:
         raw = EVIDENCE_CACHE.get(key)
         if raw is not None:
             try:
                 found = [SourceDoc(**d) for d in raw]
+                from_cache = True
             except TypeError:      # формат кэша поменялся — перезапросим
                 found = None
+    if found is None and not search:
+        found = []
     if found is None:
         found = search_evidence(sources, name, limit, aliases, companies)
         if use_cache:
             EVIDENCE_CACHE.set(key, [d.to_dict() for d in found])
+    if progress:
+        пометка = " (из кэша)" if from_cache else ("" if search else " — прямой поиск пропущен")
+        progress(f"«{name}»: найдено {len(found)}{пометка}")
 
     # Документы, из которых кандидат извлечён, идут первыми — это его
     # первоисточники; дубликаты найденного отсекаем уже здесь. Цитаты из
@@ -2492,7 +2541,7 @@ def exclusion_reason(name: str, pred, feats: dict, docs: list[SourceDoc],
     if news_year >= 2.0 and feats.get("wiki_exists_en") and wiki_age > 5:
         return (f"массовый продукт: сформированный рынок — статья в Википедии "
                 f"{int(wiki_age)} лет, новостей за год около "
-                f"{int(round(2.718281828 ** news_year - 1))}")
+                f"{int(round(math.expm1(news_year)))}")
 
     # 4. Зрелость по счётчикам — независимо от вероятности модели. Пороги
     # проверены по отдельности на 100 сигналах организаторов (снимают 0)
@@ -2502,7 +2551,7 @@ def exclusion_reason(name: str, pred, feats: dict, docs: list[SourceDoc],
     if (total_papers >= MATURE_OA_TOTAL and oa_older >= MATURE_OA_OLDER
             and oa_growth <= MATURE_OA_GROWTH):
         return (f"давно в науке и не растёт: публикаций около "
-                f"{int(round(2.718281828 ** total_papers - 1))}, "
+                f"{int(round(math.expm1(total_papers)))}, "
                 f"{int(round(oa_older * 100))} % упоминаний старше четырёх лет, "
                 f"рост за два года {oa_growth:+.1f}")
     if (feats.get("w_older_share", 0.0) >= MATURE_W_OLDER
@@ -2513,19 +2562,26 @@ def exclusion_reason(name: str, pred, feats: dict, docs: list[SourceDoc],
     if (feats.get("breadth", 0.0) >= MATURE_BREADTH and total_papers >= MATURE_BREADTH_OA
             and oa_growth <= MATURE_BREADTH_GROWTH):
         return (f"массовая технология: найдена в {int(feats.get('breadth', 0))} источниках, "
-                f"публикаций около {int(round(2.718281828 ** total_papers - 1))}, "
+                f"публикаций около {int(round(math.expm1(total_papers)))}, "
                 f"рост за два года {oa_growth:+.1f}")
 
     # Явно зрелые (низкая вероятность) исключаем с причиной; пограничные
     # оставляем в выдаче с честной уверенностью — жюри видит вероятность.
     if pred.label == 1 or pred.probability >= LOW_CONFIDENCE:
         return None
+    # Число публикаций во всех причинах и в строке фактов считается ОДНОЙ
+    # формулой `math.expm1`: признак `*_total` — это `log1p(N)`, значит обратное
+    # к нему — `expm1`. До 21.09.2026 в причине по Википедии стояло
+    # `2.718 ** total` без вычитания единицы и с грубым основанием, и число
+    # публикаций в ней расходилось с числом в соседней причине для того же
+    # кандидата (при total = 6: 407 против 403).
+    #
     # Правило по Википедии остаётся здесь: у организаторов статья старше
     # шести лет есть у пяти слабых сигналов из ста (swarm robotics — 22 года,
     # photonic computing — 21), поэтому жёстким оно стоило бы 4 их сигналов.
     if wiki_age >= 6 and total_papers >= 6:
         return (f"зрелая технология: статья в Википедии {int(wiki_age)} лет, "
-                f"публикаций около {int(round(2.718 ** total_papers))}")
+                f"публикаций около {int(round(math.expm1(total_papers)))}")
     if oa_older >= 0.5 and oa_growth <= 0:
         return "тренд прошёл пик: больше половины упоминаний старше четырёх лет, роста нет"
     if news_year >= 2.0 and total_papers < 1.5 and feats.get("github_total", 0) < 1.5:
@@ -2886,6 +2942,8 @@ def drop_nameless_cases(rows: list[dict]) -> int:
     n = 0
     for r in rows:
         card = r.get("card") or {}
+        if not card_is_written(r):
+            continue        # карточки нет — судить её кейс не о чем
         if not case_without_organization(card.get("case", ""), r.get("documents") or []):
             continue
         card["case"] = ""
@@ -2932,6 +2990,78 @@ CASE_ABSENT_NODOCS = ("Проверяемого кейса нет: органи�
                       "не названа.")
 
 
+# --- карточка, которую модель не написала ----------------------------------
+# ТЗ требует пять полей у каждой позиции ТОП. Если модель не ответила (429 на
+# всех попытках и на запасной модели, обрыв соединения, исчерпанный бюджет
+# времени шага), полей нет вовсе — и раньше карточка собиралась из пустых
+# строк. Жюри видело позицию без «Описания», «Потенциального преимущества» и
+# «Почему это слабый сигнал»: интерфейс на пустом тексте блок не рисует
+# (`web/src/components/CardBlocks.tsx`), и объяснения тоже не было, потому что
+# `card_warnings` оставался пуст. Позиция вдобавок получала понижение ранга
+# «кейс без организации-исполнителя» — причина в выдаче называлась неверная.
+#
+# Поэтому: пустая строка недопустима ни в одном из пяти полей. Позицию из ТОП
+# не выбрасываем и заменой не занимаемся (почему — см. комментарий к
+# `fill_missing_cases` ниже: запас включённых кандидатов мал, а отсутствие
+# карточки — не свойство сигнала, а сбой модели), но говорим об этом прямо.
+CARD_FIELDS = ("description", "advantage", "case", "explanation", "reports_assessment")
+CARD_NOT_WRITTEN = "карточка не сформирована: модель не ответила"
+CARD_NOT_WRITTEN_WARNING = (
+    "карточка не написана: модель не ответила на запрос (см. отметку о времени "
+    "и лог моделей); позиция отобрана методикой, но текстовых полей у неё нет")
+
+
+def blank_card(reason: str = "") -> dict:
+    """Карточка-заглушка: явный текст во всех пяти полях плюс предупреждение.
+
+    `reason` — уточнение причины для `card_warnings` (например, «истёк бюджет
+    времени шага карточек»). Само поле всегда одинаково: жюри читает одну и ту
+    же честную фразу, а подробности — в предупреждении.
+    """
+    card = {k: CARD_NOT_WRITTEN for k in CARD_FIELDS}
+    card["card_warnings"] = [CARD_NOT_WRITTEN_WARNING + (f"; {reason}" if reason else "")]
+    return card
+
+
+def card_is_written(row: dict) -> bool:
+    """Написана ли карточка позиции моделью (а не подставлена заглушкой)."""
+    return not bool(row.get("card_failed"))
+
+
+# Поля, которые обязаны содержать текст у КАЖДОЙ позиции ТОП. Двух полей из
+# пяти здесь нет, и это не недосмотр:
+#   * `case` заполняет `fill_missing_cases` — у него своя честная формулировка
+#     («организация-исполнитель в подтверждениях не названа») и своё понижение
+#     ранга, потому что отсутствие исполнителя — это факт о сигнале;
+#   * `reports_assessment` пуст законно, когда среди подтверждений нет ни
+#     одного аналитического отчёта, называющего технологию; `ws.llm.
+#     finalize_card` в этом случае уже пишет строку в `card_warnings`.
+CARD_REQUIRED = ("description", "advantage", "explanation")
+CARD_FIELD_EMPTY = "модель не заполнила это поле"
+CARD_FIELD_RU = {"description": "описание", "advantage": "потенциальное преимущество",
+                 "explanation": "почему это слабый сигнал"}
+
+
+def fill_empty_card_fields(row: dict) -> int:
+    """Пустое обязательное поле написанной карточки → явный текст и отметка.
+
+    Модель изредка отдаёт разбираемый JSON, в котором нужного поля нет или оно
+    пустое (а `ws.llm.clean_card` вдобавок вычищает поля, не подтверждённые
+    документами). Пустая строка в интерфейсе означает отсутствующий блок:
+    жюри видит карточку без обязательного раздела и без объяснения почему.
+    """
+    card = row.get("card") or {}
+    n = 0
+    for поле in CARD_REQUIRED:
+        if (card.get(поле) or "").strip():
+            continue
+        card[поле] = CARD_FIELD_EMPTY
+        card.setdefault("card_warnings", []).append(
+            f"поле «{CARD_FIELD_RU[поле]}» модель оставила пустым")
+        n += 1
+    return n
+
+
 def fill_missing_cases(rows: list[dict]) -> int:
     """Пустой кейс → явная строка о том, что исполнителя в источниках нет.
 
@@ -2943,7 +3073,10 @@ def fill_missing_cases(rows: list[dict]) -> int:
     n = 0
     for r in rows:
         card = r.get("card")
-        if card is None:
+        if card is None or not card_is_written(r):
+            # Карточки нет вовсе: в поле кейса стоит честная строка о том, что
+            # модель не ответила, и понижать позицию за «кейс без организации»
+            # нельзя — причина была бы названа неверная.
             continue
         if (card.get("case") or "").strip():
             continue
@@ -3637,7 +3770,7 @@ def facts_line(feats: dict) -> str:
                     ("techcrunch", "TechCrunch"), ("news", "новости RSS")):
         total = feats.get(f"{key}_total", 0)
         if total > 0:
-            n = int(round(2.718281828 ** total - 1))
+            n = int(round(math.expm1(total)))
             parts.append(f"{ru}: около {n} за 8 лет, рост за 2 года {feats.get(f'{key}_growth', 0):+.1f}, "
                          f"первое упоминание {int(feats.get(f'{key}_first_age', 0))} лет назад")
     if feats.get("wiki_exists_en"):
@@ -3645,6 +3778,61 @@ def facts_line(feats: dict) -> str:
     else:
         parts.append("статьи в Википедии нет")
     return "; ".join(parts) or "числовых данных мало"
+
+
+# Причина исключения кандидата, до которого конвейер не дошёл по времени.
+# Называется прямо: жюри должно отличать «мы проверили и сняли» от «мы не
+# успели проверить». Второе — не свойство технологии, а ограничение прогона.
+OVER_BUDGET_REASON = ("не проверено: истёк общий бюджет времени запроса, признаки "
+                      "по этому кандидату не считались")
+
+
+_FEATURE_LINE_RX = re.compile(r"^признаки: (\d+)/(\d+)( — .*)?$", re.S)
+
+
+def features_within(extractor: FeatureExtractor, names: list[str], progress,
+                    deadline: float | None = None,
+                    workers: int | None = None) -> tuple[dict[str, dict], list[str]]:
+    """Признаки по кандидатам с общим бюджетом времени.
+
+    Возвращает `(признаки, не посчитанные имена)`.
+
+    Зачем пачками. `extract_many` считает весь список одним пулом и возвращает
+    результат только целиком: если шаг затянулся (наблюдалось 1001 секунда на
+    одной области из шести), прервать его нечем и отдать частичный результат
+    тоже нечем. Пачками бюджет проверяется между ними, и всё, что посчитано до
+    исчерпания, остаётся в ответе. Дробление почти ничего не стоит по времени:
+    темп шага задают ОБЩИЕ на процесс паузы источников (TechCrunch — 0,35 с
+    между запросами, GitHub — 2,1 с), а не число потоков, поэтому простаивающий
+    в конце пачки поток всё равно стоял бы в той же очереди.
+
+    Строки прогресса перенумеровываются в сквозной счёт: жюри видит
+    «признаки: 34/56», а не счётчик внутри пачки. Если `extract_many` когда-
+    нибудь изменит формат строки, она уйдёт в лог как есть — счётчик
+    перестанет быть сквозным, но ничего не сломается.
+    """
+    out: dict[str, dict] = {}
+    if not names:
+        return out, []
+    workers = FEATURE_WORKERS if workers is None else int(workers)
+    step = max(1, workers * 2)
+    total = len(names)
+
+    def relay(base: int):
+        def say_chunk(message: str) -> None:
+            m = _FEATURE_LINE_RX.match(message or "")
+            if m:
+                progress(f"признаки: {base + int(m.group(1))}/{total}{m.group(3) or ''}")
+            else:
+                progress(message)
+        return say_chunk
+
+    for start in range(0, total, step):
+        if deadline is not None and time.time() >= deadline:
+            return out, names[start:]
+        chunk = names[start:start + step]
+        out.update(extractor.extract_many(chunk, workers=workers, progress=relay(start)))
+    return out, []
 
 
 def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
@@ -3661,6 +3849,11 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
     t0 = time.time()
     end_year = end_year or date.today().year
     say = progress or (lambda m: None)
+    # Общий дедлайн прогона: после него признаки и подтверждения не считаются,
+    # карточки пишутся по тому, что есть, а в ответе стоит честная отметка.
+    # Так ответ жюри ограничен сверху и остаётся ответом, а не «ошибкой по
+    # таймауту» от стенда (`WS_QUERY_TIMEOUT_S`).
+    deadline = t0 + PIPELINE_BUDGET_S if PIPELINE_BUDGET_S > 0 else float("inf")
 
     timings: dict[str, float] = {}
     say("Разбираю запрос")
@@ -3675,7 +3868,13 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
     # в этом прогоне. В /api/health счётчики копятся с запуска контейнера —
     # для отчёта о запросе нужна разница за прогон.
     sources_window = health.Window()
+    # Русские формулировки передаём готовыми, а не даём сбору вывести их
+    # самому: иначе он берёт их из общего на процесс кэша `ws.llm.ru_form`,
+    # который соседний запрос может вытеснить (см. `ws.llm.remember_ru`), и
+    # русские источники молча получают английские фразы. Заодно отчёт о
+    # прогоне показывает ровно тот список, по которому ходили.
     docs = harvest(sources, terms, end_year - 1, say, topic=q.get("topic_en") or "",
+                   terms_ru=list(q.get("terms_ru_wide") or []) or None,
                    terms_wide=list(q.get("terms_wide") or []))
     timings["сбор документов"] = round(time.time() - t0 - sum(timings.values()), 1)
     if not docs:
@@ -3793,10 +3992,30 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
 
     say("Собираю подтверждения и считаю признаки")
     names = [c["name_en"] for c in cands]
+    ev_done = 0
+    ev_lock = threading.Lock()
+    over_budget: list[str] = []          # признаки не посчитаны: истёк бюджет
+    no_evidence: list[str] = []          # прямой поиск подтверждений пропущен
+
+    def ev_say(message: str) -> None:
+        """Прогресс подтверждений: доля по кандидатам, а не по длине лога."""
+        nonlocal ev_done
+        with ev_lock:
+            ev_done += 1
+            n = ev_done
+        say(f"подтверждения: {n}/{len(cands)} — {message}")
+
     def ev(c):
         base = [docs[i] for i in c["docs"] if 0 <= i < len(docs)]
+        # Общий бюджет исчерпан — в сеть больше не идём, но первоисточники
+        # кандидата остаются при нём: без них позиция выглядела бы как
+        # «недостаточно подтверждений», то есть причина была бы неверная.
+        живой = time.time() < deadline
+        if not живой:
+            no_evidence.append(c["name_en"])
         return c["name_en"], evidence_for(sources, c["name_en"], base,
-                                          aliases=c.get("aliases"), companies=c.get("companies"))
+                                          aliases=c.get("aliases"), companies=c.get("companies"),
+                                          progress=ev_say, search=живой)
 
     # Признаки и подтверждения — независимые сетевые задачи; считаем их
     # одновременно, а не друг за другом.
@@ -3804,16 +4023,33 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
     with ThreadPoolExecutor(max_workers=1) as bg:
         def all_evidence():
             with ThreadPoolExecutor(max_workers=4) as pool:
-                return dict(pool.map(ev, cands))
+                return dict(pool.map(runctx.bind(ev), cands))
 
-        ev_future = bg.submit(all_evidence)
+        # Оба пула привязаны к прогону: иначе подтверждения (это больше
+        # половины обращений к источникам за запрос) списывались бы с
+        # общего процессного бюджета, а не со счёта своего запроса.
+        ev_future = bg.submit(runctx.bind(all_evidence))
         # Шесть потоков вместо четырёх: лимиты держат сами коннекторы
         # (GitHub — общий замок на 30 запросов/мин с токеном), а на тёплом
         # кэше потоки почти не ходят в сеть.
-        feats_all = extractor.extract_many(names, workers=6, progress=say)
+        feats_all, over_budget = features_within(extractor, names, say, deadline)
         evidence = ev_future.result()
 
     timings["признаки и подтверждения"] = round(time.time() - t0 - sum(timings.values()), 1)
+    if over_budget:
+        # Кандидаты без признаков не идут ни в ТОП, ни в модель: без признаков
+        # вероятность считалась бы по нулям, и правила зрелости назвали бы
+        # зрелым того, о ком мы ничего не узнали. Они — исключённые с честной
+        # причиной, и их видно поимённо.
+        skipped = set(over_budget)
+        noise.extend({"name_en": c["name_en"], "name_ru": c.get("name_ru") or c["name_en"],
+                      "probability": 0.0, "score": 0,
+                      "exclusion_reason": OVER_BUDGET_REASON}
+                     for c in cands if c["name_en"] in skipped)
+        cands = [c for c in cands if c["name_en"] not in skipped]
+        names = [c["name_en"] for c in cands]
+        say(f"Признаки не посчитаны у {len(skipped)} кандидатов: истёк общий бюджет "
+            f"времени запроса ({int(PIPELINE_BUDGET_S)} с) — они названы в исключённых")
 
     # Проверка названия идёт по ВСЕМУ пулу собранных документов, а не по восьми
     # подтверждениям кандидата: вопрос «устоявшееся ли это имя» решается
@@ -3928,19 +4164,82 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
         except Exception as e:
             log.warning("карточка «%s»: %s", r["name_en"], e)
             return r["name_en"], {}
-    with ThreadPoolExecutor(max_workers=6) as ex:
-        cards = dict(ex.map(card, top_rows))
+
+    # Общий бюджет шага. Худший случай ОДНОЙ карточки — два вызова (основной и
+    # повтор) по цепочке моделей: даже с укороченным таймаутом это минуты, а
+    # карточек пятнадцать в шесть потоков. Замер 21.09.2026
+    # (`~/weak-signals-data/overlap/cap/robots.log`): шесть обрывов соединения
+    # подряд — 5945 секунд на шаге вместо обычных 10–24. Поэтому шаг ограничен
+    # сверху: что не успело — честная заглушка, а не молчание и не пустые поля.
+    cards: dict[str, dict] = {}
+    late: list[str] = []
+    ex = ThreadPoolExecutor(max_workers=CARD_WORKERS)
+    try:
+        futures = {ex.submit(card, r): r["name_en"] for r in top_rows}
+        try:
+            for fut in as_completed(futures, timeout=CARD_BUDGET_S):
+                name, written = fut.result()
+                cards[name] = written
+        except FuturesTimeout:
+            # Карточки, которые успели дописаться, забираем ДО того, как
+            # объявить их ненаписанными: между последней выдачей `as_completed`
+            # и этой строкой поток мог закончить работу. Такая карточка
+            # `done()`, то есть в `late` не попадёт, но её текст никто не
+            # прочитал бы — и жюри увидело бы «карточка не сформирована» там,
+            # где модель на самом деле ответила.
+            for f, n in futures.items():
+                if not f.done() or n in cards:
+                    continue
+                try:
+                    name, written = f.result()
+                    cards[name] = written
+                except Exception as e:      # noqa: BLE001 — карточка не важнее ответа
+                    log.warning("карточка «%s» после бюджета: %s", n, e)
+            late = [n for f, n in futures.items() if not f.done()]
+            log.warning("шаг карточек: бюджет %.0f с исчерпан, не готово %d из %d",
+                        CARD_BUDGET_S, len(late), len(top_rows))
+            say(f"Бюджет шага карточек исчерпан: не написано {len(late)} из {len(top_rows)}")
+        finally:
+            for f in futures:
+                f.cancel()
+    finally:
+        # Не ждём брошенные карточки: их вызовы ограничены своим таймаутом и
+        # завершатся сами, а ответ жюри задерживать нельзя.
+        ex.shutdown(wait=False)
+
+    no_card = 0
+    empty_fields = 0
     for r in top_rows:
         c = cards.get(r["name_en"]) or {}
-        r["card"] = {k: c.get(k, "") for k in ("description", "advantage", "case", "explanation",
-                                               "reports_assessment")}
+        # Отметку «автоперевод» ставим ДО карточки и независимо от неё: это
+        # свойство документа (язык), а не текста карточки. Раньше ключ
+        # появлялся только внутри `zip` с переводами сводок, и при отказе
+        # модели пометки, которой требует ТЗ, не было вовсе.
+        for d in r["documents"]:
+            d["auto_translated"] = d.get("language") != "ru"
+        r["report_sources"] = sum(1 for d in r["documents"] if d.get("source_type") == REPORT)
+        if not c:
+            # Пустая строка недопустима ни в одном из пяти полей: ставим явный
+            # текст и предупреждение, а понижение «кейс без организации» к этой
+            # позиции не применяем (см. `blank_card`).
+            r["card_failed"] = True
+            r["card"] = blank_card("истёк бюджет времени шага карточек"
+                                   if r["name_en"] in late else "модель не ответила")
+            no_card += 1
+            continue
+        r["card"] = {k: c.get(k, "") for k in CARD_FIELDS}
         # Что система сама считает неподтверждённым в тексте карточки: пусть это
         # видит и жюри, а не только лог.
         r["card"]["card_warnings"] = list(c.get("card_warnings") or [])
-        r["report_sources"] = sum(1 for d in r["documents"] if d.get("source_type") == REPORT)
+        empty_fields += fill_empty_card_fields(r)
         for d, s in zip(r["documents"], c.get("sources_ru") or []):
             d["summary_ru"] = s
-            d["auto_translated"] = d.get("language") != "ru"
+    if empty_fields:
+        say(f"Пустых обязательных полей в карточках: {empty_fields} — "
+            f"заполнены явной строкой «{CARD_FIELD_EMPTY}»")
+    if no_card:
+        say(f"Карточек не написано: {no_card} из {len(top_rows)} — "
+            f"поля заполнены явной строкой «{CARD_NOT_WRITTEN}»")
 
     # Кейс без организации-исполнителя чистим уже по написанной карточке и
     # понижаем позицию: ранг обязан отражать то, что в карточке осталось.
@@ -3988,6 +4287,31 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
         "seconds": round(time.time() - t0, 1),
         "classifier": classifier,
     }
+    # Провалы шага извлечения. Документ, не дошедший до извлечения, — это
+    # потенциально не найденный сигнал, и терять его молча нельзя: рекурсия
+    # деления пакета останавливается на трёх документах и возвращает пустой
+    # список, поэтому без этой строки в отчёте следов не остаётся вовсе.
+    extract_stats = dict(getattr(llm, "extract_stats", {}) or {})
+    if extract_stats.get("документов потеряно"):
+        stats["извлечение"] = extract_stats
+    # Отметка о бюджете времени: ответ ограничен сверху, и жюри должно видеть,
+    # что именно в нём урезано, а не гадать.
+    limits: dict[str, object] = {}
+    if over_budget:
+        limits["признаков не посчитано"] = len(over_budget)
+    # Кандидаты, оставшиеся с одними первоисточниками: прямой поиск
+    # подтверждений по ним не делался.
+    без_поиска = [n for n in no_evidence if n not in set(over_budget)]
+    if без_поиска:
+        limits["подтверждений не искали"] = len(без_поиска)
+    if no_card:
+        limits["карточек не написано"] = no_card
+    if limits:
+        limits["бюджет_конвейера_с"] = int(PIPELINE_BUDGET_S)
+        limits["бюджет_карточек_с"] = int(CARD_BUDGET_S)
+        limits["пояснение"] = ("ответ ограничен по времени: часть шагов не выполнена, "
+                               "всё невыполненное названо поимённо")
+        stats["ограничение_времени"] = limits
     model_log = [{"step": c.step, "model": c.model, "tokens_in": c.tokens_in,
                   "tokens_out": c.tokens_out, "latency_ms": c.latency_ms} for c in llm.calls]
     # Если источник молчал или отвечал через раз, это должно быть видно в ответе,

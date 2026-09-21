@@ -212,7 +212,10 @@ def test_zero_series_is_not_written_to_cache(client, monkeypatch, tmp_path):
     src = OpenAlexSource(client=client)
     monkeypatch.setattr(src.cache, "dir", tmp_path)
 
-    assert src.year_counts("agentic payments", YEARS) == {}
+    # None, а не {}: «источник не ответил» с 21.09.2026 отличается от
+    # «источник ответил, публикаций нет» — иначе признаки получают нули и
+    # отказ становится неотличим от пустого ряда (ревизия 1, п. 4).
+    assert src.year_counts("agentic payments", YEARS) is None
     assert src.bag_total("agentic payments", YEARS) == 0
     assert src.search("agentic payments") == []
     assert not list(tmp_path.iterdir()), "в кэш попали данные отказавшего источника"
@@ -313,7 +316,8 @@ def test_network_failure_without_a_key_is_not_called_a_budget_problem(monkeypatc
     src = arxiv_mod.ArxivSource()
     monkeypatch.setattr(src.cache, "get", lambda k: None)
 
-    assert src._openalex_years("agentic payments", [2026]) == {}
+    # None — ряда выяснить не вышло; нулями его подменять нельзя.
+    assert src._openalex_years("agentic payments", [2026]) is None
     assert not openalex.key_exhausted(), "оба запроса отказали — вины ключа не доказано"
 
 

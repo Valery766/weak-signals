@@ -52,13 +52,31 @@ ENDPOINT_OPENAI = "https://llm.api.cloud.yandex.net/v1/chat/completions"
 TRANSPORT_YANDEX = "yandex"
 TRANSPORT_OPENAI = "openai"
 
-# Таймаут одного вызова. Qwen3 235B на карточке отвечает 20–40 секунд,
-# поэтому прежних 120 секунд мало с запасом на повтор.
-TIMEOUT_S = float(os.getenv("WS_LLM_TIMEOUT_S") or 180)
+# Таймаут одного вызова. Qwen3 235B на карточке отвечает 20–40 секунд, то есть
+# 60 секунд — это уже двойной запас на медленный ответ.
+#
+# Почему не 180, как было до 21.09.2026. Худший случай ОДНОГО вызова считается
+# как «модели в цепочке × (попытки × таймаут + паузы)»: при 180 с и трёх
+# попытках это 2 × (3 × 180 + 2 + 4) = 1092 с, а у карточки вызова два
+# (основной и повтор) — 2184 с на одну карточку. Замер это подтвердил:
+# `~/weak-signals-data/overlap/cap/robots.log` — шесть обрывов соединения на
+# шаге карточек и 5945 секунд вместо обычных 10–24. При 60 с и двух попытках
+# тот же худший случай — 2 × (2 × 60 + 2) = 244 с, то есть ответ жюри
+# ограничен сверху. Медленный ответ при этом не теряется: 60 с втрое больше
+# наблюдаемого максимума.
+TIMEOUT_S = float(os.getenv("WS_LLM_TIMEOUT_S") or 60)
 # Пауза между попытками (attempt+1 умножается на неё). Вынесена в модуль,
 # чтобы тесты не ждали сеть по-настоящему.
 RETRY_SLEEP_S = 2.0
-RETRIES = 3
+RETRIES = int(os.getenv("WS_LLM_RETRIES") or 2)
+
+# Потоков на шаге извлечения технологий. Восемь вместо прежних четырёх:
+# пакетов при нынешнем пуле документов 33, и четыре потока дают девять волн
+# вместо пяти — это 20–30 секунд ответа жюри. Верхняя граница — квота каталога
+# на одновременные сессии генерации (10) при двух воркерах стенда: восемь
+# потоков одного запроса уже у края, поэтому число вынесено в переменную
+# окружения, а не зашито.
+EXTRACT_WORKERS = int(os.getenv("WS_EXTRACT_WORKERS") or 8)
 
 AREAS = ["Edge", "Защита ИИ", "Индустриальный ИИ", "Инфраструктура ИИ", "Роботы", "Финтех"]
 
@@ -255,12 +273,24 @@ def cache_read(key: str) -> dict | None:
     return data if isinstance(data, dict) and isinstance(data.get("text"), str) else None
 
 
+def cache_drop(key: str) -> None:
+    """Убрать запись кэша: ответ оказался негодным (см. `complete`)."""
+    try:
+        (CACHE_DIR / f"{key}.json").unlink(missing_ok=True)
+    except OSError as e:
+        log.warning("кэш LLM не очищен: %s", e)
+
+
 def cache_write(key: str, value: dict) -> None:
     try:
         CACHE_DIR.mkdir(parents=True, exist_ok=True)
         # Пишем через временный файл: карточки идут в шесть потоков, читатель
-        # не должен наткнуться на половину JSON.
-        tmp = CACHE_DIR / f"{key}.{os.getpid()}.tmp"
+        # не должен наткнуться на половину JSON. Имя временного файла — по
+        # ПОТОКУ, а не по процессу: два потока одного процесса с одинаковым
+        # ключом (одна и та же технология в двух заданиях) делили бы один
+        # `key.PID.tmp`, и второй обрезал бы файл ровно тогда, когда первый
+        # уже делает `replace`, — в кэш попадала бы половина JSON.
+        tmp = CACHE_DIR / f"{key}.{os.getpid()}.{threading.get_ident()}.tmp"
         tmp.write_text(json.dumps(value, ensure_ascii=False))
         tmp.replace(CACHE_DIR / f"{key}.json")
     except OSError as e:
@@ -284,6 +314,74 @@ def strip_thinking(text: str) -> str:
     if "<think>" in out.lower():
         out = _THINK_OPEN_RX.sub("", out)
     return out.strip()
+
+
+# --- разбор JSON-ответа ---------------------------------------------------
+# Вынесено из `complete_json` в модуль, потому что этим же разбором проверяется
+# ответ ДО записи в кэш (`LLM.complete`) и уборка негодных записей
+# (`purge_unparsable_cache`). Правило одно и живёт в одном месте.
+
+
+def json_of(text: str):
+    """Текст ответа → разобранный JSON. `ValueError`, если JSON не виден.
+
+    Модель кладёт JSON внутрь текста (иногда с пояснением вокруг), поэтому
+    берём первую скобочную группу. Неразрывный пробел ломает `json.loads`,
+    поэтому заменяется.
+    """
+    m = re.search(r"[\[{].*[\]}]", text or "", re.S)
+    if not m:
+        raise ValueError("ответ не содержит JSON")
+    return json.loads(m.group(0).replace("\u00a0", " "))
+
+
+def is_json_answer(text: str) -> bool:
+    """Разбирается ли ответ как JSON. Отказ модели («Я не могу обсуждать эту
+    тему…»), обрыв по лимиту токенов и проза вокруг дают False."""
+    try:
+        json_of(text)
+    except (ValueError, TypeError):
+        return False
+    return True
+
+
+def purge_unparsable_cache(step_prefix: str = "", dry_run: bool = False) -> list[str]:
+    """Убрать из дискового кэша ответы, которые не разбираются как JSON.
+
+    Зачем. До 21.09.2026 `complete` писала в кэш ЛЮБОЙ ответ, прошедший
+    HTTP-проверку, — в том числе отказ модели. Такая запись живёт 30 суток и
+    делает сбой вечным: на шаге извлечения это молча теряло до трёх документов
+    на каждый отказавший пакет, а на разборе запроса сделало бы формулировку
+    запроса мёртвой до истечения TTL. Запись предотвращена (см. `complete`),
+    но записи, уже лежащие на диске, надо убрать — и на рабочей машине, и на
+    стенде.
+
+    `step_prefix` — ограничить уборку одним шагом («извлечение технологий»).
+    `dry_run` — только посчитать. Возвращает имена убранных файлов.
+    """
+    removed: list[str] = []
+    if not CACHE_DIR.exists():
+        return removed
+    for path in sorted(CACHE_DIR.glob("*.json")):
+        try:
+            value = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        if not isinstance(value, dict) or not isinstance(value.get("text"), str):
+            continue
+        if step_prefix and not str(value.get("step") or "").startswith(step_prefix):
+            continue
+        # Проверка ровно та же, что у `complete`: уборка не должна убирать
+        # записи, которые сервис считает годными.
+        if is_json_answer(value["text"]):
+            continue
+        removed.append(path.name)
+        if not dry_run:
+            try:
+                path.unlink(missing_ok=True)
+            except OSError as e:      # noqa: PERF203 — сообщить и идти дальше
+                log.warning("кэш LLM: %s не удалён (%s)", path.name, e)
+    return removed
 
 
 def read_answer(transport: str, data: dict) -> tuple[str, int, int, str]:
@@ -1338,14 +1436,27 @@ _ru_lock = threading.Lock()
 
 
 def remember_ru(term: str, ru: str) -> None:
-    """Запомнить русскую формулировку фразы (пустую — не запоминаем)."""
+    """Запомнить русскую формулировку фразы (пустую — не запоминаем).
+
+    При переполнении вытесняем САМЫЕ СТАРЫЕ записи, а не чистим словарь
+    целиком. Прежний `clear()` на пороге стирал формулировки ИДУЩЕГО запроса:
+    при двух воркерах запрос B, дойдя до порога на шаге «поисковые термины»,
+    оставлял запрос A, ещё не дошедший до сбора документов, без русских фраз —
+    Яндекс.Поиск и русские ленты получали английские, отечественный материал
+    в пул не попадал, и в логе об этом не было ни слова. При ~60–70 фразах на
+    запрос порог достигается примерно каждые 30 запросов, то есть за две
+    недели экспертизы — не раз.
+    """
     key, value = _key(term), clean_phrase(ru)
     if not key or not value or not has_cyrillic(value):
         return
     with _ru_lock:
-        if len(_ru_forms) >= RU_FORMS_MAX:
-            _ru_forms.clear()
+        # Обновление формулировки не делает её «свежей» по порядку вставки,
+        # поэтому сначала убираем старую позицию ключа.
+        _ru_forms.pop(key, None)
         _ru_forms[key] = value
+        while len(_ru_forms) > RU_FORMS_MAX:
+            _ru_forms.pop(next(iter(_ru_forms)))
 
 
 def ru_form(term: str) -> str:
@@ -1455,6 +1566,14 @@ class LLM:
     model_versions: dict[str, str] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
+        # Счётчик провалов шага извлечения: сколько пакетов документов модель
+        # не разобрала и сколько документов из-за этого не участвовали в
+        # извлечении кандидатов. Раньше это терялось молча (рекурсия деления
+        # пакета останавливается на трёх документах и возвращает пустой
+        # список) — а документ, не дошедший до извлечения, это потенциально
+        # не найденный сигнал. Отчёт о прогоне обязан это показывать.
+        self.extract_stats: dict[str, int] = {"пакетов": 0, "не разобрано пакетов": 0,
+                                              "документов потеряно": 0}
         pinned = bool(self.model)
         if not self.model:
             self.model = base_model()
@@ -1514,13 +1633,33 @@ class LLM:
         return ENDPOINT_OPENAI, body
 
     def complete(self, step: str, system: str, user: str, max_tokens: int = 3000,
-                 temperature: float = 0.0, use_cache: bool = True) -> str:
+                 temperature: float = 0.0, use_cache: bool = True,
+                 valid=None) -> str:
+        """Один вызов модели с кэшем, повторами и переходом на запасную модель.
+
+        `valid` — проверка полезности ответа (`текст → bool`). Нужна, чтобы
+        НЕГОДНЫЙ ответ не попадал в кэш и не брался из него: ответ, прошедший
+        HTTP-проверку, но не разбираемый как JSON (отказ модели «Я не могу
+        обсуждать эту тему…», обрыв по лимиту токенов, проза вокруг), — это
+        не данные. Пролежав в кэше 30 суток, он делает сбой вечным, а на шаге
+        извлечения ещё и молча теряет до трёх документов на каждый такой
+        пакет. Поэтому: негодный ответ не пишется в кэш, негодная запись,
+        найденная в кэше, удаляется, и повтор идёт СРАЗУ на запасную модель —
+        при `temperature=0` та же модель на тот же текст ответит так же,
+        и повторять её бессмысленно.
+        """
         model = self.model_for(step)
         t0 = time.time()
         cached = use_cache and cache_enabled()
         key = cache_key(model, step, system, user, max_tokens, temperature) if cached else ""
         if cached:
             hit = cache_read(key)
+            if hit is not None and valid is not None and not valid(hit["text"]):
+                # Запись прошлых версий сервиса (до проверки перед записью)
+                # или порченый файл: убираем и спрашиваем модель заново.
+                log.warning("шаг «%s»: в кэше негодный ответ — убираю запись", step)
+                cache_drop(key)
+                hit = None
             if hit is not None:
                 # Лог модели остаётся честным: видно, что ответ взят из кэша,
                 # и что токены за него не списаны.
@@ -1539,6 +1678,7 @@ class LLM:
         if self.fallback and model_id(self.fallback) != model_id(model):
             chain.append(self.fallback)
         last: Exception | None = None
+        junk = ""                    # последний ответ, не прошедший `valid`
         for n, current in enumerate(chain):
             if n:
                 log.warning("шаг «%s»: модель %s не ответила (%s) — перехожу на запасную %s",
@@ -1553,10 +1693,18 @@ class LLM:
                     text, tin, tout, version = read_answer(transport_of(current), r.json())
                     if version:
                         self.model_versions[model_id(current)] = version
+                    # Вызов состоялся и токены списаны — в логе он обязан быть
+                    # даже тогда, когда ответ оказался негодным.
                     self.calls.append(CallLog(
                         step=step, model=display_name(current, version),
                         tokens_in=tin, tokens_out=tout,
                         latency_ms=int((time.time() - t0) * 1000)))
+                    if valid is not None and not valid(text):
+                        junk = text
+                        last = ValueError("ответ не разбирается")
+                        log.warning("LLM «%s» (%s): ответ не разбирается (%s) — в кэш не кладу",
+                                    step, model_id(current), strip_thinking(text)[:80])
+                        break        # та же модель при temperature=0 ответит так же
                     if cached:
                         # Ключ — по той модели, которая реально ответила: иначе
                         # ответ запасной модели закрыл бы кэш основной навсегда.
@@ -1571,16 +1719,26 @@ class LLM:
                                 step, model_id(current), attempt + 1, e)
                     if attempt + 1 < RETRIES:
                         time.sleep(RETRY_SLEEP_S * (attempt + 1))
+        if junk:
+            # Все модели цепочки ответили негодным: отдаём последний текст —
+            # вызывающий (`complete_json`) сообщит, что именно пришло. В кэш
+            # он не попал, поэтому повтор запроса спросит модель заново.
+            return junk
         raise RuntimeError(f"LLM недоступна на шаге «{step}»: {last}")
 
     def complete_json(self, step: str, system: str, user: str, max_tokens: int = 3000,
                       use_cache: bool = True):
-        text = self.complete(step, system, user, max_tokens, use_cache=use_cache)
-        m = re.search(r"[\[{].*[\]}]", text, re.S)
-        if not m:
-            raise ValueError(f"LLM не вернула JSON на шаге «{step}»: {text[:200]}")
-        cleaned = m.group(0).replace("\u00a0", " ")   # неразрывный пробел ломает json.loads
-        return json.loads(cleaned)
+        """Ответ модели, разобранный как JSON.
+
+        Проверка разбора передаётся в `complete`: негодный ответ не должен ни
+        попасть в кэш, ни быть взятым из него (см. `complete`).
+        """
+        text = self.complete(step, system, user, max_tokens, use_cache=use_cache,
+                             valid=is_json_answer)
+        try:
+            return json_of(text)
+        except ValueError as e:
+            raise ValueError(f"LLM не вернула JSON на шаге «{step}»: {text[:200]}") from e
 
     # --- 1. разбор запроса --------------------------------------------------
     PARSE_SYSTEM = """Ты аналитик технологического скаутинга. Пользователь вводит
@@ -1853,17 +2011,42 @@ infrastructure, market, industry, innovation, trends, management, tools);
             note = "все фразы модели оказались рубриками — ищем по ним"
         pool = _unique(narrow[:TERM_CANDIDATES] + list(seeds))[:PROBE_LIMIT]
 
-        # 3. Проверка по индексам: в поиск идут только найденные фразы.
-        if probe is not None or probe_enabled():
-            if probe is None:
-                reset_web_probe()
-            checked = verify_terms(pool, probe)
-            verified = [r["term"] for r in checked if r["hits"] > 0]
-            missing = [r["term"] for r in checked if not r["hits"]]
-            status = "фразы проверены по индексам"
-        else:
-            checked, verified, missing = [], list(pool), []
-            status = "проверка по индексам выключена (WS_TERMS_PROBE=0)"
+        # 3. Проверка по индексам (сеть) и первый заход широкого списка
+        # (модель) — две независимые задачи, и идут они одновременно.
+        #
+        # Почему они независимы. Широкий список строится от «уже взятого», а
+        # «уже взятое» после проверки — это тот же `pool`, только переставленный:
+        # подтверждённые фразы встают вперёд, но СОСТАВ не меняется (в `chosen`
+        # и в хвост неподтверждённых попадают фразы из того же пула). Модели в
+        # промпте важен состав, а не порядок, — значит, первый заход можно
+        # начинать, не дожидаясь индексов. Это 8–20 секунд ответа жюри на шаге,
+        # который целиком состоит из ожидания сети и модели.
+        from concurrent.futures import ThreadPoolExecutor
+
+        topic_ru_text = data.get("topic_ru") or text
+        topic_en_text = str(data.get("topic_en") or "")
+
+        def wide_round_one() -> list[str]:
+            """Первый заход широкого списка — от пула кандидатов."""
+            try:
+                return self.wide_terms(topic_ru_text, topic_en_text, text, list(pool), rounds=1)
+            except Exception as e:      # noqa: BLE001 — широкий список необязателен
+                log.warning("широкий список фраз, первый заход, не удался (%s)", e)
+                return list(pool)
+
+        with ThreadPoolExecutor(max_workers=2) as ex:
+            wide_future = ex.submit(wide_round_one)
+            if probe is not None or probe_enabled():
+                if probe is None:
+                    reset_web_probe()
+                checked = verify_terms(pool, probe)
+                verified = [r["term"] for r in checked if r["hits"] > 0]
+                missing = [r["term"] for r in checked if not r["hits"]]
+                status = "фразы проверены по индексам"
+            else:
+                checked, verified, missing = [], list(pool), []
+                status = "проверка по индексам выключена (WS_TERMS_PROBE=0)"
+            wide_first = wide_future.result()
         if note:
             status = f"{note}; {status}"
 
@@ -1911,32 +2094,33 @@ infrastructure, market, industry, innovation, trends, management, tools);
 
         data["terms_en"] = chosen
 
-        # 6. Широкий список — для бесплатных индексов. Берём всё, что уже
-        # набрано (выбранные фразы, затем остальные кандидаты и заготовки), и
-        # добиваем заходами к модели за соседними подобластями. Рубрики
-        # отсеиваем тем же фильтром: рубрика стоит запрос и приносит обзоры
-        # рынка, а не решения.
-        wide_seed = _unique(chosen + [t for t in pool if _key(t) not in {_key(c) for c in chosen}])
-        try:
-            wide = self.wide_terms(data.get("topic_ru") or text,
-                                   str(data.get("topic_en") or ""), text, wide_seed)
-        except Exception as e:      # noqa: BLE001 — широкий список необязателен
-            log.warning("широкий список фраз не собран (%s): ищем по узкому", e)
-            wide = wide_seed
-        wide = [t for t in wide if not is_rubric(t, topic_words, categories=True)]
+        # 6 и 7. Остальные заходы широкого списка и пресс-формулировки — тоже
+        # одновременно. Широкий список добирает СОСЕДНИЕ ПОДОБЛАСТИ и каждым
+        # заходом видит всё, что набрано (иначе заходы кружат вокруг одного и
+        # того же), а пресс-шаг спрашивает ДРУГОЕ: какими словами об области
+        # пишут издания. Ему хватает того, что набрано к этому моменту:
+        # выбранные фразы плюс первый заход. Единственная плата — пресс-шаг
+        # видит на один заход меньше «уже взятого», то есть может повторить
+        # одну-две фразы; повторы снимает `_unique` ниже.
+        seed_for_both = _unique(chosen + wide_first)
 
-        # 7. Пресс-формулировки — тот же широкий список, но спрошенный иначе:
-        # не «какие ещё подобласти есть», а «какими словами об этой области
-        # пишут издания». Тематические фразы и пресс-фразы находят разные
-        # документы (замер 21.09.2026 — см. комментарий к PRESS_TERMS), и в
-        # широком списке нужны обе породы.
-        try:
-            press = self.press_terms(data.get("topic_ru") or text,
-                                     str(data.get("topic_en") or ""), text,
-                                     taken=chosen + wide)
-        except Exception as e:      # noqa: BLE001 — шаг необязательный
-            log.warning("пресс-формулировки не собраны (%s): ищем по тематическим фразам", e)
-            press = []
+        def press_step() -> list[str]:
+            try:
+                return self.press_terms(topic_ru_text, topic_en_text, text, taken=seed_for_both)
+            except Exception as e:  # noqa: BLE001 — шаг необязательный
+                log.warning("пресс-формулировки не собраны (%s): ищем по тематическим фразам", e)
+                return []
+
+        with ThreadPoolExecutor(max_workers=2) as ex:
+            press_future = ex.submit(press_step)
+            try:
+                wide = self.wide_terms(topic_ru_text, topic_en_text, text, seed_for_both,
+                                       rounds=max(0, WIDE_ROUNDS - 1))
+            except Exception as e:  # noqa: BLE001 — широкий список необязателен
+                log.warning("широкий список фраз не собран (%s): ищем по узкому", e)
+                wide = seed_for_both
+            press = press_future.result()
+        wide = [t for t in wide if not is_rubric(t, topic_words, categories=True)]
         press = [t for t in press if not is_rubric(t, topic_words, categories=True)]
 
         # Узкие фразы обязаны остаться в широком списке и стоять первыми:
@@ -1947,11 +2131,27 @@ infrastructure, market, industry, innovation, trends, management, tools);
         data["terms_wide"] = _unique(chosen + press + wide)[:WIDE_TERMS]
         data["terms_press"] = [t for t in press if _key(t) in {_key(w) for w in data["terms_wide"]}]
 
-        # Русские формулировки выбранных фраз. Отдельным полем, а не внутри
-        # terms_en: английский список читают классификатор и отчёт о прогоне,
-        # и подмешивать в него русские строки нельзя. Сбор документов берёт
-        # их сам (`ws.stage2.harvest`), когда идёт в русские источники.
+        # Русские формулировки. Отдельным полем, а не внутри terms_en:
+        # английский список читают классификатор и отчёт о прогоне, и
+        # подмешивать в него русские строки нельзя.
+        #
+        # Списка два, потому что русских источника два и спрашиваются они
+        # по-разному (`ws.stage2.harvest`): платный Яндекс.Поиск получает
+        # ровно по одному запросу на фразу и берёт НАЧАЛО списка, бесплатные
+        # RSS-ленты получают оба языка на весь широкий список. `terms_ru` —
+        # формулировки узкого списка (он же идёт в платные и ограниченные
+        # источники), `terms_ru_wide` — всё, по чему реально ходят русские
+        # ленты, в том же порядке, в каком сбор строит свой широкий список.
+        #
+        # Почему они считаются ЗДЕСЬ, а не выводятся в сборе. До 21.09.2026
+        # `harvest` не получал готовых формулировок и выводил их сам через
+        # общий на процесс кэш `ru_form`. Кэш переполняется примерно каждые
+        # 30 запросов, и соседний запрос мог стереть формулировки идущего
+        # (см. `remember_ru`): русские источники молча получали английские
+        # фразы. Плюс отчёт о прогоне показывал узкий список там, где сбор
+        # ходил по широкому, — жюри видело не то, что было на самом деле.
         data["terms_ru"] = ru_forms(chosen)
+        data["terms_ru_wide"] = ru_forms([str(data.get("topic_en") or "")] + data["terms_wide"])
         data["seed_terms_used"] = bool(seeds)
         data["terms_probe"] = {
             "источник фраз": source,
@@ -1962,6 +2162,7 @@ infrastructure, market, industry, innovation, trends, management, tools);
             "в поиске без подтверждения": [t for t in chosen if _key(t) in {_key(m) for m in missing}],
             "сняты как рубрики": rubric,
             "русские формулировки": data["terms_ru"],
+            "русские формулировки (широкий список)": data["terms_ru_wide"],
             "широкий список": data["terms_wide"],
             "пресс-формулировки": data["terms_press"],
             "статус": status,
@@ -2003,14 +2204,22 @@ infrastructure, market, industry, innovation, trends, management, tools);
   "aliases": ["...", "..."], "companies": ["..."]}}, ...]"""
 
     def extract_technologies(self, topic: str, docs: list[dict], batch: int = 20,
-                             workers: int = 4) -> list[dict]:
+                             workers: int = EXTRACT_WORKERS) -> list[dict]:
         """docs: [{title, snippet}] — возвращает [{name_en, name_ru, docs:[индексы]}].
 
         Пакеты независимы, поэтому уходят в модель параллельно: десять пакетов
         по восемь секунд превращаются в двадцать секунд вместо восьмидесяти.
+        При нынешнем пуле (~650 документов) пакетов 33, и восемь потоков дают
+        пять волн вместо девяти — это 20–30 секунд ответа жюри.
+
+        Потоков не больше `EXTRACT_WORKERS`: у каталога квота на одновременные
+        сессии генерации (10 на каталог), а воркеров стенда два, и превышение
+        квоты возвращается как 429 на всех попытках сразу.
         """
         found: dict[str, dict] = {}
         starts = list(range(0, len(docs), batch))
+        lost: list[int] = []         # документы, не дошедшие до извлечения
+        lost_lock = threading.Lock()
 
         def extract(start: int, size: int):
             """Один пакет документов [start, start+size) → список технологий.
@@ -2037,14 +2246,26 @@ infrastructure, market, industry, innovation, trends, management, tools);
                                 start + 1, len(chunk), str(e)[:80])
                     return (extract(start, half) or []) + (extract(start + half, len(chunk) - half) or [])
                 log.warning("извлечение технологий, документы %d–%d: %s", start + 1, start + len(chunk), e)
+                with lost_lock:
+                    lost.extend(range(start, start + len(chunk)))
                 return []
 
         def one(start: int):
             return extract(start, batch)
 
         from concurrent.futures import ThreadPoolExecutor
-        with ThreadPoolExecutor(max_workers=workers) as ex:
+        with ThreadPoolExecutor(max_workers=max(1, int(workers))) as ex:
             results = list(ex.map(one, starts))
+        self.extract_stats = {
+            "пакетов": len(starts),
+            # Провалом считается не всякое деление пакета пополам, а только
+            # тот случай, когда документы так и остались неразобранными.
+            "не разобрано пакетов": len({i // batch for i in lost}),
+            "документов потеряно": len(set(lost)),
+        }
+        if lost:
+            log.warning("извлечение технологий: не разобрано %d документов из %d",
+                        len(set(lost)), len(docs))
         for arr in results:
             for item in arr if isinstance(arr, list) else []:
                 if not isinstance(item, dict) or not item.get("name_en"):

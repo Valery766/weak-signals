@@ -117,12 +117,35 @@ export function SearchPage() {
           </div>
         )}
 
-        {running && <Progress stage={state.stage} log={state.log} queuePosition={state.queuePosition} />}
+        {running && (
+          <Progress
+            stage={state.stage}
+            log={state.log}
+            queuePosition={state.queuePosition}
+            progress={state.progress}
+            retry={state.retry}
+            note={state.note}
+          />
+        )}
 
         {state.status === 'error' && (
           <div className="error-box">
             <b>Поиск не выполнен</b>
             <code>{state.error}</code>
+            {/*
+              Выход из ошибки обязан быть. Сбой опроса или перезапуск контейнера
+              не означают, что задание погибло: оно живёт на сервере и обычно
+              доходит до конца. Поэтому здесь всегда есть номер задания и ссылка
+              на его отчёт — по ней результат открывается, когда досчитается.
+            */}
+            {state.jobId && (
+              <p className="error-box__rescue">
+                Задание <code>{state.jobId}</code> осталось на сервере.{' '}
+                <Link to={`/report/${state.jobId}`}>Открыть отчёт по нему</Link> — если расчёт
+                закончился, результат появится там. Можно также повторить тот же запрос: готовый
+                результат вернётся сразу, источники уже в кэше.
+              </p>
+            )}
           </div>
         )}
       </section>

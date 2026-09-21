@@ -1,7 +1,7 @@
 // Доступ к REST API. При VITE_MOCK=1 сеть не используется вовсе:
 // данные берутся из web/mock/*.json, а прогресс имитируется по шагам.
 
-import type { Job, JobSummary, ModelInfo, QueryResult, SourcesInfo } from './types';
+import type { Job, JobSummary, ModelInfo, QueryResult, SourcesInfo, Watchdog } from './types';
 
 export const MOCK = import.meta.env.VITE_MOCK === '1';
 
@@ -51,7 +51,12 @@ async function mockResult(query: string): Promise<QueryResult> {
   return { ...mockResultCache, query: query || mockResultCache.query };
 }
 
-function mockJobState(job: MockJob): { done: boolean; stage: string; log: string[] } {
+function mockJobState(job: MockJob): {
+  done: boolean;
+  stage: string;
+  log: string[];
+  progress: number;
+} {
   const elapsed = Date.now() - job.started;
   const passed = Math.min(PIPELINE_STAGES.length, Math.floor(elapsed / STEP_MS));
   const done = passed >= PIPELINE_STAGES.length;
@@ -59,6 +64,10 @@ function mockJobState(job: MockJob): { done: boolean; stage: string; log: string
     done,
     stage: done ? 'готово' : PIPELINE_STAGES[passed],
     log: PIPELINE_STAGES.slice(0, done ? PIPELINE_STAGES.length : passed),
+    // Долю мок отдаёт сам, как это делает настоящий стенд: шаги здесь —
+    // описания для витрины, а не строки конвейера, и угадывать по ним долю
+    // нечему (см. STAGE_MARKS в Progress.tsx).
+    progress: done ? 1 : passed / PIPELINE_STAGES.length,
   };
 }
 
@@ -87,11 +96,16 @@ export async function getJob(jobId: string, fallbackQuery = ''): Promise<Job> {
     const job = mockJobs.get(jobId);
     if (!job) {
       // перезагрузили страницу отчёта — отдаём готовый результат сразу
-      return { status: 'done', stage: 'готово', log: PIPELINE_STAGES, result: await mockResult(fallbackQuery) };
+      return { status: 'done', stage: 'готово', log: PIPELINE_STAGES, progress: 1,
+               result: await mockResult(fallbackQuery) };
     }
     const state = mockJobState(job);
-    if (!state.done) return { status: 'running', stage: state.stage, log: state.log, result: null };
-    return { status: 'done', stage: 'готово', log: PIPELINE_STAGES, result: await mockResult(job.query) };
+    if (!state.done) {
+      return { status: 'running', stage: state.stage, log: state.log, result: null,
+               progress: state.progress };
+    }
+    return { status: 'done', stage: 'готово', log: PIPELINE_STAGES, progress: 1,
+             result: await mockResult(job.query) };
   }
   const r = await fetch(`/api/job/${encodeURIComponent(jobId)}`);
   if (!r.ok) throw await asError(r);
@@ -117,6 +131,24 @@ export async function getModel(): Promise<ModelInfo> {
   const r = await fetch('/api/model');
   if (!r.ok) throw await asError(r);
   return (await r.json()) as ModelInfo;
+}
+
+/**
+ * GET /api/health — берём из него только раздел «страж»: последний вердикт
+ * ночной проверки бюджетов источников. Он пишется в лог стенда, но за две
+ * недели экспертизы в лог никто не смотрит, поэтому вердикт едет в интерфейс.
+ */
+export async function getWatchdog(): Promise<Watchdog | null> {
+  if (MOCK) return null;
+  const r = await fetch('/api/health');
+  // 503 — это «стенд деградировал», тело при этом полное и как раз интересное.
+  let body: { страж?: Watchdog } | null = null;
+  try {
+    body = (await r.json()) as { страж?: Watchdog };
+  } catch {
+    return null;
+  }
+  return body?.страж ?? null;
 }
 
 /** GET /api/sources */

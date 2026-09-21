@@ -257,7 +257,9 @@ def test_отказ_бюджета_не_кладёт_нули_в_кэш(client, 
     openalex.take(1, "единственный кредит окна")
     src = source(client, tmp_path)
 
-    assert src.year_counts("agentic payments", YEARS) == {}
+    # None — потолок выбран, ряда нет. Нули в этом месте означали бы
+    # «публикаций нет» и уехали бы в признаки (ревизия 1, п. 4).
+    assert src.year_counts("agentic payments", YEARS) is None
     assert src.search("agentic payments", 8) == []
     assert not list(tmp_path.iterdir()), "в кэш попали данные неотвеченного запроса"
 
