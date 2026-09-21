@@ -57,6 +57,8 @@ class SourceHealth:
         self.attempts = 0            # обращений в сеть (попадания в кэш не в счёт)
         self.failures = 0            # из них неудачных
         self.stale_answers = 0       # сколько раз ответили из просроченного кэша
+        self.skipped_by_limit = 0    # обращений не сделано: исчерпан бюджет на запрос
+        self.limit_reason = ""       # чем именно ограничен источник
         self.streak = 0              # отказов подряд прямо сейчас
         self.worst_streak = 0
         self.last_error = ""         # причина последнего отказа
@@ -106,6 +108,26 @@ class SourceHealth:
         with self._lock:
             self.stale_answers += 1
 
+    def limited(self, reason: str) -> None:
+        """В сеть не пошли: исчерпан бюджет обращений на пользовательский запрос.
+
+        Это НЕ отказ: источник исправен, просто мы сами решили больше его не
+        тревожить (у Google News бюджет защищает адрес стенда от бана, у
+        Яндекс.Поиска — кошелёк). Поэтому счётчики отказов не трогаем: иначе
+        здоровый источник выглядел бы сломанным и доля отказов в отчёте
+        перестала бы что-либо значить. Но и молчать нельзя — жюри должно
+        видеть, что часть новостей мы не запрашивали и почему.
+        """
+        with self._lock:
+            self.skipped_by_limit += 1
+            self.limit_reason = reason
+
+    def unlimit(self) -> None:
+        """Бюджет открыт заново — отметка об ограничении снимается."""
+        with self._lock:
+            self.skipped_by_limit = 0
+            self.limit_reason = ""
+
     # --- чтение -----------------------------------------------------------
 
     @property
@@ -149,6 +171,9 @@ class SourceHealth:
             }
             if self.stale_answers:
                 out["ответов_из_старого_кэша"] = self.stale_answers
+            if self.skipped_by_limit:
+                out["пропущено_по_лимиту"] = self.skipped_by_limit
+                out["ограничен"] = self.limit_reason
             return out
 
 
@@ -227,10 +252,11 @@ class Window:
         self._before = self._counters()
 
     @staticmethod
-    def _counters() -> dict[str, tuple[int, int, int]]:
+    def _counters() -> dict[str, tuple[int, int, int, int]]:
         with _REGISTRY_LOCK:
             items = list(_REGISTRY.items())
-        return {key: (h.attempts, h.failures, h.stale_answers) for key, h in items}
+        return {key: (h.attempts, h.failures, h.stale_answers, h.skipped_by_limit)
+                for key, h in items}
 
     def snapshot(self) -> dict:
         """Что происходило с источниками за время окна."""
@@ -238,23 +264,30 @@ class Window:
             items = list(_REGISTRY.items())
         out: dict = {}
         for key, h in items:
-            was_attempts, was_failures, was_stale = self._before.get(key, (0, 0, 0))
-            attempts = h.attempts - was_attempts
-            if attempts <= 0:
+            was = self._before.get(key, (0, 0, 0, 0))
+            attempts = h.attempts - was[0]
+            skipped = h.skipped_by_limit - was[3]
+            # Источник попадает в срез и тогда, когда в сеть он не ходил вовсе:
+            # «ни одного обращения, потому что исчерпан бюджет» — это ровно то,
+            # что жюри обязано увидеть, а не пустая строка.
+            if attempts <= 0 and skipped <= 0:
                 continue
-            failures = h.failures - was_failures
-            stale = h.stale_answers - was_stale
+            failures = h.failures - was[1]
+            stale = h.stale_answers - was[2]
             row = {
                 "название": h.title,
                 "обращений": attempts,
                 "отказов": failures,
-                "доля_отказов": round(failures / attempts, 3),
+                "доля_отказов": round(failures / attempts, 3) if attempts else 0.0,
                 "доступен": not h.unavailable,
             }
             if failures:
                 row["причина"] = h.last_error or None
             if stale:
                 row["ответов_из_старого_кэша"] = stale
+            if skipped:
+                row["пропущено_по_лимиту"] = skipped
+                row["ограничен"] = h.limit_reason
             out[key] = row
         return out
 

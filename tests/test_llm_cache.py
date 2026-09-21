@@ -287,7 +287,13 @@ def test_index_hits_needs_the_exact_phrase_in_the_news():
 
 
 def test_terms_are_built_for_unknown_area(monkeypatch):
-    """Незнакомая область: фразы строятся на лету, в поиск идут только подтверждённые."""
+    """Незнакомая область: фразы строятся на лету, подтверждённые идут первыми.
+
+    Проверка по индексам с 20.09.2026 задаёт ПОРЯДОК, а не состав: места,
+    оставшиеся после подтверждённых фраз, добираются неподтверждёнными, и
+    отчёт о прогоне называет их поимённо. Причина в `ws.llm.parse_query`:
+    индексы снимали не выдумки, а рыночные формулировки.
+    """
     model = FakeModel(parsed(), terms=[
         {"phrase": "grid forming inverter", "kind": "устройство"},
         {"phrase": "synchrophasor measurement unit", "kind": "устройство"},
@@ -305,13 +311,18 @@ def test_terms_are_built_for_unknown_area(monkeypatch):
     report = data["terms_probe"]
 
     assert data["area"] == "другое" and data["seed_terms_used"] is False
-    assert data["terms_en"] == ["grid forming inverter", "synchrophasor measurement unit",
-                                "virtual power plant aggregation", "solid state transformer"]
-    # Рубрику сняли до индексов, выдуманную фразу — по индексам.
+    # Подтверждённые фразы — первыми и в порядке ответа модели.
+    assert data["terms_en"][:4] == ["grid forming inverter", "synchrophasor measurement unit",
+                                    "virtual power plant aggregation", "solid state transformer"]
+    # Рубрику сняли до индексов — искать по ней нечего.
     assert report["сняты как рубрики"] == ["energy storage solutions"]
+    assert "energy storage solutions" not in data["terms_en"]
+    # Неподтверждённая фраза в поиск идёт, но отчёт этого не скрывает.
     assert report["нет в индексах"] == ["quantum grid teleportation"]
+    assert report["в поиске без подтверждения"] == ["quantum grid teleportation"]
+    assert data["terms_en"][-1] == "quantum grid teleportation"
     assert report["источник фраз"] == "шаг «поисковые термины»"
-    assert {x["фраза"] for x in report["подтверждены"]} == set(data["terms_en"])
+    assert {x["фраза"] for x in report["подтверждены"]} == set(data["terms_en"][:4])
     assert "поисковые термины" in model.steps and "разбор запроса" in model.steps
 
 
@@ -333,9 +344,10 @@ def test_seed_terms_are_a_hint_and_pass_the_same_check(monkeypatch):
     assert data["area"] == "Финтех" and data["seed_terms_used"] is True
     # Заготовленные фразы действительно проверялись по индексам.
     assert set(SEED_TERMS["Финтех"]) <= set(seen)
-    # Подтверждённые заготовки вошли, неподтверждённые — нет.
-    assert terms[-2:] == ["agentic payments", "tokenized deposits"]
-    assert "proof of reserves attestation" not in terms
+    # Подтверждённые заготовки стоят сразу за фразами модели, до неподтверждённых.
+    подтверждённые = terms[:len(own) + 2]
+    assert подтверждённые[-2:] == ["agentic payments", "tokenized deposits"]
+    assert "proof of reserves attestation" not in подтверждённые
     # Фразы модели не вытесняют подсказку целиком.
     assert terms[:LLM_TERMS_WITH_SEEDS] == own[:LLM_TERMS_WITH_SEEDS]
     assert len(terms) <= MAX_TERMS

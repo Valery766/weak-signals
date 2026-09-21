@@ -77,11 +77,13 @@ def _isolate(monkeypatch, tmp_path):
     """Чистый реестр, свой кэш и никаких настоящих пауз в каждом тесте."""
     health.reset()
     gnews.reset_client()
+    gnews.reset_budget()       # счётчик обращений общий на процесс
     monkeypatch.setattr(gnews.time, "sleep", lambda _s: None)
     monkeypatch.setattr(gnews, "_pace", lambda: None)
     monkeypatch.setattr(gnews.DiskCache, "dir", tmp_path, raising=False)
     yield
     gnews.reset_client()
+    gnews.reset_budget()
     health.reset()
 
 

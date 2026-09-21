@@ -74,7 +74,8 @@ def test_число_источников_с_рядами(arch):
 # Как источник из реестра подписан на схеме §1 (идентификатор plantuml) и
 # в диаграмме §3 (текст в строке сбора документов). Роль источника берётся
 # из кода, а не отсюда: здесь только подписи.
-НА_СХЕМЕ = {"gnews": ("gn", "Google News"), "news": ("rss", "RSS"),
+НА_СХЕМЕ = {"gnews": ("gn", "Google News"), "press": ("press", "венчурная пресса"),
+            "news": ("rss", "RSS"),
             "techcrunch": ("tc", "TechCrunch"), "yandex": ("ya", "Яндекс.Поиск"),
             "yc": ("yc", "YC"), "github": ("gh", "GitHub"), "huggingface": ("hf", "HF"),
             "epo": ("epo", "EPO"), "arxiv": ("ax", "arXiv"), "openalex": ("oa", "OpenAlex"),

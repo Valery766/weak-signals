@@ -484,7 +484,10 @@ def test_mature_term_with_fresh_search_results_is_not_softened(doc, prediction):
     reason = stage2.exclusion_reason("facial biometrics in mfa", prediction(0.91), feats,
                                      _papers(doc, 5), name_stats={"doc_n": 3, "doc_pub": 3, "pool": 300},
                                      today=date(2026, 9, 18))
-    assert reason and reason.startswith("единичная научная работа")
+    # Формулировка зависит от числа найденных работ («единичная научная работа»
+    # при одной-двух, «подтверждается только наукой» при трёх и больше), само
+    # решение — нет: подтверждения вне науки не нашлось.
+    assert reason and "ни одного подтверждения вне науки" in reason
 
 
 def test_old_papers_are_not_softened(doc, prediction):
@@ -493,7 +496,7 @@ def test_old_papers_are_not_softened(doc, prediction):
                                      _papers(doc, 3, published="2024-01-01"),
                                      name_stats={"doc_n": 3, "doc_pub": 3, "pool": 300},
                                      today=date(2026, 9, 18))
-    assert reason and reason.startswith("единичная научная работа")
+    assert reason and "ни одного подтверждения вне науки" in reason
 
 
 def test_low_probability_is_not_softened(doc, prediction):
@@ -501,7 +504,7 @@ def test_low_probability_is_not_softened(doc, prediction):
     reason = stage2.exclusion_reason("tactile sensing skin", prediction(0.4, label=0), {},
                                      _papers(doc, 3), name_stats={"doc_n": 3, "doc_pub": 3, "pool": 300},
                                      today=date(2026, 9, 18))
-    assert reason and reason.startswith("единичная научная работа")
+    assert reason and "ни одного подтверждения вне науки" in reason
 
 
 # --------------------------------------------------------------------------
@@ -655,7 +658,10 @@ def test_rank_penalty_for_position_without_practical_evidence(doc):
     stage2.rank_included([paper_row, market_row], {})
 
     assert "нет практических подтверждений" in paper_row["rank_penalty"]
-    assert "подтверждения преимущественно научные" in paper_row["rank_penalty"]
+    # «Научность» понижает ранг ОДИН раз: доля научных подтверждений считается
+    # только там, где практические подтверждения есть, иначе два понижения
+    # описывают одно и то же свойство и множатся друг на друга.
+    assert "подтверждения преимущественно научные" not in paper_row["rank_penalty"]
     assert market_row.get("rank_penalty") is None
     # Понижение обязано вывести «бумажную» позицию из головы списка.
     assert paper_row["rank_score"] < market_row["rank_score"]

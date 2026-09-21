@@ -245,7 +245,7 @@ false` до первого прогрева источников, а сам от
     `вложенная_точность` (честная: порог подбирается внутри каждого внешнего фолда),
     `cv_при_пороге` (завышена, порог подобран на тех же out-of-fold), `loao_среднее`,
     `loao_худшая_область_accuracy`, `вариант_подтверждён`.
-- `GET /api/sources` → `{"sources": [{"key","name","type","trust_level"}]}` — 12 коннекторов:
+- `GET /api/sources` → `{"sources": [{"key","name","type","trust_level"}]}` — 13 коннекторов:
   `openalex`, `arxiv`, `crossref`, `epo`, `github`, `huggingface`, `yc`, `news`, `techcrunch`,
   `gnews`, `yandex` (русскоязычный Яндекс.Поиск, молчит без `YC_API_KEY`/`YC_FOLDER_ID`),
   `reports`. Коннектор, который не удалось создать, в список не попадает.

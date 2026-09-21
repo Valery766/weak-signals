@@ -80,6 +80,9 @@ from ws.model import Stage1Model  # noqa: E402
 # data/model/checks/translate_prompt_v3.txt; в запрос уходит после .strip(),
 # как при построении обучающих терминов, иначе не совпадёт ключ кэша LLM.
 PROMPT_PATH = ROOT / "data" / "model" / "translate_prompt.txt"
+# Промпт разведения совпавших терминов: работает после перевода, когда два
+# разных названия получили один и тот же поисковый запрос (см. split_collisions).
+SPLIT_PROMPT_PATH = ROOT / "data" / "model" / "disambiguate_prompt.txt"
 DICTIONARY_PATH = ROOT / "data" / "dataset" / "query_terms.json"
 # Признаки обучающей выборки: те же векторы, на которых обучена модель.
 FEATURES_PATH = ROOT / "data" / "features" / "stage1.jsonl"
@@ -89,6 +92,7 @@ MAX_TOKENS = 2500
 SOURCE_DICTIONARY = "словарь"
 SOURCE_LLM = "YandexGPT"
 SOURCE_LLM_RETRY = "YandexGPT (повтор)"
+SOURCE_LLM_SPLIT = "YandexGPT (разведение)"
 SOURCE_NAME_EN = "откат: английское название"
 SOURCE_NONE = "термин не получен"
 
@@ -121,6 +125,7 @@ def prompt_sha256(system: str) -> str:
 
 
 TRANSLATE_SYSTEM = load_prompt()
+SPLIT_SYSTEM = load_prompt(SPLIT_PROMPT_PATH)
 
 _DASHES = dict.fromkeys(map(ord, "‐‑‒–—―−"), "-")
 _QUOTES = {**dict.fromkeys(map(ord, "«»„“”‟″"), '"'), **dict.fromkeys(map(ord, "‘’‚‛′"), "'")}
@@ -329,6 +334,88 @@ def _translate(llm: LLM, names: list[str], system: str, log: Callable[[str], Non
     return out
 
 
+def term_key(term: str) -> str:
+    """Ключ сравнения терминов: регистр и пробелы не различаются."""
+    return " ".join(str(term or "").lower().split())
+
+
+def collisions(terms: dict[str, str]) -> dict[str, list[str]]:
+    """{термин: названия} для терминов, которые достались больше чем одному названию."""
+    by_term: dict[str, list[str]] = {}
+    for name, term in terms.items():
+        if term_key(term):
+            by_term.setdefault(term_key(term), []).append(name)
+    return {t: ns for t, ns in by_term.items() if len(ns) > 1}
+
+
+def split_collisions(llm: LLM | None, out: dict[str, QueryTerm],
+                     log: Callable[[str], None] = print,
+                     system: str | None = None) -> int:
+    """Развести названия, которым достался один и тот же поисковый термин.
+
+    Два разных названия с одним термином — это один и тот же ряд источников,
+    один и тот же вектор признаков и, значит, один и тот же вердикт. В
+    обучающей выборке так сошлись «Федеративное обучение как инфраструктура
+    суверенного приватного развёртывания» (сигнал), «Федеративное обучение
+    между площадками предприятий» (сигнал) и «Федеративное обучение в
+    клавиатуре смартфона (Gboard)» (не сигнал): все три сжимались промптом до
+    «federated learning», и никакая модель не могла ответить на них по-разному.
+
+    Шаг детерминирован по составу запроса: совпадения ищутся среди уже
+    полученных терминов, и только для них делается один вызов модели по
+    промпту `data/model/disambiguate_prompt.txt`. Термин, взятый из словаря,
+    считается опорным и не меняется — иначе живой расчёт разошёлся бы с тем,
+    на чём обучена модель.
+
+    Возвращает число изменённых терминов.
+    """
+    dup = collisions({n: q.term for n, q in out.items()})
+    if not dup:
+        return 0
+    groups, to_fix = [], []
+    for term, names in sorted(dup.items()):
+        free = [n for n in names if out[n].source != SOURCE_DICTIONARY]
+        if not free:
+            log(f"  разведение: «{term}» достался {len(names)} названиям, все из словаря — оставляю как есть")
+            continue
+        groups.append({"query_en": out[names[0]].term, "names": names})
+        to_fix.extend(free)
+    if not groups or llm is None or not llm.available:
+        if groups:
+            log(f"  разведение: совпавших терминов {len(groups)}, языковая модель недоступна — оставляю как есть")
+        return 0
+
+    log(f"  разведение: один термин у нескольких названий — {len(groups)} шт., "
+        f"переспрашиваю {len(to_fix)} назв.")
+    order = [n for g in groups for n in g["names"]]
+    try:
+        arr = llm.complete_json("разведение терминов", system or SPLIT_SYSTEM,
+                                json.dumps(groups, ensure_ascii=False), MAX_TOKENS)
+    except Exception as exc:  # noqa: BLE001 — сбой шага не рушит расчёт: термины остаются прежними
+        log(f"  разведение: без ответа ({str(exc)[:160]}) — термины остались прежними")
+        return 0
+
+    got = match_batch(order, arr, log)
+    taken = {term_key(q.term) for n, q in out.items() if n not in to_fix}
+    changed = 0
+    for name in to_fix:
+        term = got.get(name, "")
+        if not term or term_key(term) == term_key(out[name].term):
+            continue
+        if term_key(term) in taken:
+            log(f"  разведение: «{name}» → «{term}» совпал бы с чужим термином — оставляю «{out[name].term}»")
+            continue
+        taken.add(term_key(term))
+        log(f"  разведение: «{name}»: «{out[name].term}» → «{term}»")
+        out[name] = QueryTerm(term, SOURCE_LLM_SPLIT)
+        changed += 1
+    left = collisions({n: q.term for n, q in out.items()})
+    if left:
+        log(f"  разведение: совпадения остались у {len(left)} терминов: "
+            + ", ".join(sorted(left)[:5]))
+    return changed
+
+
 def resolve_queries(llm: LLM | None, names: list[str], system: str | None = None,
                     dictionary: dict[str, str] | None = None,
                     fallback_en: dict[str, str] | None = None,
@@ -373,6 +460,10 @@ def resolve_queries(llm: LLM | None, names: list[str], system: str | None = None
         else:
             out[n] = QueryTerm("", SOURCE_NONE)
             log(f"  термин не получен: «{n}» — русское описание в поиск не отправляется")
+
+    # Разные названия не должны получить один поисковый запрос: иначе у них
+    # один ряд источников и один вердикт (см. split_collisions).
+    split_collisions(llm, out, log)
     return out
 
 

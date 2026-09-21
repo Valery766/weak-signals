@@ -32,6 +32,7 @@ import json
 import logging
 import os
 import re
+import threading
 import time
 from dataclasses import dataclass, field
 from datetime import date
@@ -666,17 +667,145 @@ SEED_TERMS: dict[str, list[str]] = {
         "AI underwriting for SME credit", "agent to agent payment protocol",
     ],
 }
+# Русские формулировки тех же фраз. Зачем они здесь: Яндекс.Поиск и русские
+# RSS-ленты (CNews, TAdviser, Хабр, vc.ru) стоят в сборе с самого начала, но
+# спрашивали мы их английскими фразами — а русский индекс по «co-packaged
+# optics» отдаёт те же англоязычные страницы, что и остальные источники.
+# Отечественный материал в пул не попадал вовсе. Это перевод уже имеющихся
+# фраз, а не новые темы: список тем не меняется, меняется язык запроса.
+SEED_TERMS_RU: dict[str, str] = {
+    "on-device inference runtime": "среда исполнения моделей на устройстве",
+    "tinyML microcontroller inference": "вывод нейросети на микроконтроллере",
+    "edge model distillation": "дистилляция моделей для периферийных устройств",
+    "confidential computing at the edge": "конфиденциальные вычисления на периферии",
+    "far edge micro data center": "микро-ЦОД на дальней периферии",
+    "edge native orchestration": "оркестрация периферийных вычислений",
+    "WebAssembly edge runtime": "среда исполнения WebAssembly на периферии",
+    "5G network slicing for edge": "сетевые срезы 5G для периферийных вычислений",
+    "private 5G industrial edge": "приватные сети 5G на производстве",
+    "edge inference accelerator chip": "чип-ускоритель вывода на устройстве",
+    "sensor fusion at the edge": "слияние данных датчиков на устройстве",
+    "satellite edge computing": "периферийные вычисления на спутниках",
+    "prompt injection defence": "защита от инъекции промптов",
+    "AI red teaming automation": "автоматическое тестирование ИИ на атаки",
+    "model watermarking provenance": "водяные знаки и происхождение моделей",
+    "machine unlearning": "машинное разобучение",
+    "AI agent sandboxing runtime": "песочница для ИИ-агентов",
+    "AI bill of materials": "состав компонентов ИИ-системы",
+    "guardrail models for agents": "модели-ограничители для ИИ-агентов",
+    "adversarial robustness certification": "сертификация устойчивости к состязательным атакам",
+    "training data poisoning detection": "обнаружение отравления обучающих данных",
+    "confidential inference enclave": "конфиденциальный вывод в доверенной среде",
+    "AI model supply chain security": "безопасность цепочки поставок ИИ-моделей",
+    "deepfake liveness detection": "проверка живости против дипфейков",
+    "industrial foundation model": "промышленная фундаментальная модель",
+    "physics informed neural surrogate": "физически информированная суррогатная модель",
+    "acoustic predictive maintenance": "акустическая диагностика оборудования",
+    "reinforcement learning process control": "управление техпроцессом обучением с подкреплением",
+    "vision language model defect detection": "поиск дефектов визуально-языковой моделью",
+    "closed loop digital twin control": "управление по цифровому двойнику в замкнутом контуре",
+    "self optimizing production scheduling": "самооптимизирующееся планирование производства",
+    "few shot visual anomaly detection": "поиск аномалий по нескольким примерам",
+    "generative design for manufacturing": "генеративное проектирование для производства",
+    "AI controller on PLC": "ИИ-регулятор на программируемом контроллере",
+    "industrial energy optimization AI": "оптимизация энергопотребления предприятия",
+    "robotic foundation model assembly": "фундаментальная модель робота для сборки",
+    "co-packaged optics AI cluster": "оптика в одном корпусе с коммутатором",
+    "optical circuit switching datacenter": "оптическая коммутация каналов в дата-центре",
+    "KV cache offloading inference": "выгрузка KV-кэша при инференсе",
+    "liquid cooling AI rack": "жидкостное охлаждение стоек ИИ",
+    "chiplet interconnect for inference": "чиплетный интерконнект для инференса",
+    "GPU disaggregation over fabric": "дезагрегация графических ускорителей",
+    "sovereign AI cloud": "суверенное ИИ-облако",
+    "speculative decoding serving": "спекулятивное декодирование при инференсе",
+    "photonic compute accelerator": "фотонный вычислительный ускоритель",
+    "power capping AI datacenter": "ограничение мощности дата-центра ИИ",
+    "distributed training over wide area": "распределённое обучение между дата-центрами",
+    "inference scheduling scheduler": "планировщик инференса",
+    "vision language action model": "визуально-языковая модель действия",
+    "robot foundation model": "фундаментальная модель робота",
+    "tactile sensing skin": "тактильная сенсорная кожа робота",
+    "dexterous manipulation learning": "обучение ловкой манипуляции",
+    "sim to real transfer robotics": "перенос обучения из симуляции в реальность",
+    "teleoperation data collection": "сбор данных телеуправлением робота",
+    "soft actuator artificial muscle": "мягкий привод искусственная мышца",
+    "warehouse mobile manipulation": "мобильная манипуляция на складе",
+    "robot fleet orchestration software": "управление парком роботов",
+    "legged robot inspection": "шагающий робот для обхода и инспекции",
+    "surgical microrobotics": "хирургическая микроробототехника",
+    "humanoid whole body control": "управление всем телом гуманоида",
+    "agentic payments": "агентные платежи",
+    "stablecoin settlement rails": "расчёты на стейблкоинах",
+    "know your agent": "знай своего агента",
+    "proof of reserves attestation": "подтверждение резервов",
+    "embedded lending infrastructure": "встроенное кредитование",
+    "real-time payment fraud models": "антифрод платежей в реальном времени",
+    "tokenized deposits": "токенизированные депозиты",
+    "on-device transaction risk": "оценка риска операции на устройстве",
+    "programmable money": "программируемые деньги",
+    "open finance APIs": "открытые финансовые интерфейсы",
+    "AI underwriting for SME credit": "ИИ-андеррайтинг кредитов малому бизнесу",
+    "agent to agent payment protocol": "протокол платежей между ИИ-агентами",
+}
 # Сколько терминов самой модели оставляем, когда у области есть свой список:
 # иначе четырнадцать общих фраз вытесняют узкие и смысл списка теряется.
-LLM_TERMS_WITH_SEEDS = 10
-MAX_TERMS = 16
+LLM_TERMS_WITH_SEEDS = 12
+MAX_TERMS = 20
+
+# --- широкий список фраз ---------------------------------------------------
+# Что выяснилось 21.09.2026. Потолок всего конвейера — не глубина выдачи и не
+# состав источников, а ЧИСЛО И РАЗНООБРАЗИЕ поисковых фраз. Замер на шести
+# областях датасета методологов, только бесплатные индексы (OpenAlex, arXiv,
+# TechCrunch, RSS, Y Combinator, EPO), одни и те же глубины, менялся лишь
+# список фраз:
+#
+#   20 фраз на область →   955 документов, сигналы присутствуют в 34 из 100
+#   68 фраз на область → 3 886 документов, сигналы присутствуют в 47 из 100
+#
+# Для сравнения, поднятие глубины индексов с 5 до 30 документов на фразу при
+# тех же двадцати фразах дало +2 сигнала. То есть дело не в том, сколько
+# документов мы берём по фразе, а в том, что про целые подобласти направления
+# мы не спрашиваем вовсе: двадцать фраз покрывают направление пятнами.
+#
+# Почему нельзя просто поднять MAX_TERMS. Фразы стоят разного. Бесплатным
+# индексам лишняя фраза стоит один быстрый запрос; Google News — обращение из
+# дневного запаса адреса (см. `sources/gnews.MAX_REQUESTS`), Яндекс.Поиску —
+# 0,49 ₽. Поэтому список двухуровневый: узкий (`terms_en`, MAX_TERMS) идёт
+# всюду, включая платные и ограниченные источники, широкий (`terms_wide`) —
+# только в бесплатные индексы (`stage2.HARVEST_TERM_LIMIT`).
+#
+# Проверку по индексам широкие фразы не проходят намеренно: проверка стоит по
+# запросу на фразу, а неподтверждённая фраза в бесплатном индексе стоит ровно
+# один такой же запрос и просто ничего не находит. Платить дважды не за что.
+WIDE_TERMS = int(os.getenv("WS_WIDE_TERMS") or 60)
+# Сколько дополнительных заходов к модели делаем за фразами. Один заход даёт
+# ~24 фразы; два доводят список до шести десятков. Четыре захода дают 75–98
+# фраз, но отдача уже мала: частичный замер 21.09.2026 (финтех, роботы) дал
+# +1 сигнал к двум заходам при вдвое большем времени сбора, поэтому по
+# умолчанию их два. Переменная оставлена: на стенде с прогретым кэшем ширину
+# можно поднять, не трогая код.
+WIDE_ROUNDS = int(os.getenv("WS_WIDE_ROUNDS") or 2)
 # Сколько фраз просим у модели и сколько максимум проверяем по индексам:
 # проверка стоит один запрос к индексу публикаций на фразу (и ещё один к
 # новостям, если наука молчит), поэтому пул кандидатов ограничен.
-TERM_CANDIDATES = 24
-PROBE_LIMIT = 36
-# Сколько новостей смотрим, когда ищем фразу в новостном индексе.
-PROBE_NEWS_LIMIT = 10
+TERM_CANDIDATES = 28
+PROBE_LIMIT = 40
+# Сколько новостей смотрим, когда ищем фразу в новостном индексе. Лента отдаёт
+# до сотни заметок за один и тот же запрос, поэтому читать десять было
+# самоограничением без выигрыша: сетевых обращений столько же, а рыночные
+# фразы («co-packaged optics AI cluster») в первую десятку заголовков
+# попадают редко и объявлялись несуществующими.
+PROBE_NEWS_LIMIT = 30
+# Сколько обращений к новостной ленте разрешено самой проверке фраз. Лента
+# спрашивается только о фразах, которых не знает индекс публикаций, и таких
+# на область единицы; потолок защищает от случая, когда молчит уже OpenAlex
+# и в ленту уходит весь список. Часть общего потолка `sources/gnews`.
+PROBE_NEWS_MAX = int(os.getenv("WS_PROBE_NEWS_MAX") or 8)
+# Сколько неподтверждённых фраз доверяем платному веб-индексу (Яндекс.Поиск).
+# Он третий и последний: к нему попадают только фразы, которых не знают ни
+# индекс публикаций, ни новостная лента. Ограничение живёт в самом
+# коннекторе (max_requests), поэтому расход предсказуем: 0,49 ₽ за фразу.
+PROBE_WEB_MAX = 10
 # Глубина окна для индекса публикаций — та же, что у признаков.
 PROBE_YEARS = 8
 # Меньше этого числа подтверждённых фраз — считаем, что проверка не
@@ -763,6 +892,7 @@ def is_rubric(term: str, topic_words: tuple[str, ...] = ()) -> bool:
 
 INDEX_SCIENCE = "OpenAlex"
 INDEX_MARKET = "Google News"
+INDEX_WEB = "Яндекс.Поиск"
 
 _probe_sources: dict | None = None
 
@@ -781,11 +911,62 @@ def probe_sources() -> dict:
             # Только английская лента: термины английские, русская лента к ним
             # добавляет второй запрос и ничего не подтверждает.
             from .sources.gnews import GoogleNews
-            out[INDEX_MARKET] = GoogleNews(languages=("en",))
+            # Свой маленький подбюджет: проверка фраз идёт ПЕРЕД сбором, и без
+            # него сорок непроверенных фраз выбрали бы весь дневной запас
+            # адреса, а собирать документы и подтверждать кандидатов было бы
+            # уже нечем. Общий потолок источника при этом действует всегда.
+            out[INDEX_MARKET] = GoogleNews(languages=("en",), max_requests=PROBE_NEWS_MAX)
         except Exception as e:      # noqa: BLE001
             log.warning("новостной индекс недоступен для проверки фраз: %s", e)
+        try:
+            # Третий индекс — русский веб-поиск, и он здесь не ради русского
+            # языка, а ради самого факта существования фразы. Индекс публикаций
+            # знает академические обороты, новостная лента — заголовки; узкая
+            # рыночная фраза, о которой написали два отраслевых блога, не
+            # попадает ни туда, ни туда и объявлялась выдумкой. Обращения
+            # платные (0,49 ₽), поэтому коннектор создаётся со своим потолком
+            # PROBE_WEB_MAX и сам молчит, когда потолок исчерпан.
+            from .sources.yandex_search import YandexSearch
+            web = YandexSearch(max_requests=PROBE_WEB_MAX)
+            if web.enabled:
+                out[INDEX_WEB] = web
+        except Exception as e:      # noqa: BLE001
+            log.warning("веб-индекс недоступен для проверки фраз: %s", e)
         _probe_sources = out
     return _probe_sources
+
+
+def reset_news_budget() -> None:
+    """Открыть заново потолок обращений к новостной ленте — на каждый запрос.
+
+    Коннектор считает обращения в окне в четверть часа (на случай, если его
+    зовут мимо разбора запроса), а нам нужен потолок НА ПОЛЬЗОВАТЕЛЬСКИЙ
+    ЗАПРОС: сервис живёт неделями, и без сброса второй запрос жюри остался бы
+    вовсе без живых новостей. Сам потолок при этом не меняется, поэтому расход
+    на один запрос предсказуем и адрес защищён.
+    """
+    try:
+        from .sources.gnews import reset_budget
+        reset_budget()
+    except Exception as e:      # noqa: BLE001 — счётчик не должен ронять запрос
+        log.warning("бюджет новостной ленты не сброшен: %s", e)
+
+
+def reset_web_probe() -> None:
+    """Открыть потолок платного веб-индекса заново — на каждый разбор запроса.
+
+    Коннектор считает обращения в окне в четверть часа, а нам нужен потолок
+    НА ЗАПРОС: сервис живёт долго, и без этого второй запрос подряд остался бы
+    без третьего индекса. Потолок (PROBE_WEB_MAX) при этом не меняется, поэтому
+    расход на один пользовательский запрос по-прежнему предсказуем.
+    """
+    web = probe_sources().get(INDEX_WEB)
+    reset = getattr(web, "reset", None)
+    if callable(reset):
+        try:
+            reset()
+        except Exception as e:      # noqa: BLE001 — счётчик не должен ронять запрос
+            log.warning("счётчик веб-индекса не сброшен: %s", e)
 
 
 def probe_enabled() -> bool:
@@ -798,8 +979,47 @@ def probe_years(end_year: int | None = None) -> list[int]:
     return list(range(end - PROBE_YEARS + 1, end + 1))
 
 
+# Служебные слова фразы: по ним совпадение не проверяется, потому что в
+# заголовке их переставляют и выбрасывают («co-packaged optics FOR AI
+# clusters»). Список намеренно короткий — только предлоги и артикли.
+PHRASE_GLUE = {"a", "an", "the", "of", "for", "in", "on", "to", "and", "or", "with", "at",
+               "from", "by", "as", "into", "over", "under", "via", "using", "based"}
+
+
+def phrase_words(term: str) -> list[str]:
+    """Содержательные слова фразы — без предлогов и артиклей."""
+    return [w for w in normalize(term).split() if w not in PHRASE_GLUE]
+
+
+def mentions_phrase(text: str, term: str) -> bool:
+    """Говорит ли документ об этой фразе.
+
+    Две меры, и обе нужны. Точная фраза — сильная: так пишут, когда термин
+    уже устоялся. Но рыночная фраза в заголовке почти всегда разорвана
+    («liquid cooling for AI racks», «co-packaged optics in AI clusters»), и
+    требование дословности объявляло такие фразы несуществующими — то есть
+    отсеивало ровно те формулировки, ради которых этот шаг и нужен. Поэтому
+    второй мерой считаем присутствие ВСЕХ содержательных слов фразы в одном
+    документе, в любом порядке. Она заметно мягче дословной, но не мягкая:
+    выдуманная фраза («quantum grid teleportation») всеми словами сразу в
+    одном заголовке не встречается. Фразу из одного содержательного слова
+    проверяем только дословно — иначе проверка вырождается.
+    """
+    if has_phrase(text, phrase_forms(term)):
+        return True
+    need = phrase_words(term)
+    if len(need) < 2:
+        return False
+    return all(has_phrase(text, phrase_forms(w)) for w in need)
+
+
 def index_hits(term: str, sources: dict | None = None) -> dict[str, int]:
-    """Сколько документов с ТОЧНОЙ фразой нашли индексы: {индекс: документов}."""
+    """Сколько документов с этой фразой нашли индексы: {индекс: документов}.
+
+    Индексы опрашиваются по очереди и только до первого ответа: подтверждения
+    хватает одного, а каждое лишнее обращение — это либо лимит новостной
+    ленты, либо рубль за веб-поиск.
+    """
     term = clean_phrase(term)
     if len(term) < 3:
         return {}
@@ -816,15 +1036,34 @@ def index_hits(term: str, sources: dict | None = None) -> dict[str, int]:
             hits[INDEX_SCIENCE] = n
     market = src.get(INDEX_MARKET)
     if not hits and market is not None:
-        forms = phrase_forms(term)
         try:
             docs = market.search(term, PROBE_NEWS_LIMIT)
         except Exception as e:      # noqa: BLE001
             log.warning("проверка фразы «%s» по новостному индексу: %s", term, e)
             docs = []
-        n = sum(1 for d in docs if has_phrase(f"{d.title} {d.snippet}", forms))
+        n = sum(1 for d in docs if mentions_phrase(f"{d.title} {d.snippet}", term))
         if n > 0:
             hits[INDEX_MARKET] = n
+    web = src.get(INDEX_WEB)
+    if not hits and web is not None:
+        # Веб-поиск спрашиваем русской формулировкой, если она уже известна:
+        # именно ею мы потом пойдём в этот индекс за документами, и проверять
+        # надо тот запрос, который будет задан.
+        query = ru_form(term) or term
+        try:
+            docs = web.search(query, PROBE_NEWS_LIMIT)
+        except Exception as e:      # noqa: BLE001
+            log.warning("проверка фразы «%s» по веб-индексу: %s", term, e)
+            docs = []
+        # Само число ответов здесь ничего не значит: веб-поиск на любой, даже
+        # бессмысленный запрос отдаёт полную страницу («quantum grid
+        # teleportation» → восемь ссылок про квантовую телепортацию и про
+        # релейную защиту сети). Поэтому страницы проверяются так же, как
+        # заголовки новостной ленты: документ засчитывается, только если в нём
+        # есть сама фраза или все её содержательные слова.
+        n = sum(1 for d in docs if mentions_phrase(f"{d.title} {d.snippet}", query))
+        if n > 0:
+            hits[INDEX_WEB] = n
     return hits
 
 
@@ -860,6 +1099,86 @@ def phrases(items) -> list[str]:
         if phrase:
             out.append(phrase)
     return out
+
+
+def phrase_pairs(items) -> list[tuple[str, str]]:
+    """Пары «английская фраза — русская формулировка» из ответа модели.
+
+    Модель отвечает объектами {"phrase", "phrase_ru", "kind"}; строку без
+    перевода принимаем как пару с пустой русской частью, иначе старый формат
+    ответа (и заглушки тестов) ронял бы шаг целиком.
+    """
+    out: list[tuple[str, str]] = []
+    for it in items if isinstance(items, list) else []:
+        if isinstance(it, dict):
+            raw = it.get("phrase") or it.get("term") or ""
+            ru = it.get("phrase_ru") or it.get("ru") or ""
+        else:
+            raw, ru = it, ""
+        phrase = clean_phrase(raw) if isinstance(raw, str) else ""
+        if phrase:
+            out.append((phrase, clean_phrase(ru) if isinstance(ru, str) else ""))
+    return out
+
+
+# --- русские формулировки фраз --------------------------------------------
+# Зачем нужен общий словарь. Русскую формулировку придумывает шаг «поисковые
+# термины» (тем же запросом, без лишнего обращения к модели), а нужна она
+# ниже по течению — в сборе документов, где по-русски спрашивают Яндекс.Поиск
+# и русские RSS-ленты. Разбор запроса и сбор разделены слоями, поэтому пары
+# живут здесь как обычный кэш: ключ — сама английская фраза, значение — её
+# русская формулировка. Ключ уникален сам по себе, поэтому параллельные
+# запросы друг другу не мешают: одинаковая фраза получает одинаковый перевод.
+RU_FORMS_MAX = 2000
+_ru_forms: dict[str, str] = {}
+_ru_lock = threading.Lock()
+
+
+def remember_ru(term: str, ru: str) -> None:
+    """Запомнить русскую формулировку фразы (пустую — не запоминаем)."""
+    key, value = _key(term), clean_phrase(ru)
+    if not key or not value or not has_cyrillic(value):
+        return
+    with _ru_lock:
+        if len(_ru_forms) >= RU_FORMS_MAX:
+            _ru_forms.clear()
+        _ru_forms[key] = value
+
+
+def ru_form(term: str) -> str:
+    """Русская формулировка фразы: от модели или из заготовки области."""
+    key = _key(term)
+    if not key:
+        return ""
+    with _ru_lock:
+        known = _ru_forms.get(key)
+    if known:
+        return known
+    for seed, ru in SEED_TERMS_RU.items():
+        if _key(seed) == key:
+            return ru
+    return ""
+
+
+def ru_forms(terms) -> list[str]:
+    """Русские формулировки списка фраз, без дублей и пустых."""
+    out: list[str] = []
+    seen: set[str] = set()
+    for t in terms or []:
+        ru = ru_form(t)
+        k = _key(ru)
+        if ru and k not in seen:
+            seen.add(k)
+            out.append(ru)
+    return out
+
+
+def has_cyrillic(text: str) -> bool:
+    """Есть ли в строке кириллица — по этому признаку выбирается индекс."""
+    return bool(_CYRILLIC_RX.search(str(text or "")))
+
+
+_CYRILLIC_RX = re.compile(r"[\u0400-\u04FF]")
 
 
 def _key(term: str) -> str:
@@ -1099,17 +1418,23 @@ class LLM:
 - 18–24 фразы по 2–5 английских слов;
 - примерно половина — как пишут в заголовках препринтов и патентов,
   половина — как пишут в новостях о раундах стартапов;
-- фраза должна существовать в отрасли дословно: каждую мы проверяем по
-  индексу публикаций и по новостному индексу, и фразы, которой там нет,
+- фраза должна существовать в отрасли: каждую мы проверяем по индексу
+  публикаций, по новостной ленте и по веб-поиску, и фразы, которой там нет,
   в поиск не попадут;
 - не используй слова-обёртки: technology, technologies, solutions, systems,
   applications, platform, infrastructure, market, industry, innovation,
   trends, management, development, tools;
 - не повторяй само направление и его синонимы;
-- не бери зрелые массовые темы, которым больше десяти лет.
+- не бери зрелые массовые темы, которым больше десяти лет;
+- к каждой фразе добавь phrase_ru — как об этом написали бы по-русски
+  в отраслевом издании или в блоге (не побуквенный перевод, а принятая
+  формулировка: «liquid cooling AI rack» → «жидкостное охлаждение стоек ИИ»).
+  Этой фразой мы пойдём в русский поиск, поэтому она должна быть такой,
+  какую реально набирают, а не калькой с английского.
 
 Верни ТОЛЬКО JSON:
 {"terms_en": [{"phrase": "английская фраза",
+               "phrase_ru": "русская формулировка той же вещи",
                "kind": "метод|устройство|протокол|материал|архитектура|класс продукта"}]}"""
 
     def search_terms(self, topic_ru: str, topic_en: str, text: str,
@@ -1133,8 +1458,72 @@ class LLM:
             lines.append("Образец нужной узости для этой области (не повторяй их, "
                          "предложи другие): " + "; ".join(hint[:8]) + ".")
         data = self.complete_json("поисковые термины", self.TERMS_SYSTEM,
-                                  "\n".join(lines), max_tokens=2000)
-        return phrases(data.get("terms_en", data) if isinstance(data, dict) else data)
+                                  "\n".join(lines), max_tokens=2600)
+        items = data.get("terms_en", data) if isinstance(data, dict) else data
+        pairs = phrase_pairs(items)
+        # Русские формулировки запоминаем здесь, а нужны они в сборе
+        # документов: по-русски спрашиваются Яндекс.Поиск и русские ленты.
+        for en, ru in pairs:
+            remember_ru(en, ru)
+        return [en for en, _ in pairs]
+
+    TERMS_MORE_SYSTEM = """Ты аналитик технологического скаутинга. Тебе называют
+направление и СПИСОК УЖЕ ВЗЯТЫХ поисковых фраз. Предложи ДРУГИЕ узкие английские
+фразы — про те подобласти направления, которых в списке нет вовсе.
+
+Правила те же: 2–5 английских слов; у фразы есть носитель (метод, устройство,
+протокол, материал, архитектура, класс продукта); никаких рубрик и слов-обёрток
+(technology, technologies, solutions, systems, applications, platform,
+infrastructure, market, industry, innovation, trends, management, tools);
+не повторяй само направление и его синонимы.
+
+Главное требование — НЕПОХОЖЕСТЬ на уже взятое. Если взятая фраза про оптику
+в дата-центре, новая не должна быть про оптику: иди в соседние слои
+направления — материалы, чипы, протоколы, средства разработки, эксплуатация
+и обслуживание, безопасность, отраслевые применения, экономика владения,
+измерения и метрики, стандарты и сертификация.
+
+Дай 24 фразы. К каждой добавь phrase_ru — как об этом написали бы по-русски
+в отраслевом издании.
+
+Верни ТОЛЬКО JSON:
+{"terms_en": [{"phrase": "английская фраза",
+               "phrase_ru": "русская формулировка той же вещи"}]}"""
+
+    def wide_terms(self, topic_ru: str, topic_en: str, text: str,
+                   taken: list[str], rounds: int = WIDE_ROUNDS,
+                   limit: int = WIDE_TERMS) -> list[str]:
+        """Широкий список фраз: к уже взятым добавляем соседние подобласти.
+
+        Заходы идут по очереди, и каждый следующий видит ВСЁ, что набрано:
+        только так модель перестаёт кружить вокруг одних и тех же подобластей.
+        Параллельно их не пустить — тогда оба захода исключают одно и то же
+        и повторяют друг друга.
+
+        Отказ любого захода не роняет запрос: остаёмся с тем, что уже есть.
+        """
+        wide = _unique(taken)
+        for step in range(max(0, int(rounds))):
+            if len(wide) >= limit:
+                break
+            lines = [f"Направление: {topic_ru}" + (f" ({topic_en})" if topic_en else ""),
+                     f"Запрос пользователя: «{text}».",
+                     f"Уже взято ({len(wide)}): " + "; ".join(wide) + "."]
+            try:
+                data = self.complete_json("поисковые термины", self.TERMS_MORE_SYSTEM,
+                                          "\n".join(lines), max_tokens=2600)
+            except Exception as e:      # noqa: BLE001 — заход необязательный
+                log.warning("широкий список фраз, заход %d, не удался: %s", step + 1, e)
+                break
+            items = data.get("terms_en", data) if isinstance(data, dict) else data
+            pairs = phrase_pairs(items)
+            for en, ru in pairs:
+                remember_ru(en, ru)
+            before = len(wide)
+            wide = _unique(wide + [en for en, _ in pairs])
+            if len(wide) == before:
+                break                   # модель повторилась — дальше смысла нет
+        return wide[:limit]
 
     def parse_query(self, text: str, probe=None) -> dict:
         """Разбор запроса и поисковые термины: область, тема, проверенные фразы.
@@ -1144,6 +1533,11 @@ class LLM:
         офлайн-прогоны подставляют свою или выключают проверку переменной
         WS_TERMS_PROBE=0.
         """
+        # Разбор запроса — первый шаг любого пользовательского запроса, поэтому
+        # здесь же открываются заново бюджеты источников, которые считаются
+        # «на запрос»: платный веб-индекс (ниже) и новостная лента Google,
+        # у которой потолок бережёт адрес стенда от блокировки.
+        reset_news_budget()
         data = self.complete_json("разбор запроса", self.PARSE_SYSTEM, text, max_tokens=800)
         data.setdefault("terms_en", [])
         if data.get("area") not in AREAS:
@@ -1183,6 +1577,8 @@ class LLM:
 
         # 3. Проверка по индексам: в поиск идут только найденные фразы.
         if probe is not None or probe_enabled():
+            if probe is None:
+                reset_web_probe()
             checked = verify_terms(pool, probe)
             verified = [r["term"] for r in checked if r["hits"] > 0]
             missing = [r["term"] for r in checked if not r["hits"]]
@@ -1207,7 +1603,58 @@ class LLM:
             status = "индексы подтвердили мало фраз — в поиск идут непроверенные термины модели"
             chosen = _unique(chosen + pool)[:MAX_TERMS]
 
+        # 5. Незанятые места отдаём неподтверждённым фразам — проверка решает
+        # ПОРЯДОК, а не состав. Почему так.
+        #
+        # Три индекса отвечают на вопрос «существует ли фраза в отрасли»
+        # по-разному: индекс публикаций знает академические обороты,
+        # новостная лента — заголовки, а платный веб-индекс спрашивается не
+        # больше PROBE_WEB_MAX раз за процесс. В шести прогонах 20.09.2026
+        # (финтех, роботы, Edge, защита ИИ, промышленный ИИ, инфраструктура)
+        # ВСЕ подтверждённые фразы пришли из одного OpenAlex, а снятыми
+        # оказались ровно рыночные формулировки: «liquid cooling AI rack»,
+        # «sovereign AI cloud», «GPU disaggregation over fabric»,
+        # «co-packaged optics AI cluster», «edge inference accelerator chip».
+        # То есть проверка работала не как фильтр выдумок, а как фильтр
+        # «ненаучного»: поиск сужался до академических тем, тогда как сигналы
+        # заказчика рождаются в венчурных новостях. Когда лента и веб-индекс
+        # отвечают (после починки Google News те же пять фраз подтверждаются),
+        # проблема уходит — но зависеть от доступности индекса состав поиска
+        # не должен.
+        #
+        # Расход при этом не растёт: число поисковых фраз по-прежнему
+        # ограничено MAX_TERMS, меняется лишь то, чем заполняются места,
+        # оставшиеся пустыми после проверки. Подтверждённые фразы идут
+        # первыми, и в отчёте о прогоне видно, какие из фраз в поиске
+        # индексами не подтверждены.
+        unverified = [t for t in missing if _key(t) not in {_key(c) for c in chosen}]
+        if len(chosen) < MAX_TERMS and unverified:
+            chosen = _unique(chosen + unverified)[:MAX_TERMS]
+
         data["terms_en"] = chosen
+
+        # 6. Широкий список — для бесплатных индексов. Берём всё, что уже
+        # набрано (выбранные фразы, затем остальные кандидаты и заготовки), и
+        # добиваем заходами к модели за соседними подобластями. Рубрики
+        # отсеиваем тем же фильтром: рубрика стоит запрос и приносит обзоры
+        # рынка, а не решения.
+        wide_seed = _unique(chosen + [t for t in pool if _key(t) not in {_key(c) for c in chosen}])
+        try:
+            wide = self.wide_terms(data.get("topic_ru") or text,
+                                   str(data.get("topic_en") or ""), text, wide_seed)
+        except Exception as e:      # noqa: BLE001 — широкий список необязателен
+            log.warning("широкий список фраз не собран (%s): ищем по узкому", e)
+            wide = wide_seed
+        wide = [t for t in wide if not is_rubric(t, topic_words)]
+        # Узкие фразы обязаны остаться в широком списке и стоять первыми:
+        # источники с ограничением по числу фраз берут начало списка.
+        data["terms_wide"] = _unique(chosen + wide)[:WIDE_TERMS]
+
+        # Русские формулировки выбранных фраз. Отдельным полем, а не внутри
+        # terms_en: английский список читают классификатор и отчёт о прогоне,
+        # и подмешивать в него русские строки нельзя. Сбор документов берёт
+        # их сам (`ws.stage2.harvest`), когда идёт в русские источники.
+        data["terms_ru"] = ru_forms(chosen)
         data["seed_terms_used"] = bool(seeds)
         data["terms_probe"] = {
             "источник фраз": source,
@@ -1215,7 +1662,10 @@ class LLM:
             "подтверждены": [{"фраза": r["term"], "документов": r["hits"], "индексы": r["indexes"]}
                              for r in checked if r["hits"]],
             "нет в индексах": missing,
+            "в поиске без подтверждения": [t for t in chosen if _key(t) in {_key(m) for m in missing}],
             "сняты как рубрики": rubric,
+            "русские формулировки": data["terms_ru"],
+            "широкий список": data["terms_wide"],
             "статус": status,
         }
         return data

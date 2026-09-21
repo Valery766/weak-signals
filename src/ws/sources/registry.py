@@ -25,6 +25,13 @@ def build_sources(include: set[str] | None = None) -> dict:
         "news": lambda: __import__("ws.sources.news", fromlist=["News"]).News(),
         "techcrunch": lambda: __import__("ws.sources.techcrunch", fromlist=["TechCrunch"]).TechCrunch(),
         "gnews": lambda: __import__("ws.sources.gnews", fromlist=["GoogleNews"]).GoogleNews(),
+        # Профильная венчурная пресса через WordPress REST: архив изданий, а не
+        # свежее окно ленты. В признаки не входит (ряда по годам у WP REST
+        # нет), нужен для сбора кандидатов и подтверждений — и для того, чтобы
+        # основной новостной поток не висел на одном Google News, адрес
+        # которого стенд теряет от объёма (см. sources/gnews.py).
+        "press": lambda: __import__("ws.sources.venture_press",
+                                    fromlist=["VenturePress"]).VenturePress(),
         # Яндекс.Поиск: русскоязычный веб-поиск, единственный источник русских
         # страниц помимо RSS-лент. В признаки не входит (ряда по годам у
         # веб-поиска нет), нужен для сбора кандидатов и подтверждений. Без

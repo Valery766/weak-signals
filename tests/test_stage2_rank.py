@@ -1,0 +1,581 @@
+"""Порядок выдачи этапа 2: ранг позиции и потолок кандидатов.
+
+Здесь собраны правила, которые отвечают на один замер. Заказчик проверяет
+решение свободным запросом по области своего датасета и сверяет нашу выдачу
+со своими сигналами этой области. На замере 20.09.2026 по шести областям
+двадцать сигналов организаторов дошли до кандидатов, но в ТОП-15 не попали,
+и семь из двадцати потерялись не на правилах исключения, а на порядке:
+
+  * пять были включены в выдачу, но стояли ниже пятнадцатого места;
+  * два были срезаны потолком в сорок кандидатов, ни разу не дойдя
+    до расчёта признаков.
+
+Разбор показал две причины, и обе — свойства кода, а не данных.
+
+Первая: ранг складывался из вероятности модели, балла по методике и числа
+типов источников, после чего делился на понижения-множители. Понижение «нет
+практических подтверждений» срабатывало у половины включённых строк, и весь
+хвост списка сжимался в полосу 0,16…0,45, где порядок решало округление.
+Свежесть подтверждений, число независимых редакций, венчурный след и узость
+названия — то, чем сигнал организаторов отличается от наполнителя, — в ранге
+не участвовали вовсе.
+
+Вторая: порядок кандидатов до расчёта признаков знал ровно одно число —
+из скольких документов кандидат выписан, — а оно у большинства равно единице
+(в области Edge — у 43 кандидатов из 65). Внутри этих двух третей список
+сортировался ПО АЛФАВИТУ, и потолок резал по первой букве имени.
+
+Тесты детерминированные, без сети, LLM и обученной модели. Фикстура `doc` —
+из tests/conftest.py; даты везде заданы явно, чтобы результат не менялся
+завтра.
+"""
+
+from __future__ import annotations
+
+from datetime import date
+
+import pytest
+
+from ws import stage2
+from ws.sources.base import CODE, COMPANY, NEWS, PREPRINT, PUBLICATION, REPORT
+
+TODAY = date(2026, 9, 20)
+
+
+def _row(name, docs, probability=0.9, score=5, features=None):
+    return {"name_en": name, "probability": probability, "score": score,
+            "documents": [d.to_dict() if hasattr(d, "to_dict") else d for d in docs],
+            "features": features or {}}
+
+
+# --- свежесть подтверждений -----------------------------------------------
+
+def test_evidence_freshness_counts_only_dated_documents(doc):
+    """Свежесть — доля подтверждений за последние 18 месяцев.
+
+    У части лент даты нет вовсе, и штрафовать за это кандидата не за что:
+    документ без даты не идёт ни в числитель, ни в знаменатель, а если дат
+    нет ни у одного подтверждения — слагаемое берётся нейтральным.
+    """
+    fresh = doc("Свежая заметка", published="2026-06-01")
+    stale = doc("Старая заметка", published="2019-01-01")
+    undated = doc("Заметка без даты", published=None)
+
+    assert stage2.evidence_freshness([fresh, fresh], TODAY) == 1.0
+    assert stage2.evidence_freshness([stale, stale], TODAY) == 0.0
+    assert stage2.evidence_freshness([fresh, stale], TODAY) == 0.5
+    assert stage2.evidence_freshness([fresh, undated], TODAY) == 1.0
+    # Дат нет вовсе — свежесть неизвестна, а не равна нулю: ноль означал бы
+    # «технология старая», а это утверждение, которого мы не проверяли.
+    assert stage2.evidence_freshness([undated], TODAY) == stage2.RANK_FRESH_UNKNOWN
+    assert stage2.evidence_freshness([], TODAY) == stage2.RANK_FRESH_UNKNOWN
+
+
+def test_evidence_freshness_horizon_is_eighteen_months(doc):
+    """Граница горизонта — ровно `RANK_FRESH_DAYS`, без «почти свежих»."""
+    inside = TODAY.toordinal() - stage2.RANK_FRESH_DAYS
+    outside = inside - 1
+    assert stage2.evidence_freshness(
+        [doc("на границе", published=date.fromordinal(inside).isoformat())], TODAY) == 1.0
+    assert stage2.evidence_freshness(
+        [doc("за границей", published=date.fromordinal(outside).isoformat())], TODAY) == 0.0
+
+
+# --- венчурный след и узость названия --------------------------------------
+
+def test_venture_trace_saturates_and_survives_missing_features():
+    """Венчурный след — 0…1; у кандидата без признаков он равен нулю, а не ломает ранг."""
+    assert stage2.venture_trace({}) == 0.0
+    assert stage2.venture_trace({"venture": None}) == 0.0
+    assert stage2.venture_trace({"venture": "мусор"}) == 0.0
+    assert 0.0 < stage2.venture_trace({"venture": 1.0}) < 1.0
+    assert stage2.venture_trace({"venture": 99.0}) == 1.0
+
+
+@pytest.mark.parametrize("name, narrow, why", [
+    ("industrial time series foundation models", 1.0, "три конкретных слова сверх направления"),
+    ("industrial foundation models", 2 / 3, "зонтичный термин: слов меньше"),
+    ("industrial ai platform", 0.0, "одни слова-обёртки и слова направления"),
+    ("why industrial ai will change manufacturing in 2026", 0.0, "это газетная шапка, а не термин"),
+])
+def test_name_narrowness(name, narrow, why):
+    """Узость названия: сигнал стоит на ступень ниже зонтичного термина."""
+    assert stage2.name_narrowness(name, {"industrial", "ai"}) == pytest.approx(narrow), why
+
+
+# --- ранг позиции ----------------------------------------------------------
+
+def test_rank_weights_sum_to_one_and_perfect_row_scores_one(doc):
+    """Ранг остаётся долей: понижения-множители сохраняют смысл «во столько раз ниже»."""
+    weights = (stage2.RANK_W_PROB + stage2.RANK_W_SCORE + stage2.RANK_W_KINDS
+               + stage2.RANK_W_PUBS + stage2.RANK_W_FRESH + stage2.RANK_W_VENTURE
+               + stage2.RANK_W_NARROW + stage2.RANK_W_POOL + stage2.RANK_W_TRACE)
+    assert weights == pytest.approx(1.0)
+
+    docs = [doc("Новость", source_type=NEWS, source_name=f"RSS · Издание {i}",
+                published="2026-08-01") for i in range(4)]
+    docs += [doc("Патент", source_type=stage2.PATENT, source_name="EPO", published="2026-08-01"),
+             doc("Репозиторий", source_type=CODE, source_name="GitHub",
+                 url="https://github.com/acme/thing", published="2026-08-01",
+                 extra={"stars": 900}),
+             doc("Компания", source_type=COMPANY, source_name="Y Combinator",
+                 published="2026-08-01"),
+             doc("Отчёт", source_type=REPORT, source_name="Аналитические отчёты · McKinsey",
+                 published="2026-08-01", trust_level=1)]
+    row = _row("tokenized deposit collateral", docs, probability=1.0, score=7,
+               features={"venture": 9.0, "github_total": 5.0, "openalex_total": 5.0})
+    stats = {"tokenized deposit collateral": {"doc_n": 9, "doc_pub": 5}}
+
+    stage2.rank_included([row], stats, {"fintech"}, TODAY)
+
+    assert row["rank_score"] == pytest.approx(1.0)
+    assert row.get("rank_penalty") is None
+
+
+def test_fresh_signal_with_independent_newsrooms_outranks_a_stale_twin(doc):
+    """Главное свойство слабого сигнала — свежесть и независимые редакции.
+
+    Две позиции с ОДИНАКОВОЙ вероятностью модели и одинаковым баллом: у одной
+    четыре разных редакции пишут о ней в этом году, у другой один источник
+    и материалы пятилетней давности. Прежний ранг не различал их вовсе.
+    """
+    fresh = _row("agentic settlement rails",
+                 [doc("Новость", source_name=f"RSS · Издание {i}", published="2026-07-01")
+                  for i in range(4)])
+    stale = _row("agentic settlement layer",
+                 [doc("Старая новость", source_name="RSS · Одно издание",
+                      published="2018-07-01") for _ in range(4)])
+
+    stage2.rank_included([fresh, stale], {}, set(), TODAY)
+
+    assert fresh["rank_score"] > stale["rank_score"]
+    assert fresh["independent_publishers"] == 4 and stale["independent_publishers"] == 1
+    assert fresh["evidence_freshness"] == 1.0 and stale["evidence_freshness"] == 0.0
+
+
+def test_venture_trace_lifts_a_signal_over_an_equally_probable_paper(doc):
+    """Венчурный след поднимает сигнал над равновероятным «бумажным» кандидатом.
+
+    Сигналы датасета венчурно-новостные, а не академические: балл организаторов
+    у 97 строк из 100 складывается из стадии и тренда, а не из числа статей.
+    """
+    market = [doc("Стартап привлёк раунд", published="2026-08-01"),
+              doc("Вендор запустил продукт", source_name="RSS · Другое СМИ",
+                  published="2026-08-01")]
+    with_venture = _row("agent payment protocols", market, features={"venture": 3.0})
+    without = _row("agent payment schemes", market, features={"venture": 0.0})
+
+    stage2.rank_included([with_venture, without], {}, set(), TODAY)
+
+    assert with_venture["rank_score"] > without["rank_score"]
+
+
+def test_penalties_still_beat_the_sum_of_the_terms(doc):
+    """Понижения остались множителями: новые слагаемые их не перевешивают.
+
+    Сравниваются две позиции, у которых СОВПАДАЕТ всё, что умеет считать ранг:
+    вероятность, балл, число подтверждений, редакции, свежесть, узость имени.
+    Отличие ровно одно — у первой подтверждения научные, у второй те же четыре
+    документа пришли из новостей. Понижение обязано решать такую пару.
+    """
+    papers = [doc(f"Статья {i}", source_type=PUBLICATION, source_name=f"OpenAlex · Журнал {i}",
+                  trust_level=1, url=f"https://example.org/p{i}", published="2026-08-01")
+              for i in range(4)]
+    news = [doc(f"Заметка {i}", source_type=NEWS, source_name=f"RSS · Издание {i}",
+                trust_level=2, published="2026-08-01") for i in range(4)]
+    paper_row = _row("mqtt enabled iot architecture", papers, probability=1.0, score=7,
+                     features={"venture": 9.0})
+    market_row = _row("mqtt enabled iot telemetry", news, probability=1.0, score=7,
+                      features={"venture": 9.0})
+
+    stage2.rank_included([paper_row, market_row], {}, set(), TODAY)
+
+    assert "нет практических подтверждений" in paper_row["rank_penalty"]
+    assert market_row.get("rank_penalty") is None
+    assert paper_row["rank_score"] < market_row["rank_score"]
+
+
+# --- уточнение понятия в ТОП ----------------------------------------------
+
+def test_two_extra_words_make_a_different_technology_not_a_twin():
+    """Два лишних слова в ядре — другой класс технологии, а не «то же, только уже».
+
+    Так потерялся сигнал организаторов «industrial time series foundation
+    models»: он уходил в конец списка как уточнение взятого «industrial
+    foundation models», хотя фундаментальная модель и фундаментальная модель
+    временных рядов — разные вещи, и у организаторов это два разных сигнала.
+    Позиция стояла в ранге одиннадцатой и в ТОП-15 не попадала.
+    """
+    rows = [{"name_en": "industrial foundation models", "rank_score": 0.9},
+            {"name_en": "industrial time series foundation models", "rank_score": 0.8},
+            {"name_en": "industrial digital twin", "rank_score": 0.7}]
+
+    top = stage2.select_top(rows, top=2, area_words={"industrial", "ai"}, name_stats={})
+
+    assert [r["name_en"] for r in top] == ["industrial foundation models",
+                                           "industrial time series foundation models"]
+    assert "duplicate_of" not in rows[1] and "refines" not in rows[1]
+
+
+def test_select_top_keeps_a_refinement_that_the_pool_writes_about_separately():
+    """Уточнение с собственной опорой остаётся на своём месте.
+
+    У организаторов уточнения — это и есть сигналы (deposit token при
+    tokenized deposit, local currency stablecoin при stablecoin). Прежнее
+    правило уводило их в конец списка вместе с настоящими двойниками.
+    Основание оставить — документное, то же, что в `inherit_maturity`:
+    об уточнении пишут отдельно.
+    """
+    rows = [{"name_en": "swarm robotics", "rank_score": 0.9},
+            {"name_en": "agricultural swarm robotics", "rank_score": 0.8},
+            {"name_en": "robot foundation models", "rank_score": 0.7}]
+    stats = {"agricultural swarm robotics":
+             {"doc_n": stage2.NAME_DOC_N, "doc_pub": stage2.NAME_DOC_PUB}}
+
+    top = stage2.select_top(rows, top=2, area_words={"robotics"}, name_stats=stats)
+
+    assert [r["name_en"] for r in top] == ["swarm robotics", "agricultural swarm robotics"]
+    assert top[1]["refines"] == "swarm robotics"
+    assert "duplicate_of" not in top[1]
+
+
+def test_select_top_defers_a_refinement_without_its_own_evidence():
+    """Опоры нет — правило работает как прежде: уточнение уходит в конец."""
+    rows = [{"name_en": "swarm robotics", "rank_score": 0.9},
+            {"name_en": "agricultural swarm robotics", "rank_score": 0.8},
+            {"name_en": "robot foundation models", "rank_score": 0.7}]
+    stats = {"agricultural swarm robotics": {"doc_n": 1, "doc_pub": 1}}
+
+    top = stage2.select_top(rows, top=2, area_words={"robotics"}, name_stats=stats)
+
+    assert [r["name_en"] for r in top] == ["swarm robotics", "robot foundation models"]
+    assert rows[1]["duplicate_of"] == "swarm robotics"
+
+
+def test_select_top_takes_only_one_refinement_per_parent():
+    """Третий оттенок одного понятия в ТОП не идёт: разнообразие важнее."""
+    rows = [{"name_en": "swarm robotics", "rank_score": 0.9},
+            {"name_en": "agricultural swarm robotics", "rank_score": 0.8},
+            {"name_en": "underwater swarm robotics", "rank_score": 0.7},
+            {"name_en": "robot foundation models", "rank_score": 0.6}]
+    own = {"doc_n": stage2.NAME_DOC_N, "doc_pub": stage2.NAME_DOC_PUB}
+    stats = {"agricultural swarm robotics": own, "underwater swarm robotics": own}
+
+    top = stage2.select_top(rows, top=3, area_words={"robotics"}, name_stats=stats)
+
+    assert [r["name_en"] for r in top] == ["swarm robotics", "agricultural swarm robotics",
+                                           "robot foundation models"]
+    assert rows[2]["duplicate_of"] == "swarm robotics"
+
+
+# --- порядок кандидатов и адаптивный потолок -------------------------------
+
+def test_candidate_priority_weights_sum_to_one(doc):
+    """Приоритет кандидата — тоже доля: его можно сравнивать с `CANDIDATE_STRONG`."""
+    weights = (stage2.CAND_W_DOCS + stage2.CAND_W_PUBS + stage2.CAND_W_KINDS
+               + stage2.CAND_W_FRESH + stage2.CAND_W_POOL + stage2.CAND_W_COMPANY
+               + stage2.CAND_W_TERM)
+    assert weights == pytest.approx(1.0)
+
+    docs = [doc(f"Заметка {i}", source_type=t, source_name=f"RSS · Издание {i}",
+                published="2026-08-01")
+            for i, t in enumerate((NEWS, CODE, COMPANY, NEWS))]
+    cand = {"name_en": "tokenized deposit collateral", "docs": [0, 1, 2, 3],
+            "companies": ["Acme"]}
+    prio = stage2.candidate_priority(cand, docs,
+                                     {"tokenized deposit collateral": {"doc_n": 9, "doc_pub": 4}})
+    assert prio == pytest.approx(1.0)
+
+
+def test_candidate_priority_prefers_pool_support_over_the_alphabet(doc):
+    """Порядок кандидатов решают документы, а не первая буква имени.
+
+    Так потерялись «in sensor edge ai» и «small language models for edge»:
+    у обоих была ровно одна опора, как и у трёх десятков соседей, и потолок
+    резал список по алфавиту.
+    """
+    docs = [doc("Заметка A", source_name="RSS · Издание A", published="2026-08-01"),
+            doc("Заметка B", source_name="RSS · Издание B", published="2026-08-01"),
+            doc("Старьё", source_name="RSS · Издание A", published="2017-01-01")]
+    strong = {"name_en": "zzz in sensor edge ai", "docs": [0, 1], "companies": ["Acme"]}
+    weak = {"name_en": "aaa edge ai platform", "docs": [2], "companies": []}
+
+    assert (stage2.candidate_priority(strong, docs)
+            > stage2.candidate_priority(weak, docs))
+
+
+def test_candidate_priority_counts_the_whole_pool_not_just_own_documents(doc):
+    """Имя, встреченное во всём пуле, важнее числа документов извлечения."""
+    docs = [doc("Заметка", published="2026-08-01")]
+    cand = {"name_en": "in sensor edge ai", "docs": [0], "companies": []}
+    without = stage2.candidate_priority(cand, docs)
+    with_pool = stage2.candidate_priority(cand, docs,
+                                          {"in sensor edge ai": {"doc_n": 3, "doc_pub": 2}})
+    assert with_pool > without
+
+
+def test_limit_candidates_never_cuts_through_a_group_of_equals():
+    """Резать группу с одинаковым приоритетом — значит выбирать по алфавиту."""
+    names = [f"c{i:02d}" for i in range(50)]
+    priority = {n: (0.9 if i < 3 else 0.4) for i, n in enumerate(names)}
+
+    kept, dropped = stage2.limit_candidates(names, priority, key=lambda n: n, limit=10)
+
+    assert len(kept) == 14           # 10 бюджета + вся группа равных до предела 1,4 × 10
+    assert dropped == 50 - 14
+
+
+def test_limit_candidates_lets_a_strong_candidate_through_over_the_budget():
+    """Сильный кандидат проходит сверх бюджета, слабый — нет."""
+    names = ["a", "b", "c", "d"]
+    priority = {"a": 0.9, "b": 0.9, "c": stage2.CANDIDATE_STRONG, "d": 0.1}
+
+    kept, dropped = stage2.limit_candidates(names, priority, key=lambda n: n, limit=2)
+
+    assert kept == ["a", "b", "c"] and dropped == 1
+
+
+def test_limit_candidates_holds_the_promise_on_run_time():
+    """Жёсткий предел — `CANDIDATE_CEILING` бюджетов, каким бы сильным ни был хвост.
+
+    Расчёт признаков и подтверждений — главная статья времени прогона, сбор
+    документов и написание карточек от числа кандидатов не зависят. Поэтому
+    предел по кандидатам и есть обещание по времени.
+    """
+    names = [f"c{i:02d}" for i in range(200)]
+    priority = {n: 1.0 for n in names}
+
+    kept, dropped = stage2.limit_candidates(names, priority, key=lambda n: n, limit=40)
+
+    assert len(kept) == round(40 * stage2.CANDIDATE_CEILING) == 56
+    assert dropped == 200 - 56
+    assert stage2.CANDIDATE_CEILING <= 1.5
+
+
+def test_limit_candidates_does_nothing_when_there_is_room():
+    """Кандидатов меньше бюджета — список не трогаем."""
+    names = ["a", "b"]
+    kept, dropped = stage2.limit_candidates(names, {"a": 0.5, "b": 0.5}, key=lambda n: n, limit=40)
+    assert kept == names and dropped == 0
+
+
+# --- след имени: в собранном пуле и в независимых индексах ------------------
+
+def test_pool_trace_saturates_and_survives_a_missing_statistic():
+    """След в пуле — доля от `RANK_POOL_FULL`, а отсутствие статистики не ошибка."""
+    assert stage2.pool_trace(None) == 0.0
+    assert stage2.pool_trace({}) == 0.0
+    assert stage2.pool_trace({"doc_n": 1}) == pytest.approx(1 / stage2.RANK_POOL_FULL)
+    assert stage2.pool_trace({"doc_n": stage2.RANK_POOL_FULL}) == 1.0
+    # Насыщение: пятьдесят упоминаний не «в двенадцать раз лучше» четырёх.
+    assert stage2.pool_trace({"doc_n": 50}) == 1.0
+    # Мусор в статистике не роняет прогон и не награждает кандидата.
+    assert stage2.pool_trace({"doc_n": None}) == 0.0
+    assert stage2.pool_trace({"doc_n": "много"}) == 0.0
+
+
+def test_index_trace_adds_up_two_independent_indexes():
+    """Собственный след складывается по двум индексам и насыщается на единице.
+
+    Складываются именно логарифмические ряды: след сразу в коде и в
+    публикациях весомее двойного следа в одном месте.
+    """
+    both = stage2.index_trace({"github_total": 2.0, "openalex_total": 2.0})
+    one = stage2.index_trace({"github_total": 4.0})
+    assert both == one == pytest.approx(4.0 / stage2.RANK_TRACE_FULL)
+    assert stage2.index_trace({}) == 0.0
+    assert stage2.index_trace({"github_total": 99.0}) == 1.0
+    # Новостные ряды в это слагаемое не входят: пул уже собран запросом
+    # пользователя, и о нём говорит отдельное слагаемое «след в пуле».
+    assert stage2.index_trace({"news_total": 9.0, "techcrunch_total": 9.0}) == 0.0
+    assert stage2.index_trace({"github_total": None, "openalex_total": "нет"}) == 0.0
+
+
+def test_pool_mentions_lift_a_term_over_a_phrase_seen_once(doc):
+    """Об устоявшемся названии пишут не раз и не одной редакцией.
+
+    Самое сильное из измеренных свойств: у сигналов организаторов точная
+    фраза имени встречается в среднем в 4,9 документах пула, у прочих
+    включённых строк — в 1,5. Две позиции ниже совпадают во всём остальном.
+    """
+    docs = [doc(f"Заметка {i}", source_name=f"RSS · Издание {i}", published="2026-08-01")
+            for i in range(2)]
+    term = _row("agentic settlement rails", docs)
+    once = _row("agentic settlement ramps", docs)
+    stats = {"agentic settlement rails": {"doc_n": 6, "doc_pub": 4},
+             "agentic settlement ramps": {"doc_n": 1, "doc_pub": 1}}
+
+    stage2.rank_included([term, once], stats, set(), TODAY)
+
+    assert term["rank_score"] > once["rank_score"]
+    assert term["pool_mentions"] == 6 and once["pool_mentions"] == 1
+
+
+def test_own_index_trace_lifts_a_technology_over_a_one_off_headline(doc):
+    """Пул собран запросом пользователя — индексы кода и публикаций от него не зависят.
+
+    Если точная фраза имени живёт ещё и там, перед нами термин, а не фрагмент
+    чьего-то заголовка. Прежний ранг этой разницы не видел вовсе.
+    """
+    docs = [doc(f"Заметка {i}", source_name=f"RSS · Издание {i}", published="2026-08-01")
+            for i in range(2)]
+    known = _row("federated learning on edge devices", docs,
+                 features={"github_total": 4.0, "openalex_total": 4.0})
+    unknown = _row("federated learning for edge fleets", docs, features={})
+
+    stage2.rank_included([known, unknown], {}, set(), TODAY)
+
+    assert known["rank_score"] > unknown["rank_score"]
+    assert known["index_trace"] == 1.0 and unknown["index_trace"] == 0.0
+
+
+def test_missing_practice_is_a_markdown_not_a_cliff(doc):
+    """«Нет практических подтверждений» понижает соразмерно, а не делит выдачу надвое.
+
+    Прежнее значение 0,5 было обрывом: любая строка без практических
+    подтверждений стояла ниже любой строки с ними, какими бы ни были
+    остальные слагаемые. На 189 включённых строках шести областей у самого
+    свойства «есть практические подтверждения» различающей силы не нашлось
+    (доля пар 0,500 — ровно случайность), и обрыв стоил двух сигналов
+    из двадцати трёх. Требование банковского жюри осталось: позиция
+    понижается и несёт причину понижения в выдаче.
+    """
+    assert stage2.NO_PRACTICE_RANK > 0.5
+
+    papers = [doc(f"Статья {i}", source_type=PUBLICATION, source_name=f"OpenAlex · Журнал {i}",
+                  trust_level=1, url=f"https://example.org/p{i}", published="2026-08-01")
+              for i in range(4)]
+    weak_news = [doc("Заметка", source_type=NEWS, source_name="RSS · Издание",
+                     trust_level=2, published="2018-01-01")]
+    strong_paper = _row("industrial time series foundation models", papers, probability=0.99,
+                        score=6, features={"github_total": 4.0, "openalex_total": 4.0})
+    weak_market = _row("industrial analytics suites", weak_news, probability=0.4, score=2)
+    stats = {"industrial time series foundation models": {"doc_n": 6, "doc_pub": 4}}
+
+    stage2.rank_included([strong_paper, weak_market], stats, {"industrial"}, TODAY)
+
+    assert "нет практических подтверждений" in strong_paper["rank_penalty"]
+    assert strong_paper["rank_score"] > weak_market["rank_score"]
+
+
+# --- устойчивость выдачи ---------------------------------------------------
+#
+# Замер 20.09.2026 показал: повтор того же запроса через сорок минут дал
+# ДРУГОЙ состав ТОП-15. Жюри будет делать ровно это — свободный запрос и
+# сверка с датасетом, — поэтому вопрос устойчивости отдельный от вопроса
+# качества. Причин у расхождения может быть две, и различать их обязательно:
+#   * пул документов другой — источники за сорок минут ответили иначе.
+#     Это свойство живого поиска: ТЗ требует искать в реальном времени,
+#     и «заморозить» выдачу значило бы нарушить требование;
+#   * порядок нестабилен сам по себе — одни и те же строки дают разный ТОП.
+#     Это дефект, и тесты ниже закрывают именно его.
+# Ранг, отбор ТОП и потолок кандидатов — чистые функции от собранных строк,
+# поэтому свойство проверяется без сети.
+
+def test_top_does_not_depend_on_the_order_candidates_arrive(doc):
+    """Тот же набор строк в другом порядке даёт тот же ТОП и те же места.
+
+    Порядок, в котором кандидаты приходят из извлечения, зависит от того,
+    какой источник ответил первым, — то есть от сети. Если бы от него зависел
+    и ТОП, два прогона подряд расходились бы даже на одном и том же пуле.
+    """
+    rows = []
+    for i in range(12):
+        docs = [doc(f"Заметка {i}-{j}", source_name=f"RSS · Издание {j}",
+                    published="2026-08-01") for j in range(1 + i % 3)]
+        rows.append(_row(f"technology number {i:02d}", docs,
+                         probability=0.5 + (i % 4) / 10, score=4 + i % 3))
+    stats = {r["name_en"]: {"doc_n": 2, "doc_pub": 2} for r in rows}
+
+    def top_of(order):
+        items = [dict(r, documents=list(r["documents"])) for r in order]
+        stage2.rank_included(items, stats, set(), TODAY)
+        items.sort(key=lambda r: (-r["rank_score"], r["name_en"]))
+        picked = stage2.select_top(items, 5, set(), stats)
+        stage2.order_top(picked)
+        return [(r["rank"], r["name_en"], r["rank_score"]) for r in picked]
+
+    straight = top_of(rows)
+    assert top_of(list(reversed(rows))) == straight
+    assert top_of(rows[5:] + rows[:5]) == straight
+    assert len(straight) == 5
+
+
+def test_rank_is_reproducible_on_the_same_rows(doc):
+    """Повторный расчёт ранга на тех же строках даёт те же числа.
+
+    Ранг пересчитывается ещё раз после написания карточек (`drop_nameless_cases`
+    умножает его на месте), поэтому он обязан быть идемпотентным: иначе
+    понижения накапливались бы от прогона к прогону.
+    """
+    docs = [doc("Статья", source_type=PUBLICATION, source_name="OpenAlex · Журнал",
+                url="https://example.org/p", trust_level=1, published="2026-08-01")]
+    rows = [_row("post quantum key exchange", docs, features={"openalex_total": 3.0})]
+    stats = {"post quantum key exchange": {"doc_n": 2, "doc_pub": 2}}
+
+    stage2.rank_included(rows, stats, set(), TODAY)
+    first = (rows[0]["rank_score"], rows[0]["rank_penalty"])
+    stage2.rank_included(rows, stats, set(), TODAY)
+
+    assert (rows[0]["rank_score"], rows[0]["rank_penalty"]) == first
+
+
+def test_rank_does_not_depend_on_the_order_of_evidence(doc):
+    """Подтверждения приходят из источников в непредсказуемом порядке.
+
+    Все слагаемые ранга — доли и счётчики по множеству подтверждений, а не
+    по первому из них, поэтому порядок документов на ранг влиять не должен.
+    """
+    docs = [doc("Новость", source_name="RSS · Издание A", published="2026-08-01"),
+            doc("Статья", source_type=PUBLICATION, source_name="OpenAlex · Журнал",
+                url="https://example.org/p", trust_level=1, published="2019-01-01"),
+            doc("Репозиторий", source_type=CODE, source_name="GitHub",
+                url="https://github.com/acme/thing", published="2026-08-01",
+                extra={"stars": 900})]
+    stats = {"edge native orchestration": {"doc_n": 3, "doc_pub": 2}}
+
+    scores = set()
+    for order in ([0, 1, 2], [2, 1, 0], [1, 2, 0]):
+        row = _row("edge native orchestration", [docs[i] for i in order])
+        stage2.rank_included([row], stats, set(), TODAY)
+        scores.add(row["rank_score"])
+
+    assert len(scores) == 1
+
+
+def test_limit_candidates_cuts_by_priority_and_never_by_chance():
+    """Потолок режет строго по приоритету и одинаково на каждом повторе.
+
+    На границе потолка стоят кандидаты с ОДИНАКОВЫМ приоритетом: у двух
+    третей кандидатов области опора ровно одна, и различать их нечем.
+    Жёсткий срез выбирал среди них по первой букве имени, и любое дрожание
+    пула меняло состав. Гарантий здесь две, и обе проверяются ниже: ни один
+    отброшенный кандидат не сильнее оставленного, и повтор на тех же числах
+    даёт тот же список — а значит, расхождение двух прогонов всегда можно
+    объяснить изменившимися числами, а не случайностью отбора.
+    """
+    names = [f"c{i:02d}" for i in range(60)]
+    priority = {n: round(0.9 - (i // 7) * 0.05, 3) for i, n in enumerate(names)}
+    order = sorted(names, key=lambda n: (-priority[n], n))
+
+    kept, dropped = stage2.limit_candidates(order, priority, key=lambda n: n, limit=20)
+
+    assert dropped == len(names) - len(kept)
+    worst_kept = min(priority[n] for n in kept)
+    assert all(priority[n] <= worst_kept for n in names if n not in kept)
+    # Повтор на тех же числах — тот же список, вплоть до порядка.
+    again, _ = stage2.limit_candidates(list(order), dict(priority), key=lambda n: n, limit=20)
+    assert again == kept
+
+
+def test_limit_candidates_survives_a_missing_priority():
+    """Кандидата без посчитанного приоритета потолок не роняет.
+
+    Приоритет считается по именам кандидатов; если имя почему-то не попало
+    в словарь (склейка двойников переписала его), кандидат идёт как самый
+    слабый, но прогон не падает — на демо это дороже любой потери.
+    """
+    kept, dropped = stage2.limit_candidates(["a", "b", "c"], {"a": 0.9},
+                                            key=lambda n: n, limit=1)
+    assert kept[0] == "a"
+    assert len(kept) + dropped == 3
