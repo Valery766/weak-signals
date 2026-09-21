@@ -277,6 +277,28 @@ def test_evidence_for_uses_disk_cache(doc, list_source, monkeypatch, tmp_path):
     assert all(isinstance(d, SourceDoc) for d in second)
 
 
+def test_научные_индексы_спрашивают_только_названием(doc, list_source):
+    """Синоним стоит научному индексу 10 кредитов, а бесплатному — ничего.
+
+    Замер 21.09.2026: подтверждения кандидатов делали 410 поисков в OpenAlex
+    и его arXiv-части на один вопрос жюри — 4 100 кредитов при дневном лимите
+    ключа 10 000, то есть дороже, чем сбор, признаки и проверка фраз вместе
+    взятые. При этом из 190 научных подтверждений семи прогонов 129 (68 %)
+    находятся и по самому названию, а синонимы дали 61 документ на семь
+    областей. Поэтому синонимы остаются у всех бесплатных источников и
+    уходят из двух платных.
+    """
+    наука = list_source([doc("Agentic payments в научной работе")], name="OpenAlex")
+    лента = list_source([doc("Agentic payments в новостях")], name="RSS")
+
+    stage2.search_evidence({"openalex": наука, "news": лента}, "agentic payments",
+                           aliases=["agent payment protocols", "know your agent"])
+
+    assert [q for q, _ in наука.queries] == ["agentic payments"]
+    assert sorted(q for q, _ in лента.queries) == sorted(
+        ["agentic payments", "agent payment protocols", "know your agent"])
+
+
 def test_evidence_for_skips_documents_not_about_the_candidate(doc, list_source):
     """Найденный документ должен быть про кандидата, а не просто свежий."""
     base = [doc("Stripe launches agentic payments")]

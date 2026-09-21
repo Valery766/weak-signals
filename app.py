@@ -800,9 +800,6 @@ USD_RUB_IS_DEFAULT = not (os.getenv("WS_USD_RUB") or "").strip()
 # Цена кредита OpenAlex: дневной лимит бесплатного ключа — 10 000 кредитов
 # на $1.00, то есть кредит стоит $0.0001.
 OPENALEX_CREDIT_USD = 1.0 / 10_000
-# Дневной лимит бесплатного ключа в кредитах — им меряется остаток, когда
-# источник сообщает остаток в долларах.
-OPENALEX_DAY_CREDITS = 10_000
 
 # Чем и за что платит каждый источник — строкой, понятной без документации.
 SOURCE_PRICE_RU = {
@@ -961,16 +958,6 @@ def _openalex_budget(client) -> dict:
     out: dict = {"режим": "анонимный пул" if getattr(client, "anonymous", False) else "ключ",
                  "ключ_есть": bool(getattr(client, "api_key", "")),
                  "исчерпан": bool(getattr(client, "unavailable", ""))}
-    # Наш собственный потолок расхода — он про другое, чем остаток у OpenAlex:
-    # остаток кончается за сутки на всех, потолок ограничивает ОДИН вопрос
-    # жюри, чтобы этих суток хватило на всю экспертизу.
-    try:
-        from ws import openalex as openalex_mod
-        out["потолок_на_запрос_кредитов"] = int(openalex_mod.MAX_CREDITS)
-        out["израсходовано_в_окне_кредитов"] = int(openalex_mod.spent_credits())
-        out["заповедник_для_рядов_кредитов"] = int(openalex_mod.SERIES_RESERVE)
-    except Exception:  # noqa: BLE001 — сводка не имеет права падать из-за источника
-        pass
     remaining = meter.get("остаток_долларов")
     if remaining is None:
         out["остаток"] = "источник не сообщил (с запуска не было ни одного ответа OpenAlex)"
@@ -1007,6 +994,13 @@ def _openalex_request_budget() -> dict:
     spent = _first_number(module, ("spent_credits",))
     if spent is not None:
         out["израсходовано_в_окне"] = int(spent)
+    # Заповедник для рядов по годам: последние кредиты потолка может занять
+    # только дешёвый вызов. Показываем его рядом с потолком, иначе выбранный
+    # бюджет выглядел бы как «источник замолчал целиком», а он замолкает
+    # только для широкого поиска документов — признаки досчитываются.
+    reserve = getattr(module, "SERIES_RESERVE", None)
+    if isinstance(reserve, int):
+        out["заповедник_для_рядов"] = reserve
     return out
 
 
@@ -1111,7 +1105,7 @@ class SpendLedger:
             return None
 
 
-def _spend_warnings(report: dict) -> list[str]:
+def _spend_warnings(report: dict) -> list[tuple[str, str]]:
     """Что в этой выдаче стоило бюджета — словами, для плашки над результатом.
 
     Отказ источника выдачу не роняет, и это правильно. Но выдача, собранная
@@ -1120,20 +1114,23 @@ def _spend_warnings(report: dict) -> list[str]:
     такие случаи не ловит: источник не отказывал, у него просто кончились
     деньги.
     """
-    out: list[str] = []
+    out: list[tuple[str, str]] = []
     row = (report.get("источники") or {}).get("openalex") or {}
     budget = row.get("бюджет") or {}
     остаток = budget.get("остаток_кредитов")
     if budget.get("исчерпан"):
-        out.append("OpenAlex недоступен: исчерпан бюджет — научные признаки "
-                   "(публикации OpenAlex и препринты arXiv) в этой выдаче не считались")
+        out.append(("OpenAlex недоступен",
+                    "OpenAlex недоступен: исчерпан бюджет — научные признаки "
+                    "(публикации OpenAlex и препринты arXiv) в этой выдаче не считались"))
     elif budget.get("режим") == "анонимный пул":
         хвост = f" (осталось {остаток} кредитов)" if остаток is not None else ""
-        out.append("OpenAlex работает на анонимном пуле: бюджет ключа исчерпан, научные ряды "
-                   f"считались на запасном бюджете{хвост}")
+        out.append(("анонимном пуле",
+                    "OpenAlex работает на анонимном пуле: бюджет ключа исчерпан, научные ряды "
+                    f"считались на запасном бюджете{хвост}"))
     if row.get("пропущено_по_лимиту"):
-        out.append(f"OpenAlex: {row['пропущено_по_лимиту']} обращений пропущено — выбран "
-                   f"потолок {budget.get('на_запрос_кредитов', '?')} кредитов на запрос")
+        out.append(("кредитов на запрос",
+                    f"OpenAlex: {row['пропущено_по_лимиту']} обращений пропущено — выбран "
+                    f"потолок {budget.get('на_запрос_кредитов', '?')} кредитов на запрос"))
     return out
 
 
@@ -1152,8 +1149,11 @@ def _attach_spend(result: dict, ledger: "SpendLedger | None") -> None:
     # Плашку «Не все источники ответили» интерфейс строит по этому полю —
     # дописываем в него, а не заводим второе место для тех же новостей.
     warnings = list(stats.get("предупреждения_источников") or [])
-    for line in _spend_warnings(report):
-        if line not in warnings:
+    for метка, line in _spend_warnings(report):
+        # Про отказ OpenAlex мог сказать и реестр здоровья — тогда повторять
+        # его другими словами незачем: две похожие строки в плашке читаются
+        # как две разные беды.
+        if not any(метка in w for w in warnings):
             warnings.append(line)
     if warnings:
         stats["предупреждения_источников"] = warnings
@@ -1203,7 +1203,7 @@ def _sources_health() -> dict:
     out.update(sources_health.snapshot())
 
     warnings = list(sources_health.warnings())
-    if reason:
+    if reason and not any("OpenAlex недоступен" in w for w in warnings):
         warnings.insert(0, f"OpenAlex недоступен: {reason}")
     elif client is not None and getattr(client, "degraded", ""):
         # Не отказ, но и не штатная работа: жюри должно видеть, что научные

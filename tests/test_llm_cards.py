@@ -21,7 +21,8 @@ import pytest
 
 from ws import llm as llm_mod
 from ws.llm import (LLM, CASE_VAGUE_RX, card_problems, clean_card, finalize_card, has_ref,
-                    normalize_refs, refs_in, report_indexes, trend_from_facts)
+                    normalize_refs, offtopic_report_indexes, refs_in, report_indexes,
+                    report_names_topic, topic_phrases, trend_from_facts)
 from ws.sources.base import NEWS, PREPRINT, REPORT
 
 FIXTURE = Path(__file__).resolve().parent / "data" / "cards_stage2.json"
@@ -221,6 +222,80 @@ def test_contradicting_sentence_is_cut_not_the_whole_card():
 # --------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize("name, expected", [
+    ("islanding detection methods", ["islanding detection methods", "islanding detection"]),
+    ("ai credit scoring", ["ai credit scoring", "credit scoring"]),
+    ("know your agent (kya)", ["know your agent"]),
+    ("stablecoin settlement rails", ["stablecoin settlement rails"]),
+    ("SIEM platform", ["SIEM platform"]),
+])
+def test_topic_phrases_keep_the_core_and_drop_the_wrapper(name, expected):
+    """Ядро — непрерывный кусок названия без обёрток; короче двух слов не берём."""
+    assert topic_phrases(name) == expected
+
+
+@pytest.mark.parametrize("name, snippet, names_it, why", [
+    ("islanding detection methods",
+     "Detection of anomalies and methods of evaluation across AI benchmarks",
+     False, "две трети слов названия — это совпадение, а не оценка технологии"),
+    ("islanding detection methods",
+     "Islanding detection stays the bottleneck for distributed generation",
+     True, "точная фраза ядра названия"),
+    ("post quantum cryptography",
+     "Post-quantum cryptography migration is the next deadline for banks",
+     True, "дефис и пробел — одно и то же"),
+    ("tokenized equities",
+     "Tokenized equity volumes grew fivefold over the year",
+     True, "единственное и множественное число последнего слова"),
+])
+def test_report_names_topic(name, snippet, names_it, why):
+    doc = {"title": "Отчёт", "snippet": snippet}
+    assert report_names_topic(name, doc) is names_it, why
+
+
+def test_report_indexes_split_by_the_name():
+    """Отчёты делятся на два списка: оценка этой технологии и оценка соседней темы."""
+    docs = [mkdoc(),
+            mkdoc(title="AI Index Report 2026", source_type=REPORT, trust_level=1,
+                  source_name="Аналитические отчёты · Stanford HAI",
+                  snippet="Corporate AI adoption by industry, share of respondents"),
+            mkdoc(title="Top 10 Emerging Technologies", source_type=REPORT, trust_level=1,
+                  source_name="Аналитические отчёты · WEF",
+                  snippet="Know your agent schemes are being drafted by card networks")]
+    assert report_indexes(docs, "know your agent") == [3]
+    assert offtopic_report_indexes(docs, "know your agent") == [2]
+    # Без названия правило молчит: старое поведение вызывающего кода сохраняется.
+    assert report_indexes(docs) == [2, 3]
+
+
+def test_assessment_built_on_an_offtopic_report_is_cleared():
+    """Оценка, собранная по абзацу про соседнюю тему, удаляется с объяснением."""
+    docs = [mkdoc(title="AI Index Report 2026", source_type=REPORT, trust_level=1,
+                  source_name="Аналитические отчёты · Stanford HAI",
+                  snippet="Corporate AI adoption by industry, share of respondents")]
+    out = finalize_card(clean_card(
+        {"reports_assessment": "Stanford HAI отмечает рост внедрения [1]."}, docs), docs, 2,
+        name_en="know your agent")
+    assert out["reports_assessment"] == ""
+    assert any("название технологии не названо" in w for w in out["card_warnings"])
+    assert any("первичным подтверждением они не считаются" in w for w in out["card_warnings"])
+
+
+def test_no_assessment_is_demanded_for_an_offtopic_report():
+    """Пустая оценка при отчёте про соседнюю тему — не претензия, а верный ответ."""
+    docs = [mkdoc(title="AI Index Report 2026", source_type=REPORT, trust_level=1,
+                  source_name="Аналитические отчёты · Stanford HAI",
+                  snippet="Corporate AI adoption by industry, share of respondents")]
+    data = clean_card({"description": "Описание механизма [1].", "reports_assessment": ""}, docs)
+    assert not any("reports_assessment" in p for p in
+                   card_problems(data, docs, 2, name_en="know your agent"))
+    # А если отчёт технологию называет — оценку по нему спрашиваем по-прежнему.
+    docs[0]["snippet"] = "Know your agent schemes are being drafted by card networks"
+    assert any("reports_assessment" in p for p in
+               card_problems(data, docs, 2, name_en="know your agent"))
+
+
+
 def test_reports_assessment_without_any_report_is_cleared():
     """Google News · Statista — не аналитический отчёт."""
     docs = [mkdoc(source_name="Google News · Statista", trust_level=3)]
@@ -236,7 +311,7 @@ def test_reports_assessment_citing_non_reports_is_cleared():
     out = finalize_card(clean_card(
         {"reports_assessment": "Оценка рынка приводится в публикации [1]."}, docs), docs, 2)
     assert out["reports_assessment"] == ""
-    assert any("отчётами не являются" in w for w in out["card_warnings"])
+    assert any("отчётами этой технологии не являются" in w for w in out["card_warnings"])
 
 
 @pytest.mark.parametrize("text", [
@@ -372,15 +447,35 @@ FACTS = "публикации: около 5 за 8 лет, рост за 2 го�
 
 
 def test_user_text_carries_verdict_reports_and_trust(studio):
+    """Отчёт, называющий технологию, промпт перечисляет как источник оценки."""
+    docs = [CARD_DOCS[0],
+            mkdoc(title="AI Index Report 2026", source_name="Аналитические отчёты · Stanford HAI",
+                  source_type=REPORT, trust_level=1,
+                  snippet="Lab robotics platforms now run synthesis campaigns without operators")]
+    fake = studio([GOOD_CARD])
+    api = LLM(api_key="k", folder="f", model="qwen3-235b-a22b-fp8")
+    api.write_card("lab robotics", "лабораторная робототехника", docs, FACTS,
+                   stage_ru="пилот", trend_ru="растёт", trend=2)
+    user = fake.users[0]
+    assert "Вердикт методики: стадия — пилот; тренд — растёт" in user
+    assert "Документы-отчёты, называющие технологию: [2]." in user
+    assert "(аналитический отчёт) Аналитические отчёты · Stanford HAI" in user
+    assert "доверие 3/4" in user and "доверие 1/4" in user
+
+
+def test_user_text_marks_a_report_that_does_not_name_the_technology(studio):
+    """Абзац отчёта про соседнюю тему промпт помечает, а оценку по нему не просит.
+
+    Без пометки модель принимала абзац Stanford AI Index про долю компаний
+    за оценку «lab robotics» — именно так появлялись оценки из общих слов.
+    """
     fake = studio([GOOD_CARD])
     api = LLM(api_key="k", folder="f", model="qwen3-235b-a22b-fp8")
     api.write_card("lab robotics", "лабораторная робототехника", CARD_DOCS, FACTS,
                    stage_ru="пилот", trend_ru="растёт", trend=2)
     user = fake.users[0]
-    assert "Вердикт методики: стадия — пилот; тренд — растёт" in user
-    assert "Документы-отчёты: [2]." in user
-    assert "(аналитический отчёт) Аналитические отчёты · Stanford HAI" in user
-    assert "доверие 3/4" in user and "доверие 1/4" in user
+    assert "названия технологии в абзаце нет" in user
+    assert "Отчётов, называющих технологию, нет" in user
 
 
 def test_user_text_without_verdict_uses_facts_trend(studio):
@@ -389,7 +484,7 @@ def test_user_text_without_verdict_uses_facts_trend(studio):
     api.write_card("lab robotics", "лабораторная робототехника", [CARD_DOCS[0]], FACTS)
     user = fake.users[0]
     assert "Динамика по строке фактов: растёт" in user
-    assert "Документов-отчётов нет" in user
+    assert "Отчётов, называющих технологию, нет" in user
 
 
 def test_one_retry_with_the_list_of_problems(studio):

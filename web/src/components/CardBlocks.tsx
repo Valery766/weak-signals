@@ -121,6 +121,12 @@ export function SignalFacts({ trend, short = false }: { trend: Trend; short?: bo
     }
   }
   if (trend.evidence_kinds) pills.push({ key: 'kinds', text: `Типов источников: ${trend.evidence_kinds}` });
+  // Имена, сведённые в эту позицию канонизацией: та же технология под другим
+  // названием. Показываем их рядом с позицией — по названиям выдачу сверяют
+  // со сторонними списками сигналов, и пропасть не должно ни одно.
+  if (trend.merged_names?.length) {
+    pills.push({ key: 'merged', text: `Те же названия: ${trend.merged_names.join(', ')}` });
+  }
   if (trend.paper_share !== undefined) {
     pills.push({ key: 'papers', text: `Доля научных подтверждений: ${percent(trend.paper_share)}` });
   }

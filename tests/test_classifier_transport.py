@@ -174,7 +174,11 @@ def test_cache_key_separates_models(studio, tmp_path):
     studio.text = json.dumps([{"t": t, "c": OFFTOPIC} for t in TERMS], ensure_ascii=False)
     _, got = run("qwen3.6-35b-a3b", tmp_path)
     assert len(studio.requests) == 2, "вторая модель обязана спросить заново"
-    assert got["agentic payments"] == OFFTOPIC
+    # Вердикт читаем по термину, которого не касается правило относимости:
+    # «agentic payments» стоит в списке подобластей запроса, и «не по
+    # направлению» на нём снимается (см. test_classifier_relevance.py) —
+    # это про правило, а не про кэш, который проверяется здесь.
+    assert got["systematic review"] == OFFTOPIC
 
     # А та же модель второй раз в сеть не идёт.
     studio.text = "[]"

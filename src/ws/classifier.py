@@ -33,7 +33,9 @@ from .llm import (ENDPOINT, ENDPOINT_OPENAI, MODELS, TRANSPORT_YANDEX, model_id,
                   read_answer, transport_of)
 
 __all__ = ["Classifier", "ENDPOINT", "ENDPOINT_OPENAI", "MAX_TOKENS", "TIMEOUT_S",
-           "TECH", "METHOD", "FIELD", "GENERIC", "OFFTOPIC"]
+           "TECH", "METHOD", "FIELD", "GENERIC", "OFFTOPIC",
+           "PROMPT_TERMS", "PEER_WORDS_MIN", "WRAPPER_WORDS",
+           "industry_roots", "topic_vocabulary", "offtopic_overruled"]
 
 # Категории. В выдачу пускаем только TECH.
 TECH = "технология"
@@ -87,6 +89,144 @@ MAX_TOKENS = 2000
 # не фатален, поэтому ждать его три минуты незачем.
 TIMEOUT_S = float(os.getenv("WS_LLM_TIMEOUT_S") or 90)
 
+# Сколько подобластей направления показывается модели в промпте. Правило
+# относимости ниже сверяется ровно с этим списком: спорить с моделью можно
+# только тем, что ей самой было показано.
+PROMPT_TERMS = 20
+# Сколько значимых слов имени должны встретиться в уже принятых технологиях
+# направления, чтобы это считалось доводом. Одного слова мало: «billing»
+# в «ai hospital billing» совпадает со словом принятого платёжного термина,
+# но больничный биллинг от этого финтехом не становится. Два слова — это
+# уже не случайное совпадение, а имя, написанное языком направления.
+PEER_WORDS_MIN = 2
+
+# Слова-обёртки: по ним нельзя судить, из какой отрасли задача. Список свой,
+# а не общий с `ws.stage2`: там он отвечает на вопрос «осталось ли в имени
+# хоть одно конкретное слово», здесь — на вопрос «называет ли это слово
+# отрасль». Поэтому сюда добавлены служебные слова и приставки-уточнения
+# («zero», «post», «cross», «real», «time»), которые в `stage2` конкретными
+# считаются законно.
+WRAPPER_WORDS = {
+    "ai", "ml", "powered", "driven", "native", "enabled", "based", "augmented", "assisted",
+    "platform", "platforms", "solution", "solutions", "infrastructure", "framework", "frameworks",
+    "architecture", "architectures", "system", "systems", "application", "applications", "app",
+    "apps", "tool", "tools", "innovation", "innovations", "technology", "technologies", "tech",
+    "software", "stack", "service", "services", "scalable", "secure", "security", "smart",
+    "intelligent", "advanced", "generative", "digital", "cloud", "data", "model", "models",
+    "engine", "engines", "approach", "approaches", "method", "methods", "new", "next",
+    "generation", "modern", "automation", "automated", "integration", "integrated",
+    "management", "optimization", "optimisation", "analytics", "insight", "insights",
+    "artificial", "intelligence", "machine", "learning", "deep", "neural", "network", "networks",
+    "computing", "operations", "process", "processes", "industry", "industrial", "enterprise",
+    "high", "performance", "power", "development", "toolkit", "suite", "capabilities",
+    "capability", "products", "product", "general", "purpose", "large", "scale",
+    "for", "and", "with", "the", "of", "in", "on", "to", "via", "from", "using", "at", "by",
+    "or", "an", "a", "into", "over", "under", "across", "between", "per", "your",
+    "zero", "post", "pre", "non", "multi", "cross", "self", "auto", "semi", "sub", "super",
+    "micro", "macro", "mini", "meta", "real", "time", "low", "fast", "first", "end", "full",
+    "half", "near", "long", "short", "small", "open", "hybrid", "novel", "emerging",
+}
+# Составные теги направлений («fintech», «biotech», «insurtech») несут корень
+# отрасли в первой половине слова. Хвост отрезаем, чтобы «fintech» узнавал
+# «financial» и «finance»: иначе правило ниже видит в них разные слова.
+COMPOUND_TAILS = ("tech",)
+# Корень короче этого в приставке бессмыслен («edtech» → «ed»), а совпадение
+# по нему задевало бы половину словаря.
+ROOT_MIN = 3
+# Слово должно быть длиннее корня хотя бы на столько: «fin» обязан узнавать
+# «finance» и «financial», но не «fine» и не «final».
+ROOT_EXTRA = 3
+
+
+def _stem(w: str) -> str:
+    """Грубая основа слова: «payments» → «payme», «financial» → «finan».
+
+    Та же грубость, что и при склейке имён в `ws.stage2`: правилу нужна
+    устойчивость к словоформам, а не морфологическая точность.
+    """
+    if len(w) > 6:
+        return w[:5]
+    if len(w) > 4 and w.endswith("s") and not w.endswith("ss"):
+        return w[:-1]
+    return w
+
+
+def _key_words(text: str) -> list[str]:
+    """Значимые латинские слова: без обёрток, служебных слов и огрызков."""
+    return [w for w in re.findall(r"[a-z0-9]+", str(text).lower())
+            if len(w) > 2 and w not in WRAPPER_WORDS]
+
+
+def _key_stems(text: str) -> set[str]:
+    return {_stem(w) for w in _key_words(text)}
+
+
+def industry_roots(area: str) -> set[str]:
+    """Отраслевые корни составного тега направления: «fintech» → «fin»."""
+    roots = set()
+    for w in re.findall(r"[a-z]+", str(area).lower()):
+        for tail in COMPOUND_TAILS:
+            if w.endswith(tail) and len(w) - len(tail) >= ROOT_MIN:
+                roots.add(w[:-len(tail)])
+    return roots
+
+
+def topic_vocabulary(area: str, search_terms: list[str] | None = None) -> set[str]:
+    """Основы слов, которыми направление описано само: тег плюс подобласти.
+
+    Подобласти берутся ровно те, что показаны модели в промпте, — не шире:
+    правило снимает вердикт модели только её же собственным условием
+    «проверяй буквально по списку подобластей».
+    """
+    voc = _key_stems(area)
+    for t in (search_terms or [])[:PROMPT_TERMS]:
+        voc |= _key_stems(t)
+    return voc
+
+
+def offtopic_overruled(name: str, area: str, vocabulary: set[str],
+                       peer_stems: set[str] | None = None) -> str:
+    """Почему вердикт «не по направлению» не может стоять на этом имени; «» — стоит.
+
+    Зачем правило. Промпт велит модели при сомнении ставить
+    «не_по_направлению» («лишний кандидат в выдаче дороже пропущенного»), и
+    она это делает щедро: в сохранённых прогонах по финтеху подряд снимались
+    «financial operations ai agents», «ai private credit matching»,
+    «cross border remittance infrastructure», «credential verification for
+    ai agents» — настоящие финтех-кандидаты, причём тот же концепт в соседнем
+    прогоне та же модель относила к технологиям направления. ТЗ требует
+    показывать таблицу исключённых, и жюри читает в ней, что финансовый
+    ИИ-агент «не относится к финтеху». Такая строка стоит дороже лишнего
+    кандидата.
+
+    Что считается доводом против вердикта (любого одного достаточно):
+    1. в имени стоит слово самого направления;
+    2. в имени стоит отраслевой корень составного тега («fintech» → «fin»:
+       «financial», «finance»);
+    3. в имени стоит слово одной из подобластей, показанных модели, — то
+       есть ровно того списка, по которому ей было велено проверять;
+    4. `PEER_WORDS_MIN` и больше значимых слов имени встречаются в именах,
+       которые эта же модель в этом же прогоне отнесла к технологиям
+       направления. Это не наше мнение против её мнения, а её собственное
+       противоречие: слова, которыми она только что описала технологии
+       направления, не могут одновременно быть словами чужой отрасли.
+
+    Доводов НЕТ — вердикт остаётся: «memecoin launchpad» и «ai hospital
+    billing automation» по запросу о финтехе так и уходят в исключённые.
+    """
+    words = _key_words(name)
+    if not words:
+        return ""
+    for root in industry_roots(area):
+        if any(w.startswith(root) and len(w) >= len(root) + ROOT_EXTRA for w in words):
+            return "отраслевой корень направления"
+    stems = {_stem(w) for w in words}
+    if stems & vocabulary:
+        return "слово направления или его подобласти"
+    if len(stems & (peer_stems or set())) >= PEER_WORDS_MIN:
+        return "слова технологий, уже принятых моделью по этому направлению"
+    return ""
+
 
 class Classifier:
     """Пакетная классификация кандидатов моделью каталога Yandex AI Studio.
@@ -112,6 +252,11 @@ class Classifier:
         # Пакеты, на которых модель не ответила: по ним видно, что фильтр
         # деградировал, а не что все кандидаты оказались технологиями.
         self.failed_batches = 0
+        # Сколько вердиктов «не по направлению» сняло правило относимости.
+        # Число кладётся в `stats`: правило спорит с моделью, и жюри должно
+        # видеть, как часто, а не узнавать об этом из кода.
+        self.overruled = 0
+        self.overruled_terms: list[str] = []
 
     @property
     def available(self) -> bool:
@@ -119,7 +264,8 @@ class Classifier:
 
     def _system(self, area: str, topic_ru: str = "", search_terms: list[str] | None = None) -> str:
         """Промпт с описанием направления: без него «не_по_направлению» почти не срабатывает."""
-        lines = "\n".join(f"  - {t}" for t in (search_terms or [])[:20]) or "  - (не заданы)"
+        lines = ("\n".join(f"  - {t}" for t in (search_terms or [])[:PROMPT_TERMS])
+                 or "  - (не заданы)")
         return SYSTEM.format(area=area, topic_ru=topic_ru or area, terms=lines)
 
     def _payload(self, system: str, terms: list[str]) -> tuple[str, dict]:
@@ -227,4 +373,40 @@ class Classifier:
                         progress(f"    классификация: {min(i + self.batch, len(todo))}/{len(todo)}")
             cache_file.write_text(json.dumps(cache, ensure_ascii=False))
 
-        return {t: cache.get(ckey(t), "") for t in terms}
+        verdicts = {t: cache.get(ckey(t), "") for t in terms}
+        return self._apply_relevance(area, verdicts, search_terms, progress)
+
+    def _apply_relevance(self, area: str, verdicts: dict[str, str],
+                         search_terms: list[str] | None, progress=None) -> dict[str, str]:
+        """Снимает вердикты «не по направлению», которые не выдерживают проверки.
+
+        Правило — `offtopic_overruled`. Здесь только то, что нужно, чтобы оно
+        считалось одинаково на любом прогоне:
+
+        * словарь принятых технологий собирается ДО единой правки и больше не
+          меняется — снятый вердикт не расширяет словарь и не тянет за собой
+          следующий. Иначе результат зависел бы от порядка обхода, а два
+          прогона на одних и тех же вердиктах расходились бы;
+        * в кэш правка не пишется. В кэше лежит сырой ответ модели; правило —
+          наш слой поверх него, и его изменение не должно требовать повторного
+          обращения к модели.
+        """
+        vocabulary = topic_vocabulary(area, search_terms)
+        peers: set[str] = set()
+        for t, cat in verdicts.items():
+            if cat == TECH:
+                peers |= _key_stems(t)
+        fixed = dict(verdicts)
+        for t, cat in verdicts.items():
+            if cat != OFFTOPIC:
+                continue
+            why = offtopic_overruled(t, area, vocabulary, peers)
+            if not why:
+                continue
+            fixed[t] = TECH
+            self.overruled += 1
+            self.overruled_terms.append(t)
+            if progress:
+                progress(f"    относимость: «{t}» — вердикт «не по направлению» снят "
+                         f"({why})")
+        return fixed

@@ -359,6 +359,69 @@ def test_limit_candidates_does_nothing_when_there_is_room():
     assert kept == names and dropped == 0
 
 
+def test_limit_candidates_keeps_a_prefix_of_the_list():
+    """Отобранные — начало списка, без перестановок и дырок.
+
+    На этом стоит поимённый список срезанных (`cut_by_limit`): взять их
+    можно ровно из хвоста. Если отбор когда-нибудь начнёт переставлять
+    кандидатов, в исключённых окажутся чужие имена — проверяем здесь.
+    """
+    names = [f"c{i:02d}" for i in range(60)]
+    priority = {n: round(1.0 - i * 0.01, 3) for i, n in enumerate(names)}
+
+    kept, dropped = stage2.limit_candidates(names, priority, key=lambda n: n, limit=20)
+
+    assert kept == names[:len(kept)]
+    assert len(kept) + dropped == len(names)
+
+
+# --- срез по потолку: он обязан быть виден --------------------------------
+
+def test_cut_by_limit_names_every_dropped_candidate():
+    """Срезанный потолком — такой же исключённый, и называется поимённо.
+
+    Раньше срез был единственным местом пайплайна, где кандидат исчезал
+    молча: ни в счётчиках, ни в таблице исключённых, которую требует ТЗ.
+    А режет потолок много — в сохранённых прогонах из 126 кандидатов до
+    признаков доходило 43.
+    """
+    cands = [{"name_en": f"c{i:02d}", "name_ru": f"к{i:02d}"} for i in range(6)]
+    # Хвост слабее и бюджета, и порога «силён сам по себе»: потолок режет ровно трёх.
+    priority = {"c00": 0.90, "c01": 0.80, "c02": 0.70, "c03": 0.20, "c04": 0.10, "c05": 0.05}
+
+    kept, dropped = stage2.limit_candidates(cands, priority, limit=3)
+    rows = stage2.cut_by_limit(cands, kept, priority)
+
+    assert len(rows) == dropped == 3
+    assert [r["name_en"] for r in rows] == ["c03", "c04", "c05"]
+    assert [r["name_ru"] for r in rows] == ["к03", "к04", "к05"]
+    # Строка исключённых читается теми же полями, что и все остальные.
+    assert all(set(r) == {"name_en", "name_ru", "probability", "score", "exclusion_reason"}
+               for r in rows)
+
+
+def test_cut_by_limit_explains_the_cut_by_the_numbers_it_was_made_on():
+    """Причина называет опору кандидата и опору последнего отобранного.
+
+    По этим двум числам срез проверяется без повторного прогона: видно, что
+    ни один срезанный не был сильнее оставленного.
+    """
+    cands = [{"name_en": "strong"}, {"name_en": "weak"}]
+    priority = {"strong": 0.62, "weak": 0.31}
+
+    rows = stage2.cut_by_limit(cands, cands[:1], priority)
+
+    assert len(rows) == 1
+    assert "потолку" in rows[0]["exclusion_reason"]
+    assert "0.31" in rows[0]["exclusion_reason"] and "0.62" in rows[0]["exclusion_reason"]
+
+
+def test_cut_by_limit_is_silent_when_nothing_was_cut():
+    """Потолок не сработал — лишних строк в исключённых не появляется."""
+    cands = [{"name_en": "a"}, {"name_en": "b"}]
+    assert stage2.cut_by_limit(cands, cands, {"a": 0.5, "b": 0.5}) == []
+
+
 # --- след имени: в собранном пуле и в независимых индексах ------------------
 
 def test_pool_trace_saturates_and_survives_a_missing_statistic():

@@ -95,7 +95,7 @@ def test_исчерпанный_ключ_это_тревога():
     вердикт = guard.openalex_verdict(body)
 
     assert вердикт["уровень"] == guard.ALARM
-    assert "бюджет ключа исчерпан" in вердикт["текст"]
+    assert "исчерпан бюджет ключа" in вердикт["текст"]
     assert "22 ч 24 мин" in вердикт["текст"], "срок сброса должен быть человеческим"
     assert "Что делать:" in вердикт["текст"]
     assert "arXiv" in вердикт["текст"], "цена отказа — два самых сильных признака"
@@ -242,7 +242,7 @@ def test_один_и_тот_же_вердикт_не_повторяется_ка
     second = guard.check(stand, journal, state, beat_hours=99)
 
     строки = (tmp_path / "budget.log").read_text(encoding="utf-8").splitlines()
-    assert len([s for s in строки if "бюджет ключа исчерпан" in s]) == 1
+    assert len([s for s in строки if "исчерпан бюджет ключа" in s]) == 1
     assert first["итог"] == guard.ALARM and second["итог"] == guard.ALARM
     assert first["выход"] == 1
 
@@ -258,7 +258,7 @@ def test_перемена_состояния_попадает_в_лог(tmp_path
     guard.check(FakeStand(сломанный), journal, state, beat_hours=99)
 
     текст = (tmp_path / "budget.log").read_text(encoding="utf-8")
-    assert "бюджет ключа исчерпан" in текст
+    assert "исчерпан бюджет ключа" in текст
 
 
 def test_отметка_проверки_появляется_даже_когда_всё_спокойно(tmp_path):
@@ -296,3 +296,30 @@ def test_страж_не_ходит_в_сеть_без_ключа(tmp_path, monk
                         lambda *a, **k: pytest.fail("страж пошёл в сеть без ключа"))
     guard.check(FakeStand(health_body()), guard.Journal(str(tmp_path / "budget.log")),
                 tmp_path / "budget.state")
+
+
+def test_остаток_анонимного_пула_не_выдаётся_за_остаток_ключа():
+    """У ключа 10 000 кредитов в сутки, у пула 1 000 — путать их нельзя.
+
+    «Остаток 543 из 10 000» про пул успокаивает ровно в тот момент, когда
+    успокаивать нельзя: на самом деле осталась половина запасного бюджета.
+    """
+    body = без_бюджета(health_body())
+    body["расход"] = {"источники": {"openalex": {"кредитов": 2, "бюджет": {
+        "режим": "анонимный пул", "остаток_кредитов": 543, "лимит_кредитов": 1000,
+        "сброс_через_с": 78260, "исчерпан": False}}}}
+
+    вердикт = guard.openalex_verdict(body)
+
+    assert вердикт["уровень"] == guard.WARN
+    assert "543 из 1000" in вердикт["текст"]
+    assert "543 из 10000" not in вердикт["текст"]
+
+
+def test_отказ_на_пуле_называет_оба_бюджета():
+    body = health_body()
+    body["источники"]["openalex"] = {"доступен": False, "ключ_есть": True,
+                                     "режим": "анонимный пул",
+                                     "причина": "HTTP 429 «Insufficient budget»"}
+    вердикт = guard.openalex_verdict(body)
+    assert "оба бюджета" in вердикт["текст"] and "анонимного пула" in вердикт["текст"]

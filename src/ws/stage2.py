@@ -122,12 +122,13 @@ import re
 import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 
 from .classifier import Classifier, OFFTOPIC, TECH
 from .features import FEATURE_RU, FeatureExtractor
-from .llm import LLM, CallLog
+from .llm import LLM, CallLog, report_names_topic
 from .model import Stage1Model
 from .sources import health
 from .sources.base import (BLOG, CODE, COMPANY, DATA, ENCYCLOPEDIA, MODEL, NEWS, PATENT,
@@ -820,8 +821,32 @@ def is_primary_doc(doc) -> bool:
 
 
 def primary_docs(docs: list) -> list:
-    """Первичные документы среди подтверждений кандидата."""
+    """Первичные документы среди подтверждений кандидата (без учёта названия)."""
     return [d for d in docs if is_primary_doc(d)]
+
+
+def report_confirms(name: str, doc) -> bool:
+    """Абзац отчёта подтверждает ИМЕННО эту технологию, а не соседнюю тему.
+
+    Правило и причина — в `llm.report_names_topic`: коннектор отчётов ищет
+    абзац по доле слов названия, и «islanding detection methods» подтверждались
+    абзацем Stanford AI Index, где совпали «detection» и «methods». Здесь
+    требуется точная фраза названия или его ядра.
+    """
+    return report_names_topic(name, {"title": _doc_get(doc, "title", "") or "",
+                                     "snippet": _doc_get(doc, "snippet", "") or ""})
+
+
+def real_primary_docs(name: str, docs: list) -> list:
+    """Первичные подтверждения, на которые можно опереть ИМЕННО это название.
+
+    От `primary_docs` отличается одним: отчёт считается первичным документом,
+    только если он называет технологию. Абзац отчёта по смежной теме остаётся
+    в выдаче оценкой аналитиков, но отметку о пониженной доверенности
+    (`rank_included`) собой не снимает и от исключения не спасает.
+    """
+    return [d for d in primary_docs(docs)
+            if _doc_get(d, "source_type") != REPORT or report_confirms(name, d)]
 
 
 def _is_wire(publisher: str) -> bool:
@@ -2014,6 +2039,20 @@ def evidence_for(sources: dict, name: str, base: list[SourceDoc], limit: int = 4
     # только к тем позициям, у которых прочих подтверждений было меньше
     # восьми (в робототехнике — ни к одной), а поле карточки «оценки в
     # аналитических отчётах» осталось пустым у 20 позиций из 32.
+    #
+    # Но бронь имеет смысл только для отчёта, который НАЗЫВАЕТ технологию:
+    # бронировали её ради поля «оценки в аналитических отчётах», а абзац,
+    # найденный по доле общих слов, это поле не заполняет — `finalize_card`
+    # его вычищает. Замер по семи сохранённым прогонам (105 позиций ТОП):
+    # отчёты занимали 195 мест в карточках, и лишь 11 абзацев называли
+    # технологию; вытесненными оказывались как раз препринты и публикации,
+    # найденные прямым поиском, — у «agent payment protocols» три препринта
+    # и публикация не доехали, и позиция осталась на шести пересказах
+    # Google News. Поэтому бронь получает только отчёт, прошедший проверку
+    # названия; остальные идут в хвост и попадают в выдачу, лишь если
+    # настоящих документов не хватило на восемь мест. Позиция при этом
+    # ничего не теряет: оценка аналитиков по смежной теме остаётся видна,
+    # но чужого места не занимает.
     seen = {d.url for d in base} | {_title_key(d) for d in base}
     out = list(base)
     reports: list[SourceDoc] = []
@@ -2023,8 +2062,15 @@ def evidence_for(sources: dict, name: str, base: list[SourceDoc], limit: int = 4
             seen.add(d.url)
             seen.add(tk)
             (reports if d.source_type == REPORT else out).append(d)
-    keep_reports = reports[:MAX_REPORT_DOCS]
-    return out[:EVIDENCE_LIMIT - len(keep_reports)] + keep_reports
+    on_topic = [d for d in reports if report_confirms(name, d)]
+    keep_reports = on_topic[:MAX_REPORT_DOCS]
+    body = out[:EVIDENCE_LIMIT - len(keep_reports)]
+    # Потолок на отчёты в карточке остаётся прежним: добор в свободные места
+    # не может провести в выдачу третий отчёт.
+    spare = min(EVIDENCE_LIMIT - len(keep_reports) - len(body),
+                MAX_REPORT_DOCS - len(keep_reports))
+    tail = [d for d in reports if d not in keep_reports][:spare] if spare > 0 else []
+    return body + tail + keep_reports
 
 
 def _names_firm(doc: SourceDoc, firm: str) -> bool:
@@ -2283,12 +2329,20 @@ def exclusion_reason(name: str, pred, feats: dict, docs: list[SourceDoc],
     # другого: ни первичного документа, ни трёх независимых редакций.
     # Если редакции есть — позиция остаётся, но получает отметку и понижение
     # ранга (`rank_included`, «подтверждено только пересказами в агрегаторе»).
-    if not primary_docs(docs):
+    if not real_primary_docs(name, docs):
         pubs = independent_publishers(docs)
         if pubs < AGGREGATOR_MIN_PUBS:
             repos = [d for d in docs if d.source_type in (CODE, MODEL)]
             tail = (" — любительский репозиторий первичным документом не считается"
                     if repos else "")
+            # Отчёт, в абзаце которого название не встречается, первичным
+            # документом не считается — и причина обязана это называть, иначе
+            # жюри видит «отчёт» в списке источников и «нет отчёта» в причине.
+            offrep = [d for d in docs if d.source_type == REPORT and not report_confirms(name, d)]
+            if offrep:
+                tail += (f"; {len(offrep)} "
+                         f"{_ru_plural(len(offrep), 'абзац отчёта совпал', 'абзаца отчёта совпали', 'абзацев отчёта совпали')} "
+                         f"по общим словам направления, названия технологии в них нет")
             return (f"нет первичного подтверждения: все {len(docs)} документов — пересказы "
                     f"в агрегаторе, блоги или пресс-релизы, ни одного уровня доверия 1–2 "
                     f"(публикация, препринт, патент, отчёт, профильное издание), и независимых "
@@ -2536,6 +2590,11 @@ def limit_candidates(cands: list, priority: dict, key=lambda c: c["name_en"],
     либо силён сам по себе (`CANDIDATE_STRONG`). Жёсткий предел —
     `CANDIDATE_CEILING` бюджетов: он и держит обещание по времени прогона.
     Возвращает (отобранные, сколько отброшено).
+
+    Отобранные — всегда НАЧАЛО поданного списка, без перестановок и дырок.
+    На этом стоит `cut_by_limit`: отброшенных надо назвать поимённо, а не
+    только посчитать, и взять их можно ровно из хвоста. Гарантия проверяется
+    тестом, иначе она молча сломается при первой же правке отбора.
     """
     limit = MAX_CANDIDATES if limit is None else limit
     if len(cands) <= limit:
@@ -2548,6 +2607,38 @@ def limit_candidates(cands: list, priority: dict, key=lambda c: c["name_en"],
             break
         kept.append(c)
     return kept, len(cands) - len(kept)
+
+
+def cut_by_limit(ranked: list, kept: list, priority: dict,
+                 key=lambda c: c["name_en"]) -> list[dict]:
+    """Строки исключённых для кандидатов, срезанных потолком.
+
+    Срез по потолку был единственным местом пайплайна, где кандидат исчезал
+    молча: он не попадал ни в счётчики (`stats["candidates"]` считался уже
+    после среза), ни в таблицу исключённых, которую требует ТЗ. А режет
+    потолок много: в сохранённых прогонах из 126 кандидатов до признаков
+    доходило 43. По выдаче нельзя было понять, что остальные восемьдесят
+    вообще были найдены, — и на вопрос «почему в ТОП нет вот этого» ответить
+    было нечем.
+
+    Причина в строке называет само число, по которому кандидат проиграл:
+    опору в собранных документах (`candidate_priority`) против опоры
+    последнего отобранного. Это и объяснение, и способ проверить срез, не
+    повторяя прогон.
+    """
+    if len(kept) >= len(ranked):
+        return []
+    weakest = min((priority.get(key(c), 0.0) for c in kept), default=0.0)
+    rows = []
+    for c in ranked[len(kept):]:
+        p = priority.get(key(c), 0.0)
+        rows.append({
+            "name_en": c["name_en"], "name_ru": c.get("name_ru") or c["name_en"],
+            "probability": 0.0, "score": 0,
+            "exclusion_reason": (f"срез по потолку кандидатов: опора в собранных документах "
+                                 f"{p:.2f} против {weakest:.2f} у последнего отобранного"),
+        })
+    return rows
 
 
 def rank_included(included: list[dict], name_stats: dict[str, dict],
@@ -2572,6 +2663,14 @@ def rank_included(included: list[dict], name_stats: dict[str, dict],
     """
     today = today or date.today()
     for r in included:
+        # Ранг считается дважды: до канонизации (по нему выбирается, какая из
+        # строк-двойников останется позицией) и после неё (объединённая
+        # позиция считается уже по унаследованным подтверждениям). Поэтому
+        # прошлые пометки снимаются: иначе на второй проход осталось бы
+        # понижение, которого в новом ранге уже нет, и жюри читало бы причину,
+        # не отражённую в числе.
+        r.pop("rank_penalty", None)
+        r.pop("paper_share", None)
         docs = r["documents"]
         kinds = {d["source_type"] for d in docs}
         r["evidence_kinds"] = len(kinds)
@@ -2637,11 +2736,25 @@ def rank_included(included: list[dict], name_stats: dict[str, dict],
         # источникам-агрегаторам. Позиция остаётся в выдаче (за ней независимые
         # редакции, иначе её снял бы `exclusion_reason`), но в голову списка
         # не идёт, и жюри читает причину прямо в выдаче.
-        if not primary_docs(r["documents"]):
+        # Отчёт засчитывается первичным документом, только если он называет
+        # технологию (`real_primary_docs`). Прежде это правило молчало почти
+        # всегда: коннектор отчётов ищет абзац по доле слов названия, двух
+        # забронированных мест под отчёты хватало любому кандидату, и восемь
+        # позиций финтех-ТОП из пятнадцати стояли на пересказах в агрегаторе
+        # без единого понижения — первичными считались абзац Stanford AI Index
+        # про долю компаний и абзац BIS про токенизацию госбумаг.
+        real = real_primary_docs(r["name_en"], r["documents"])
+        if not real:
+            offrep = [d for d in r["documents"]
+                      if d["source_type"] == REPORT and not report_confirms(r["name_en"], d)]
+            extra = (f"; {len(offrep)} "
+                     f"{_ru_plural(len(offrep), 'абзац отчёта', 'абзаца отчёта', 'абзацев отчёта')} "
+                     f"совпал{'и' if len(offrep) != 1 else ''} по общим словам направления, "
+                     f"названия технологии в них нет") if offrep else ""
             r["rank_score"] = round(r["rank_score"] * NO_PRIMARY_RANK, 4)
             notes.append(f"пониженная доверенность: ни одного источника уровня 1–2, "
                          f"только пересказы в агрегаторе "
-                         f"({pubs} независимых редакций)")
+                         f"({pubs} независимых редакций){extra}")
         # Понижение для «бумажных» кандидатов: чем больше доля публикаций
         # и препринтов среди подтверждений, тем ниже ранг. Академический вал
         # сам по себе не делает технологию слабым сигналом (см. §5
@@ -2701,8 +2814,74 @@ def drop_nameless_cases(rows: list[dict]) -> int:
         card["card_warnings"].append(
             "кейс убран: исполнителем назван владелец репозитория, а не компания, "
             "лаборатория или университет")
+        r["case_missing"] = "repo"
         r["rank_score"] = round(float(r.get("rank_score", 0.0)) * NO_CASE_RANK, 4)
         _add_penalty(r, "кейс без организации-исполнителя")
+        n += 1
+    return n
+
+
+# --- обязательное поле «кейс-пример» ---------------------------------------
+# ТЗ требует кейс применения у КАЖДОГО сигнала. Пустая строка этого требования
+# не закрывает и хуже, чем кажется: интерфейс просто не рисует блок «Кейс»
+# (`web/src/components/CardBlocks.tsx`, `if (!text) return null`), и жюри видит
+# карточку, в которой одного из обязательных полей нет вовсе, без объяснения.
+#
+# Замер по 14 сохранённым прогонам (210 позиций ТОП): кейс пуст у 64 позиций
+# (30 %, от 1 до 10 позиций на прогон). Вопреки первому впечатлению, `drop_
+# nameless_cases` виновата лишь в 8 из них; ещё 12 очистила `llm.finalize_card`
+# (исполнитель не назван по имени), а 44 модель честно вернула пустыми — в
+# подтверждениях действительно нет организации, которая бы это применила
+# («islanding detection methods»: восемь документов — статьи без внедрения).
+#
+# Отсюда решение. Выкидывать такую позицию из ТОП и брать замену — нельзя:
+# включённых кандидатов в среднем 24,6 на прогон, то есть запас всего ~10 при
+# 15 местах, а на прогонах по энергетике и инфраструктуре пусты 9 и 10 позиций
+# из 15 — заменить их нечем. Хуже того, замена бьёт ровно по слабым сигналам:
+# отсутствие названного исполнителя — признак ранней стадии, а не брака, и в
+# датасете организаторов такие сигналы есть. Поэтому поле не остаётся пустым,
+# а заполняется явной строкой о том, что организация-исполнитель в источниках
+# не названа, и позиция получает то же понижение ранга, что и кейс без
+# исполнителя: сигнал с проверяемым кейсом обязан стоять выше.
+CASE_ABSENT_REPO = ("Проверяемого кейса нет: во всех {n} подтверждениях единственный "
+                    "названный исполнитель — владелец репозитория, а не компания, "
+                    "лаборатория или университет.")
+CASE_ABSENT = ("Проверяемого кейса нет: ни в одном из {n} подтверждений не названа "
+               "организация — компания, лаборатория или университет, — которая "
+               "применила бы технологию.")
+CASE_ABSENT_NODOCS = ("Проверяемого кейса нет: организация-исполнитель в подтверждениях "
+                      "не названа.")
+
+
+def fill_missing_cases(rows: list[dict]) -> int:
+    """Пустой кейс → явная строка о том, что исполнителя в источниках нет.
+
+    Вызывается после `drop_nameless_cases`: та решает, что кейсом не является,
+    а эта закрывает требование ТЗ «кейс у каждого сигнала» честной формулировкой
+    вместо молчания. Понижение ранга ставится один раз — позициям, которым его
+    не поставила `drop_nameless_cases`. Возвращает число заполненных полей.
+    """
+    n = 0
+    for r in rows:
+        card = r.get("card")
+        if card is None:
+            continue
+        if (card.get("case") or "").strip():
+            continue
+        docs = r.get("documents") or []
+        if r.get("case_missing") == "repo":
+            card["case"] = CASE_ABSENT_REPO.format(n=len(docs))
+        elif docs:
+            card["case"] = CASE_ABSENT.format(n=len(docs))
+        else:
+            card["case"] = CASE_ABSENT_NODOCS
+        warns = card.setdefault("card_warnings", [])
+        if not any(str(w).lower().startswith("кейс") for w in warns):
+            warns.append("кейс: организация-исполнитель ни в одном подтверждении не названа")
+        if r.get("case_missing") != "repo":
+            r["case_missing"] = "none"
+            r["rank_score"] = round(float(r.get("rank_score", 0.0)) * NO_CASE_RANK, 4)
+            _add_penalty(r, "кейс без организации-исполнителя")
         n += 1
     return n
 
@@ -2765,6 +2944,554 @@ def inherit_maturity(rows: list[dict], name_stats: dict[str, dict], area_words: 
                 n += 1
                 break
     return n
+
+
+# --- канонизация финального списка ----------------------------------------
+#
+# Что чинится. Склеек у этапа две, и обе слепы к третьему способу назвать одно
+# и то же. `merge_similar` сравнивает ОБЩИЕ СЛОВА имён, `merge_by_docs` — ОБЩИЕ
+# ДОКУМЕНТЫ. У «kya» с «know your agent» общих слов нет вовсе; у «stablecoin
+# rails» с «stablecoin infrastructure» общее слово одно, и по нему же похожи
+# два десятка соседей; документы у них тоже разные — это разные заметки об
+# одном и том же.
+#
+# Чего это стоило. На сохранённых прогонах по финтеху пятнадцать мест ТОП
+# занимали девять-десять различных технологий: «know your agent» и «kya (know
+# your agent)»; «stablecoin infrastructure», «stablecoin rails» и «stablecoin
+# payments»; «agent identity verification», «ai agent verification» и «ai
+# identity verification»; «quantum resistant cryptography» и «post quantum
+# cryptography». Заказчик читает ТОП-15 глазами и сверяет со своим датасетом —
+# шесть мест из пятнадцати уходили в повтор, а кандидаты с шестнадцатого
+# места, ради которых уже посчитаны признаки и подтверждения, до выдачи не
+# доезжали вовсе.
+#
+# Где стоит. На ФИНАЛЬНОМ списке — после правил исключения, до ранга и до
+# отбора пятнадцати позиций. К этому моменту строк три десятка, а не полторы
+# сотни, и можно сравнить ВСЕ пары, а не первое совпадение по порядку, как в
+# `merge_similar`: там результат зависит от того, чьё имя извлечение выписало
+# раньше, и ровно поэтому на сохранённых прогонах «ai agent verification» и
+# «agent identity verification» разошлись по разным группам.
+#
+# Порядок правил — от дешёвых к дорогим. Сначала три правила по именам, они
+# ничего не стоят и детерминированы; и только по спорным парам, которые они не
+# решили, — один вызов модели с вопросом «это одна технология или разные», с
+# кэшем на диске. Без ключей модели канонизация работает на одних правилах.
+
+# Хвост имени, называющий КЛАСС решения, а не саму технологию: «stablecoin
+# rails», «stablecoin infrastructure» и «stablecoin payments» — три имени
+# одного. Слова здесь общие, без привязки к области: тот же хвост сводит
+# «agent payment protocols» с «agent payment layers», а «llm quantization
+# frameworks» — с «llm quantization».
+CANON_TAIL_WORDS = frozenset({
+    "infrastructure", "rails", "rail", "payments", "payment",
+    "settlement", "settlements", "network", "networks", "networking",
+    "platform", "platforms", "protocol", "protocols", "framework", "frameworks",
+    "stack", "stacks", "layer", "layers", "system", "systems",
+    "solution", "solutions", "service", "services", "tool", "tools", "toolkit",
+    "technology", "technologies", "architecture", "architectures",
+    "pipeline", "pipelines", "suite", "api", "apis", "sdk",
+})
+CANON_TAIL_STEMS = frozenset(_stem(w) for w in CANON_TAIL_WORDS)
+
+# Синонимы: разные слова одного смысла в именах технологий. Список
+# намеренно короткий и общеязыковой — это не словарь области и тем более не
+# список чьих-то сигналов, а те случаи, где английский язык просто позволяет
+# два написания одного понятия. Всё, что сложнее, решает модель.
+CANON_SYNONYMS: tuple[tuple[str, str], ...] = (
+    ("quantum resistant", "postquantum"),
+    ("quantum safe", "postquantum"),
+    ("quantum secure", "postquantum"),
+    ("quantum proof", "postquantum"),
+    ("post quantum", "postquantum"),
+    ("distributed ledger", "blockchain"),
+    ("zero knowledge", "zeroknowledge"),
+    ("dlt", "blockchain"),
+    ("zk", "zeroknowledge"),
+)
+# Сколько лишних слов в ядре имени ещё считается тем же понятием. Одно — это
+# уточняющее прилагательное («ai agent verification» → «agent identity
+# verification»); значение то же, что у `SAME_CONCEPT_EXTRA`, и по той же
+# причине: два лишних слова — уже другой класс технологии.
+CANON_CORE_EXTRA = 1
+# Доля общих слов, с которой пара считается спорной и уходит к модели: одно
+# общее слово из трёх. Ниже — это уже просто соседи по направлению, у которых
+# совпало слово направления. Порог низкий сознательно: спорных пар от этого
+# прибавляется единицы (на шести сохранённых прогонах 8–26 пар на область,
+# один вопрос к модели), а ловятся ими как раз пары без общих слов в ядре —
+# «know your agent» и «agent identity verification».
+CANON_ASK_SHARE = 0.3
+# Потолок спорных пар в одном вопросе к модели: список отсортирован по рангу,
+# и пары, до которых дело не дошло, стоят настолько низко, что в ТОП-15 не
+# попадут при любом вердикте.
+CANON_ASK_MAX = 40
+# Подтверждений у объединённой позиции. Полтора обычных набора
+# (`EVIDENCE_LIMIT`): по ним пишется карточка, и список ссылок в ней должен
+# остаться читаемым, но подтверждения двойника обязаны в него попасть.
+CANON_DOCS_MAX = 12
+CANON_CACHE = DATA / "canon_cache.json"
+
+
+def canon_text(text: str) -> str:
+    """Имя одними словами: строчные буквы, знаки — пробелы, синонимы сведены.
+
+    «Quantum-resistant cryptography» и «post quantum cryptography» после этого
+    отличаются нулём слов, а не двумя.
+    """
+    t = " " + re.sub(r"[^a-z0-9]+", " ", text.lower()).strip() + " "
+    for phrase, canon in CANON_SYNONYMS:
+        t = t.replace(f" {phrase} ", f" {canon} ")
+    return t.strip()
+
+
+def canon_forms(name: str) -> list[str]:
+    """Формы имени: без скобок и содержимое каждых скобок отдельно.
+
+    «kya (know your agent)» → ['kya', 'know your agent']: имя со скобками само
+    называет обе формы, и сравнивать соседей надо с каждой.
+    """
+    inner = re.findall(r"\(([^)]*)\)", name)
+    main = re.sub(r"\([^)]*\)", " ", name)
+    forms = [re.sub(r"\s+", " ", f).strip() for f in [main] + inner]
+    return [f for f in dict.fromkeys(forms) if f]
+
+
+def canon_initials(phrase: str) -> set[str]:
+    """Аббревиатуры, которые даёт фраза: «know your agent» → 'kya',
+    «proof of reserves» → 'por' и 'pr'.
+
+    Две формы нужны потому, что служебное слово в аббревиатуру то входит
+    (POR), то нет (PQC от «post-quantum cryptography»). Однобуквенные и
+    длинные отбрасываем: первое совпадает со всем подряд, второе аббревиатурой
+    уже не бывает.
+    """
+    words = re.findall(r"[a-z0-9]+", phrase.lower())
+    if len(words) < 2:
+        return set()
+    out = set()
+    for form in ("".join(w[0] for w in words),
+                 "".join(w[0] for w in words if w not in MERGE_DROP)):
+        if 2 <= len(form) <= 6:
+            out.add(_stem(form))
+    return out
+
+
+def canon_expansions(names: list[str]) -> dict[str, tuple[str, ...]]:
+    """Расшифровки, которые список имён даёт сам себе.
+
+    Аббревиатура не всегда занимает имя целиком: «institutional RWA
+    tokenization» и «tokenized real world assets» — одно и то же, но «rwa»
+    здесь только одно слово из трёх. Поэтому по соседним именам списка
+    собирается словарь «аббревиатура → слова расшифровки»: у каждого имени
+    берутся подряд идущие окна слов, и первые буквы окна становятся ключом.
+    Окно от трёх слов: двухбуквенные ключи совпадают со слишком многим.
+
+    Словарь строится ТОЛЬКО из имён этого же прогона — никаких внешних
+    списков сокращений: расшифровка обязана быть в документах, а не в нашей
+    памяти.
+    """
+    out: dict[str, tuple[str, ...]] = {}
+    for name in names:
+        for form in canon_forms(name):
+            words = re.findall(r"[a-z0-9]+", canon_text(form))
+            for i in range(len(words)):
+                for n in range(3, 7):
+                    window = words[i:i + n]
+                    if len(window) < n:
+                        break
+                    short = "".join(w[0] for w in window)
+                    if not 3 <= len(short) <= 6:
+                        continue
+                    stems = tuple(sorted({_stem(w) for w in window
+                                          if w not in MERGE_DROP and len(w) > 2}))
+                    if len(stems) >= 2:
+                        out.setdefault(_stem(short), stems)
+    return out
+
+
+def canon_core(form: str, area_words: set[str]) -> tuple[str, ...]:
+    """Ядро одной формы имени — `_core_words` по приведённым синонимам."""
+    return _core_words(canon_text(form), area_words)
+
+
+def canon_head(core: tuple[str, ...]) -> tuple[str, ...]:
+    """Ядро без хвоста-класса решения.
+
+    Если после отбрасывания не осталось ничего, имя состоит из одного класса
+    решений («payment rails») — тогда голова равна ядру: отбрасывать нечего,
+    иначе имя слилось бы с любым другим таким же.
+    """
+    head = tuple(w for w in core if w not in CANON_TAIL_STEMS)
+    return head or core
+
+
+@dataclass(frozen=True)
+class NameShape:
+    """Разбор имени для сравнения: ядра форм, головы без хвостов, аббревиатуры."""
+
+    name: str
+    cores: tuple[frozenset, ...]      # ядра всех форм имени, включая расшифрованные
+    written: tuple[frozenset, ...]    # только ядра форм КАК НАПИСАНО, без расшифровок
+    heads: tuple[frozenset, ...]      # они же без хвоста-класса решения
+    tailed: bool                      # хвост-класс в имени был
+    abbrevs: frozenset                # аббревиатуры, которые имя даёт
+    head_tokens: frozenset            # односложные головы: сами кандидаты в аббревиатуру
+
+
+def name_shape(name: str, area_words: set[str],
+               expansions: dict[str, tuple[str, ...]] | None = None) -> NameShape:
+    """Разобрать имя один раз — дальше сравниваются только эти множества.
+
+    `expansions` — словарь `canon_expansions`: если слово имени оказалось
+    аббревиатурой, у имени появляется ВТОРОЕ ядро, где вместо аббревиатуры
+    стоит расшифровка. Прежнее ядро при этом остаётся: имя сравнивается и как
+    написано, и как расшифровано.
+    """
+    cores: list[frozenset] = []
+    written: list[frozenset] = []
+    heads: list[frozenset] = []
+    abbrevs: set[str] = set()
+    head_tokens: set[str] = set()
+    tailed = False
+    for form in canon_forms(name):
+        abbrevs |= canon_initials(form)
+        core = canon_core(form, area_words)
+        if not core:
+            continue
+        written.append(frozenset(core))
+        variants = [core]
+        for word in core:
+            full = (expansions or {}).get(word)
+            if full and not set(full) <= set(core):
+                variants.append(tuple(sorted(set(core) - {word} | set(full))))
+        for variant in variants:
+            head = canon_head(variant)
+            cores.append(frozenset(variant))
+            heads.append(frozenset(head))
+            if len(head) < len(variant):
+                tailed = True
+            if len(head) == 1:
+                head_tokens |= set(head)
+    return NameShape(name, tuple(dict.fromkeys(cores)), tuple(dict.fromkeys(written)),
+                     tuple(dict.fromkeys(heads)), tailed,
+                     frozenset(abbrevs), frozenset(head_tokens))
+
+
+def _nested(a: frozenset, b: frozenset, least: int, strict: bool) -> bool:
+    small, big = (a, b) if len(a) <= len(b) else (b, a)
+    if len(small) < least or not small:
+        return False
+    if strict and small == big:
+        return False
+    return small <= big and len(big) - len(small) <= CANON_CORE_EXTRA
+
+
+def same_technology(a: NameShape, b: NameShape) -> str:
+    """Почему два имени — одна технология; пусто, если дешёвые правила молчат.
+
+    Правила названы по-русски: строка возвращается в выдачу, и жюри читает,
+    на каком основании две позиции стали одной.
+    """
+    # 1. Совпало ядро любой пары форм. Сюда попадает и аббревиатура в скобках
+    #    («kya (know your agent)» и «know your agent»), и пара синонимов
+    #    («quantum resistant cryptography» и «post quantum cryptography»).
+    if any(x == y for x in a.cores for y in b.cores):
+        return "одно ядро имени"
+    # 2. Аббревиатура и расшифровка: «kya framework» и «know your agent».
+    #    Сравнивается голова из одного слова — хвост-класс аббревиатуре не мешает.
+    if (a.head_tokens & b.abbrevs) or (b.head_tokens & a.abbrevs):
+        return "аббревиатура и расшифровка"
+    # 3. Синонимичный хвост: у обоих имён хвост называет класс решения, а
+    #    головы совпали или отличаются одним уточняющим словом. «stablecoin
+    #    rails», «stablecoin infrastructure», «regulated stablecoin payments».
+    #    Требование «хвост есть у обоих» обязательно: без него зонтичное имя
+    #    («stablecoins», «fiat stablecoins») поглотило бы настоящий сигнал —
+    #    та же опасность, из-за которой `merge_similar` не трогает односложные
+    #    ядра. Здесь зонтичное имя хвоста не имеет и под правило не подпадает.
+    if a.tailed and b.tailed:
+        if any(_nested(x, y, least=1, strict=False) for x in a.heads for y in b.heads):
+            return "синонимичный хвост: один класс решений"
+    # 4. Вложенность ядер: голова одного имени целиком входит в голову другого
+    #    и отличается одним словом. «ai agent verification» ⊂ «agent identity
+    #    verification». Меньшая голова обязана быть из двух слов и более: по
+    #    одному слову совпадают и зонтичный термин, и его частный случай.
+    if any(_nested(x, y, least=2, strict=True) for x in a.heads for y in b.heads):
+        return "ядро одного имени вложено в ядро другого"
+    return ""
+
+
+def canon_unexpanded(shape: NameShape, expansions: dict[str, tuple[str, ...]]) -> bool:
+    """Имя с нераскрытой аббревиатурой: «kya framework» при «know your agent»
+    в списке, «institutional rwa tokenization» при «tokenized real world
+    assets», «gnn surrogates for supply chain» при «graph neural networks…».
+
+    Такое имя не становится именем позиции: карточка «KYA framework» жюри
+    ничего не говорит, а расшифровка — говорит. Имя, которое расшифровывает
+    себя само («kya (know your agent)», «explainable ai (xai)»), сюда не
+    попадает: расшифровка в нём есть, и смотрим мы на ядра КАК НАПИСАНО,
+    а не на подставленные.
+    """
+    for core in shape.written:
+        for word in core:
+            full = expansions.get(word)
+            if full and not any(set(full) <= set(c) for c in shape.written):
+                return True
+    return False
+
+
+def _canon_leader_key(row: dict, shape: NameShape,
+                      expansions: dict[str, tuple[str, ...]]) -> tuple:
+    """Какая из строк-двойников остаётся позицией — и, значит, её именем.
+
+    1. Имя с нераскрытой аббревиатурой уступает расшифровке: карточка «KYA
+       framework» жюри ничего не говорит, «know your agent» — говорит.
+    2. Дальше — СИЛЬНЕЙШАЯ строка по рангу. Ранг уже сложен из всего, что мы
+       знаем о позиции, включая след имени в собранном пуле и узость
+       названия, — то есть в нём уже учтено, каким из имён технологию
+       называют сами источники. Брать вместо ранга отдельные числа значит
+       считать их дважды, а выбирать «имя покороче» — терять позицию: на
+       сохранённом прогоне по робототехнике «neuromorphic optoelectronic
+       sensors» с рангом 0,82 ушёл бы под имя двойника с рангом 0,32, и
+       сигнал организаторов упал бы из головы списка в хвост.
+    3. Затем более короткое имя и алфавит: при равном ранге порядок обязан
+       повторяться от прогона к прогону.
+
+    Позиция и имя — одна и та же строка сознательно: вероятность, признаки и
+    объяснение вердикта измерены по конкретной фразе, и показывать их под
+    другим именем нельзя.
+    """
+    strength = row.get("rank_score")
+    if strength is None:                      # ранг ещё не считали (тесты, ранние вызовы)
+        strength = row.get("probability", 0.0)
+    return (1 if canon_unexpanded(shape, expansions) else 0,
+            -float(strength or 0.0),
+            len(row["name_en"].split()), len(row["name_en"]), row["name_en"])
+
+
+def canon_documents(rows: list[dict], cap: int = CANON_DOCS_MAX) -> list[dict]:
+    """Подтверждения объединённой позиции: по кругу от каждой строки группы.
+
+    Круговой обход, а не «сначала лидер, потом остальные»: у лидера
+    подтверждений обычно уже восемь, и при простом дописывании в хвост
+    источники двойника не попали бы в карточку вовсе — хотя именно они и
+    показывают жюри, что технология одна, а имён у неё два. Дубликаты
+    снимаются по ссылке и по названию: одна и та же заметка приходит к двум
+    кандидатам под разными адресами.
+    """
+    lists = [list(r.get("documents") or []) for r in rows]
+    seen: set[str] = set()
+    out: list[dict] = []
+    for i in range(max((len(x) for x in lists), default=0)):
+        for docs in lists:
+            if i >= len(docs):
+                continue
+            d = docs[i]
+            url = (str(d.get("url") or "")).strip().lower()
+            title = re.sub(r"[^a-zа-я0-9]+", " ", str(d.get("title") or "").lower()).strip()[:120]
+            if (url and url in seen) or (title and title in seen):
+                continue
+            seen.add(url)
+            seen.add(title)
+            out.append(d)
+            if len(out) >= cap:
+                return out
+    return out
+
+
+def canon_overlap(a: NameShape, b: NameShape) -> float:
+    """Насколько похожи головы имён: доля общих слов от меньшей головы."""
+    best = 0.0
+    for x in a.heads:
+        for y in b.heads:
+            least = min(len(x), len(y))
+            if least:
+                best = max(best, len(x & y) / least)
+    return best
+
+
+def canon_disputed(rows: list[dict], shapes: list[NameShape], joined,
+                   limit: int = CANON_ASK_MAX) -> list[tuple[str, str]]:
+    """Пары, про которые дешёвые правила молчат, а сходство велико.
+
+    Ровно такие пары и остаются человеку на глаз: «agentic commerce» и
+    «agentic payments», «photonic tensor cores» и «photonic tensor computing»,
+    «fiat stablecoins» и «stablecoin infrastructure». Правилом их не решить —
+    ответ зависит от того, стоит ли за уточнением отдельная технология, а это
+    знание о предмете, а не о словах.
+    """
+    found: list[tuple[float, int, int]] = []
+    for i in range(len(rows)):
+        for j in range(i + 1, len(rows)):
+            if joined(i, j):
+                continue
+            share = canon_overlap(shapes[i], shapes[j])
+            if share >= CANON_ASK_SHARE:
+                found.append((share, i, j))
+    # Сначала самые похожие: если пар больше потолка, вопрос достаётся тем,
+    # у кого шанс оказаться одним и тем же выше. При равном сходстве —
+    # по порядку строк, чтобы список вопросов повторялся от прогона к прогону.
+    found.sort(key=lambda x: (-x[0], x[1], x[2]))
+    return [(rows[i]["name_en"], rows[j]["name_en"]) for _, i, j in found[:limit]]
+
+
+CANON_SYSTEM = """Ты эксперт по технологическому скаутингу. Тебе дают пары
+английских названий технологий, выписанных из новостей, статей, патентов и
+репозиториев одного направления.
+
+Для каждой пары реши, называют ли эти два имени ОДНУ И ТУ ЖЕ технологию.
+
+- "same": true — это два имени одного решения: аббревиатура и расшифровка,
+  синонимы, одно и то же с разным словом-классом (rails / infrastructure /
+  platform / protocol), разная степень общности, за которой не стоит
+  отдельной технологии.
+- "same": false — это разные технологии, даже если они из одной области,
+  решают смежные задачи, упоминаются в одних новостях или у них общее слово.
+
+Если сомневаешься — отвечай false: лишняя строка в отчёте дешевле потерянной
+технологии.
+
+Отвечай ТОЛЬКО JSON-массивом, в том же порядке, что и вход:
+[{"i": 0, "same": true}, {"i": 1, "same": false}]"""
+
+
+def ask_same_technology(llm, pairs: list[tuple[str, str]],
+                        cache_file: Path | None = None) -> dict[tuple[str, str], bool]:
+    """Один вызов модели по спорным парам; вердикты кэшируются на диске.
+
+    Кэш пар, а не ответа целиком: набор спорных пар зависит от того, что
+    попало в выдачу, а вердикт по паре имён — нет, и в соседнем прогоне той же
+    области он переиспользуется. В ключе стоит модель: после её смены вердикты
+    пересчитываются, иначе замер моделей сравнивал бы кэш сам с собой.
+
+    Отказ модели не ломает ничего: канонизация уже отработала правилами по
+    именам, просто спорные пары останутся разными позициями.
+    """
+    path = CANON_CACHE if cache_file is None else cache_file
+    cache: dict[str, bool] = {}
+    if path and path.exists():
+        try:
+            cache = {k: bool(v) for k, v in json.loads(path.read_text()).items()}
+        except Exception:
+            cache = {}
+    model = str(getattr(llm, "model", "") or "")
+    key = lambda p: f"{model}|{p[0]}|{p[1]}"          # noqa: E731
+    todo = [p for p in pairs if key(p) not in cache]
+    if todo and getattr(llm, "available", False):
+        user = json.dumps([{"i": n, "a": a, "b": b} for n, (a, b) in enumerate(todo)],
+                          ensure_ascii=False)
+        data = []
+        try:
+            data = llm.complete_json("классификация: одна технология или разные",
+                                     CANON_SYSTEM, user, max_tokens=2000)
+        except Exception as exc:                       # сеть, 429, нечитаемый ответ
+            log.warning("канонизация названий: модель не ответила — %s", exc)
+        got: dict[int, bool] = {}
+        for item in data if isinstance(data, list) else []:
+            if not isinstance(item, dict):
+                continue
+            try:
+                i = int(item.get("i"))
+            except (TypeError, ValueError):
+                continue
+            if 0 <= i < len(todo):
+                got[i] = bool(item.get("same"))
+        if got:
+            for i, pair in enumerate(todo):
+                if i in got:
+                    cache[key(pair)] = got[i]
+            try:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(json.dumps(cache, ensure_ascii=False))
+            except Exception as exc:
+                log.warning("канонизация названий: кэш не записан — %s", exc)
+    return {p: cache[key(p)] for p in pairs if key(p) in cache}
+
+
+def canonize(rows: list[dict], area_words: set[str],
+             judge=None, ask_limit: int = CANON_ASK_MAX) -> tuple[list[dict], list[dict]]:
+    """Свести строки-двойники финального списка в одну позицию.
+
+    Возвращает (строки, объединения). Объединённая позиция — это сильнейшая
+    строка группы (`_canon_leader_key`), унаследовавшая подтверждения всех
+    двойников; имена остальных остаются при ней полями `merged_names` и
+    `merged_reason`, чтобы из выдачи не пропало ни одно название: заказчик
+    сверяет ТОП со своим датасетом по именам.
+
+    Сравниваются ВСЕ пары, а не первое совпадение подряд: групп получается
+    столько, сколько различных технологий в списке, и результат не зависит от
+    порядка строк. `judge` — необязательный вердикт модели по спорным парам;
+    без него работают только правила по именам.
+    """
+    expansions = canon_expansions([r["name_en"] for r in rows])
+    shapes = [name_shape(r["name_en"], area_words, expansions) for r in rows]
+    n = len(rows)
+    parent = list(range(n))
+
+    def find(i: int) -> int:
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    reason: dict[int, str] = {}
+
+    def union(i: int, j: int, rule: str) -> None:
+        a, b = find(i), find(j)
+        if a == b:
+            return
+        parent[max(a, b)] = min(a, b)         # группа держится за самую раннюю строку
+        # Правило запоминаем за ОБЕИМИ строками пары: какая из них станет
+        # именем позиции, а какая уйдёт в `merged_names`, решится позже.
+        reason.setdefault(i, rule)
+        reason.setdefault(j, rule)
+
+    for i in range(n):
+        for j in range(i + 1, n):
+            rule = same_technology(shapes[i], shapes[j])
+            if rule:
+                union(i, j, rule)
+
+    pairs = canon_disputed(rows, shapes, lambda i, j: find(i) == find(j), ask_limit)
+    if pairs and judge is not None:
+        try:
+            verdict = judge(pairs) or {}
+        except Exception as exc:
+            log.warning("канонизация названий: вердикт модели не получен — %s", exc)
+            verdict = {}
+        index = {r["name_en"]: i for i, r in enumerate(rows)}
+        # Идём по списку заданных вопросов, а не по словарю ответа: порядок
+        # объединений не должен зависеть от того, как модель разложила ключи.
+        for pair in pairs:
+            if not verdict.get(pair):
+                continue
+            i, j = index.get(pair[0]), index.get(pair[1])
+            if i is not None and j is not None:
+                union(i, j, "модель: одна и та же технология")
+
+    members: dict[int, list[int]] = {}
+    for i in range(n):
+        members.setdefault(find(i), []).append(i)
+
+    out: list[dict] = []
+    merges: list[dict] = []
+    for i in range(n):
+        if find(i) != i:
+            continue
+        group = members[i]
+        if len(group) == 1:
+            out.append(rows[i])
+            continue
+        lead = min(group, key=lambda k: _canon_leader_key(rows[k], shapes[k], expansions))
+        rest = [k for k in group if k != lead]
+        row = rows[lead]
+        row["documents"] = canon_documents([rows[lead]] + [rows[k] for k in rest])
+        row["primary_sources"] = len(primary_docs(row["documents"]))
+        row["merged_names"] = [rows[k]["name_en"] for k in rest]
+        row["merged_reason"] = "; ".join(
+            f"«{rows[k]['name_en']}» — {reason.get(k, 'одна технология')}" for k in rest)
+        out.append(row)
+        merges.append({"kept": row["name_en"], "merged": list(row["merged_names"]),
+                       "reason": row["merged_reason"]})
+    return out, merges
 
 
 def select_top(included: list[dict], top: int, area_words: set[str],
@@ -2973,8 +3700,13 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
     pool_stats = {c["name_en"]: name_evidence(c["name_en"], index=index) for c in cands}
     priority = {c["name_en"]: candidate_priority(c, docs, pool_stats) for c in cands}
     cands.sort(key=lambda c: (-priority[c["name_en"]], c["name_en"]))
+    ranked = cands
     cands, dropped = limit_candidates(cands, priority)
     if dropped:
+        # Срезанные потолком — такие же исключённые, как все остальные, и
+        # называются поимённо: иначе самый массовый фильтр пайплайна остаётся
+        # невидимым и в выдаче, и в счётчиках.
+        noise.extend(cut_by_limit(ranked, cands, priority))
         say(f"Кандидатов: {len(cands) + dropped}, в расчёт берём {len(cands)} "
             f"с наибольшей поддержкой в собранных документах")
     else:
@@ -3046,7 +3778,7 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
             # Сколько подтверждений первичные (доверие 1–2, не агрегатор и не
             # любительский репозиторий) — число, по которому жюри видит, на чём
             # позиция стоит; правило «нет первичного подтверждения» смотрит туда же.
-            "primary_sources": len(primary_docs(ed)),
+            "primary_sources": len(real_primary_docs(name, ed)),
             "name_evidence": {"documents": stats_name.get("doc_n", 0),
                               "publishers": stats_name.get("doc_pub", 0)},
         })
@@ -3074,6 +3806,24 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
 
     included = [r for r in rows if not r["exclusion_reason"]]
     excluded = [r for r in rows if r["exclusion_reason"]] + noise
+    # Канонизация: свести к одной позиции имена одной и той же технологии,
+    # которых не увидели склейки по словам и по документам («kya» и «know your
+    # agent», «stablecoin rails» и «stablecoin infrastructure»). Стоит до
+    # отбора ТОП, чтобы освободившееся место досталось следующему кандидату,
+    # а не пропало. Ранг при этом считается дважды: сначала — чтобы выбрать,
+    # какая из строк-двойников останется позицией (её вероятность и признаки
+    # измерены по её же фразе), потом заново — уже по унаследованным
+    # подтверждениям объединённой позиции.
+    judge = None
+    if llm.available:
+        judge = lambda pairs: ask_same_technology(llm, pairs)   # noqa: E731
+    rank_included(included, name_stats, area_words_early, today)
+    included, canon = canonize(included, area_words_early, judge=judge)
+    canonized = sum(len(m["merged"]) for m in canon)
+    if canonized:
+        say(f"Сведено имён одной технологии: {canonized}")
+        for m in canon:
+            log.info("канонизация: «%s» ← %s", m["kept"], ", ".join(m["merged"]))
     # Ранг: вероятность модели, балл по методике и разнообразие подтверждений
     # (сколько типов источников подтверждают сигнал — новости, код, патенты…).
     rank_included(included, name_stats, area_words_early, today)
@@ -3118,6 +3868,11 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
     nameless = drop_nameless_cases(top_rows)
     if nameless:
         say(f"Кейсов без организации-исполнителя: {nameless}")
+    # ТЗ требует кейс у каждого сигнала: пустое поле заменяем явной строкой,
+    # иначе интерфейс не покажет блок «Кейс» вовсе (см. `fill_missing_cases`).
+    filled = fill_missing_cases(top_rows)
+    if filled:
+        say(f"Позиций без проверяемого кейса: {filled} — поле заполнено явной строкой")
     order_top(top_rows)
 
     timings["карточки"] = round(time.time() - t0 - sum(timings.values()), 1)
@@ -3132,6 +3887,16 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
         # история, вышедшая из извлечения под разными именами.
         "merged_by_name": merged_by_name,
         "merged_by_docs": merged_by_docs,
+        # Сколько кандидатов срезал потолок: главный по массовости фильтр
+        # пайплайна, и без этого числа `candidates` выглядел вдвое меньше,
+        # чем был. Каждый срезанный назван в `excluded` своей причиной.
+        "cut_by_limit": dropped,
+        # Сколько вердиктов «не по направлению» сняло правило относимости:
+        # правило спорит с моделью, и по этому числу видно, как часто.
+        "offtopic_overruled": clf.overruled,
+        # Сведено канонизацией финального списка: аббревиатуры, синонимичные
+        # хвосты и вложенные ядра, которых не видят обе склейки выше.
+        "canonized": canonized,
         # Сколько позиций реально набралось против запрошенных: если меньше,
         # дело не в правилах ранга, а в том, сколько кандидатов дожило до
         # признаков, — это видно рядом в `candidates` и `excluded`.

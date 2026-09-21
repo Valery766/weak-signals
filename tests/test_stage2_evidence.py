@@ -393,8 +393,251 @@ def test_no_reports_means_no_reserved_slots(doc, list_source):
     assert len(out) == stage2.EVIDENCE_LIMIT
 
 
+def test_offtopic_report_does_not_take_a_reserved_slot(doc, list_source):
+    """Бронь под отчёт — только для абзаца, где названа технология.
+
+    Бронь заводилась ради поля «оценки в аналитических отчётах», а абзац,
+    найденный по доле общих слов, это поле не заполняет. По семи сохранённым
+    прогонам (105 позиций ТОП) отчёты занимали 195 мест в карточках и лишь
+    11 абзацев называли технологию; вытеснялись при этом препринты и
+    публикации прямого поиска — у «agent payment protocols» так не доехали
+    три препринта и публикация.
+    """
+    name = "agent payment protocols"
+    base = [doc(f"Пересказ {i} про agent payment protocols", source_type=NEWS, trust_level=3,
+                url=f"https://news.google.com/b-{i}") for i in range(6)]
+    found = list_source([
+        doc("Препринт про agent payment protocols", source_type=PREPRINT, trust_level=1,
+            url="https://arxiv.org/abs/1"),
+        doc("Публикация про agent payment protocols", source_type=PUBLICATION, trust_level=1,
+            url="https://doi.org/2"),
+        doc("AI Index Report 2026", source_type=REPORT, trust_level=1,
+            source_name="Аналитические отчёты · Stanford HAI",
+            snippet="Agent systems in the life sciences operationalize research workflows",
+            url="https://example.org/report-1"),
+        doc("Big Ideas 2026", source_type=REPORT, trust_level=1,
+            source_name="Аналитические отчёты · ARK Invest",
+            snippet="Stablecoin transaction volume is dwarfing legacy payment systems",
+            url="https://example.org/report-2"),
+    ])
+
+    out = stage2.evidence_for({"news": found}, name, base, use_cache=False)
+
+    assert len(out) == stage2.EVIDENCE_LIMIT
+    types = [d.source_type for d in out]
+    assert PREPRINT in types and PUBLICATION in types, "первичные документы больше не вытесняются"
+    assert stage2.real_primary_docs(name, out), "у позиции появилось настоящее первичное подтверждение"
+
+
+def test_ontopic_report_keeps_its_reserved_slot(doc, list_source):
+    """Отчёт, называющий технологию, бронь сохраняет: требование ТЗ не пострадало."""
+    name = "post quantum cryptography"
+    base = [doc(f"Пересказ {i} про post quantum cryptography", source_type=NEWS, trust_level=3,
+                url=f"https://news.google.com/p-{i}") for i in range(8)]
+    found = list_source([
+        doc("Top 10 Emerging Technologies of 2026", source_type=REPORT, trust_level=1,
+            source_name="Аналитические отчёты · WEF",
+            snippet="Post-quantum cryptography side-channel timing attacks remain the open risk",
+            url="https://example.org/wef"),
+    ])
+
+    out = stage2.evidence_for({"news": found}, name, base, use_cache=False)
+
+    assert out[-1].source_type == REPORT, "место под отчёт по теме забронировано"
+    assert stage2.real_primary_docs(name, out), "такой отчёт — первичный документ"
+
+
+def test_offtopic_report_still_shown_when_there_is_room(doc, list_source):
+    """У кандидата с двумя документами оценка аналитиков остаётся видна.
+
+    Брони у такого отчёта нет, но и вытеснять ему некого: место свободно.
+    Терять оценку по смежной теме там, где больше показать нечего, незачем.
+    """
+    name = "24 7 cbdc settlement"
+    base = [doc("Пересказ про 24 7 cbdc settlement", source_type=NEWS, trust_level=3,
+                url="https://news.google.com/c-1")]
+    found = list_source([
+        doc("Annual Economic Report 2025", source_type=REPORT, trust_level=1,
+            source_name="Аналитические отчёты · BIS",
+            snippet="Wholesale CBDC pilots cover settlement of tokenised government securities",
+            url="https://example.org/bis"),
+    ])
+
+    out = stage2.evidence_for({"news": found}, name, base, use_cache=False)
+
+    assert [d.source_type for d in out] == [NEWS, REPORT]
+    assert not stage2.real_primary_docs(name, out), "но первичным документом он не стал"
+
+
 # --------------------------------------------------------------------------
-# 6. Ворота правил зрелости подобраны по данным
+# 6. Обязательное поле «кейс-пример»
+# --------------------------------------------------------------------------
+
+
+def test_fill_missing_cases_replaces_silence_with_an_explicit_line():
+    """Пустой кейс — это блок, которого жюри не увидит вовсе; вместо него строка.
+
+    Интерфейс не рисует блок «Кейс» при пустом поле (`CardBlocks.tsx`), а ТЗ
+    требует кейс у каждого сигнала. По 14 сохранённым прогонам поле пусто
+    у 64 позиций из 210.
+    """
+    row = {"name_en": "islanding detection methods", "rank_score": 0.8,
+           "documents": _doc_dicts(PUBLICATION, PUBLICATION, PREPRINT),
+           "card": {"case": "", "card_warnings": []}}
+
+    assert stage2.fill_missing_cases([row]) == 1
+
+    case = row["card"]["case"]
+    assert case and "3" in case, "строка называет число подтверждений"
+    assert "организация" in case.lower()
+    assert row["rank_score"] == round(0.8 * stage2.NO_CASE_RANK, 4)
+    assert "кейс без организации-исполнителя" in row["rank_penalty"]
+    assert any(w.startswith("кейс") for w in row["card"]["card_warnings"])
+
+
+def test_fill_missing_cases_leaves_a_real_case_alone():
+    """Написанный кейс не трогаем и ранг за него не понижаем."""
+    row = {"name_en": "agentic payments", "rank_score": 0.8,
+           "documents": _doc_dicts(NEWS),
+           "card": {"case": "Visa запустила пилот агентных платежей [1].", "card_warnings": []}}
+    assert stage2.fill_missing_cases([row]) == 0
+    assert row["card"]["case"].startswith("Visa")
+    assert row["rank_score"] == 0.8
+    assert "rank_penalty" not in row
+
+
+def test_fill_missing_cases_penalises_once_after_drop_nameless():
+    """Кейс, снятый как «ник владельца репозитория», понижается один раз, а не дважды."""
+    row = {"name_en": "underwater robotic systems", "rank_score": 0.8,
+           "documents": _doc_dicts(CODE, CODE),
+           "card": {"case": "ShahidHasib586 разработал систему [1].", "card_warnings": []}}
+    stage2.drop_nameless_cases([row])
+    lowered = row["rank_score"]
+
+    assert stage2.fill_missing_cases([row]) == 1
+
+    assert row["rank_score"] == lowered, "второго понижения за тот же кейс нет"
+    assert "владелец репозитория" in row["card"]["case"], "причина названа именно та"
+    assert row["rank_penalty"].count("кейс без организации-исполнителя") == 1
+
+
+# --------------------------------------------------------------------------
+# 7. Аналитический отчёт как первичное подтверждение
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("name, snippet, confirms, why", [
+    ("islanding detection methods",
+     "Detection of anomalies and methods of evaluation across AI benchmarks",
+     False, "совпали два слова из трёх — для подтверждения этого мало"),
+    ("islanding detection methods",
+     "Islanding detection remains the bottleneck for distributed generation",
+     True, "в абзаце стоит точная фраза ядра названия"),
+    ("solid state transformer",
+     "GPhyT: General Physics Transformer trained on 1.8 TB of simulation data",
+     False, "совпало одно слово «transformer»"),
+    ("ai credit scoring",
+     "Credit scoring models are audited for fairness and bias",
+     True, "ядро названия без головного модификатора"),
+    ("embedded lending",
+     "Many are redesigning data flows and moving to quantum-safe encryption",
+     False, "абзац вообще про другое"),
+    ("stablecoin settlement rails",
+     "Stablecoins emerged as an on- and off-ramp to the crypto ecosystem",
+     False, "отчёт пишет про стейблкоины, но не про расчётные сети на них"),
+])
+def test_report_confirms_requires_the_exact_phrase(doc, name, snippet, confirms, why):
+    report = doc("Отчёт", source_type=REPORT, trust_level=1,
+                 source_name="Аналитические отчёты · Издатель", snippet=snippet)
+    assert stage2.report_confirms(name, report) is confirms, why
+
+
+def test_offtopic_report_is_not_a_primary_document(doc):
+    """`real_primary_docs` не считает первичным абзац отчёта про соседнюю тему.
+
+    Именно из-за этого восемь позиций финтех-ТОП из пятнадцати стояли на
+    пересказах в агрегаторе и не получали ни одного понижения ранга.
+    """
+    name = "know your agent"
+    docs = [doc(f"Пересказ {i}", source_type=NEWS, trust_level=3,
+                source_name=f"Google News · Издание {i}") for i in range(6)]
+    docs.append(doc("AI Index Report 2026", source_type=REPORT, trust_level=1,
+                    source_name="Аналитические отчёты · Stanford HAI",
+                    snippet="Corporate AI adoption by industry, share of respondents"))
+
+    assert len(stage2.primary_docs(docs)) == 1, "по прежнему правилу отчёт был первичным"
+    assert stage2.real_primary_docs(name, docs) == []
+
+
+def test_rank_penalty_for_a_position_held_up_by_an_offtopic_report(doc):
+    """Позиция без настоящего первичного подтверждения получает отметку и понижение."""
+    name = "know your agent"
+    docs = [doc(f"Пересказ {i}", source_type=NEWS, trust_level=3,
+                source_name=f"Google News · Издание {i}").to_dict() for i in range(6)]
+    docs.append(doc("AI Index Report 2026", source_type=REPORT, trust_level=1,
+                    source_name="Аналитические отчёты · Stanford HAI",
+                    snippet="Corporate AI adoption by industry, share of respondents").to_dict())
+    row = {"name_en": name, "probability": 0.9, "score": 6, "documents": docs, "features": {}}
+
+    stage2.rank_included([row], {})
+
+    assert "пониженная доверенность" in (row.get("rank_penalty") or "")
+    assert "названия технологии в них нет" in row["rank_penalty"]
+
+
+def test_no_rank_penalty_when_the_report_names_the_technology(doc):
+    """Отчёт, называющий технологию, отметку о пониженной доверенности снимает."""
+    name = "post quantum cryptography"
+    docs = [doc(f"Пересказ {i}", source_type=NEWS, trust_level=3,
+                source_name=f"Google News · Издание {i}").to_dict() for i in range(6)]
+    docs.append(doc("Top 10 Emerging Technologies of 2026", source_type=REPORT, trust_level=1,
+                    source_name="Аналитические отчёты · WEF",
+                    snippet="Post-quantum cryptography migration is the next compliance "
+                            "deadline for banks").to_dict())
+    row = {"name_en": name, "probability": 0.9, "score": 6, "documents": docs, "features": {}}
+
+    stage2.rank_included([row], {})
+
+    assert "пониженная доверенность" not in (row.get("rank_penalty") or "")
+
+
+def test_exclusion_keeps_the_position_when_independent_editors_stand_behind_it(doc, prediction):
+    """Строгое правило отчётов не выбрасывает сигнал, за которым стоят редакции.
+
+    ТЗ даёт агрегатору два выхода: подтверждение независимыми источниками
+    ЛИБО отметка о пониженной доверенности. Отметку ставит `rank_included`,
+    поэтому исключать такую позицию нельзя — иначе из выдачи ушли бы сигналы
+    организаторов «know your agent» и «agent payment protocols».
+    """
+    name = "know your agent"
+    docs = [doc(f"Пересказ {i}", source_type=NEWS, trust_level=3,
+                source_name=f"Google News · Издание {i}") for i in range(6)]
+    docs.append(doc("AI Index Report 2026", source_type=REPORT, trust_level=1,
+                    source_name="Аналитические отчёты · Stanford HAI",
+                    snippet="Corporate AI adoption by industry, share of respondents"))
+
+    assert stage2.exclusion_reason(name, prediction(0.97), {}, docs) is None
+
+
+def test_exclusion_names_the_offtopic_report_in_its_reason(doc, prediction):
+    """Если редакций мало, причина называет и отчёт: «отчёт» в источниках — не оправдание."""
+    name = "fiat stablecoins"
+    docs = [doc("Пересказ", source_type=NEWS, trust_level=3,
+                source_name="Google News · Одно издание"),
+            doc("Пересказ того же", source_type=NEWS, trust_level=3,
+                source_name="Google News · Одно издание"),
+            doc("Big Ideas 2026", source_type=REPORT, trust_level=1,
+                source_name="Аналитические отчёты · ARK Invest",
+                snippet="Information technology companies face intense competition")]
+
+    reason = stage2.exclusion_reason(name, prediction(0.97), {}, docs)
+
+    assert reason and "нет первичного подтверждения" in reason
+    assert "названия технологии в них нет" in reason
+
+
+# --------------------------------------------------------------------------
+# 8. Ворота правил зрелости подобраны по данным
 # --------------------------------------------------------------------------
 
 FEATURES_PATH = ROOT / "data" / "features" / "stage1.jsonl"

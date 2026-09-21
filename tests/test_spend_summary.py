@@ -281,6 +281,21 @@ def test_потолок_кредитов_на_запрос_виден(monkeypatc
     assert бюджет["израсходовано_в_окне"] == 400
 
 
+def test_заповедник_для_рядов_виден_рядом_с_потолком(monkeypatch):
+    """Выбранный потолок закрывает широкий поиск, но не признаки кандидатов.
+
+    Без этой строки сводка читалась бы как «источник замолчал целиком», а
+    замолкает он только для дорогих вызовов: последние кредиты потолка
+    зарезервированы под ряды по годам, то есть под `openalex_*` и `arxiv_*`.
+    """
+    monkeypatch.setattr(openalex_mod, "MAX_CREDITS", 1500, raising=False)
+    monkeypatch.setattr(openalex_mod, "SERIES_RESERVE", 400, raising=False)
+
+    бюджет = appmod._spend_report({"openalex": FakeOpenAlexSource()})["источники"]["openalex"]["бюджет"]
+
+    assert бюджет["заповедник_для_рядов"] == 400
+
+
 def test_обеднённая_выдача_помечена_для_жюри():
     """Без научных рядов ТОП беднее — узнать об этом из ответа, а не из пустоты."""
     ledger = appmod.SpendLedger({"openalex": FakeOpenAlexSource(
@@ -324,3 +339,15 @@ def test_живой_бюджет_плашку_не_рисует():
     appmod._attach_spend(result, ledger)
 
     assert "предупреждения_источников" not in result["stats"]
+
+
+def test_реестр_уже_сказал_про_отказ_повтора_не_будет():
+    """Две почти одинаковые строки в плашке читаются как две разные беды."""
+    ledger = appmod.SpendLedger({"openalex": FakeOpenAlexSource(unavailable="HTTP 429")})
+    result = {"stats": {"предупреждения_источников": [
+        "OpenAlex недоступен: HTTP 429 «Insufficient budget» — исчерпан бюджет ключа"]}}
+
+    appmod._attach_spend(result, ledger)
+
+    плашка = result["stats"]["предупреждения_источников"]
+    assert len(плашка) == 1, плашка

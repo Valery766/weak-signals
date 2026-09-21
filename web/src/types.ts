@@ -70,6 +70,14 @@ export interface Trend {
   name_evidence?: { documents?: number; publishers?: number };
   /** Название-дубль: более широкое понятие, частным случаем которого является сигнал. */
   duplicate_of?: string | null;
+  /**
+   * Имена, сведённые канонизацией в эту позицию: те же технологии под другими
+   * названиями («kya framework» при «know your agent»). Из выдачи они не
+   * пропадают — по ним сверяют ТОП со сторонним списком сигналов.
+   */
+  merged_names?: string[];
+  /** Почему эти имена сведены: правило по каждому имени. */
+  merged_reason?: string;
 }
 
 export interface ExcludedItem {

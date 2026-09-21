@@ -57,6 +57,7 @@ import csv
 import hashlib
 import json
 import logging
+import os
 import re
 import sys
 import unicodedata
@@ -70,6 +71,11 @@ sys.path.insert(0, str(ROOT / "src"))
 from dotenv import load_dotenv  # noqa: E402
 
 load_dotenv(ROOT / ".env")
+
+# Потолок расхода OpenAlex — «на пользовательский запрос» (см. ws.openalex):
+# здесь считается партия из сотен терминов, а не один вопрос жюри.
+# Снимаем до импорта ws.*, где потолок читается.
+os.environ.setdefault("WS_OPENALEX_MAX", "0")
 
 from ws.llm import LLM  # noqa: E402
 from ws.model import Stage1Model  # noqa: E402

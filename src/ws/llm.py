@@ -435,9 +435,89 @@ def refs_in(text: str) -> list[int]:
     return [int(x) for x in _REF_RX.findall(text or "")]
 
 
-def report_indexes(docs: list[dict]) -> list[int]:
-    """Номера (с единицы) документов-аналитических отчётов."""
-    return [i for i, d in enumerate(docs, 1) if (d.get("source_type") or "") == REPORT]
+# --- отчёт называет технологию или говорит о чём-то своём -------------------
+# Поиск по каталогу отчётов (`sources/reports.py`) находит абзац по ДОЛЕ слов
+# названия: два слова — оба, больше — не меньше двух третей. Для поиска это
+# верно, для подтверждения — нет. «Islanding detection methods» совпадает с
+# абзацем Stanford AI Index по словам «detection» и «methods», «solid state
+# transformer» — с абзацем про «General Physics Transformer», «embedded
+# lending» — с абзацем про постквантовое шифрование. На семи сохранённых
+# прогонах (105 позиций ТОП) такие «подтверждения» составляли 195 мест в
+# карточках, и лишь в 11 из них абзац действительно называл технологию.
+#
+# Правило: подтверждением отчёт считается, только если в абзаце стоит ТОЧНАЯ
+# фраза названия или его ядра. Иначе отчёт остаётся в выдаче как оценка
+# аналитиков по смежной теме, но первичным документом (`stage2.is_primary_doc`)
+# не является и оценку в карточке собой не оправдывает.
+#
+# Ядро — непрерывный кусок названия без обёрток, которые в прозе отчёта стоять
+# не обязаны: головные модификаторы («ai credit scoring» → «credit scoring»)
+# и хвостовое слово-рубрика («islanding detection methods» → «islanding
+# detection»). Список короче, чем `stage2.RUBRIC_TAIL`, и отвечает на другой
+# вопрос: не «что спросить у индекса», а «какая фраза обязана стоять в абзаце».
+TOPIC_HEAD = {"ai", "ml", "powered", "driven", "based", "enabled", "native", "augmented",
+              "assisted", "advanced", "innovative", "modern", "new", "next", "generation",
+              "novel", "emerging", "automated", "integrated"}
+TOPIC_TAIL = {"solution", "solutions", "technology", "technologies", "platform", "platforms",
+              "system", "systems", "framework", "frameworks", "method", "methods",
+              "methodology", "technique", "techniques", "approach", "approaches",
+              "tool", "tools", "application", "applications", "architecture", "architectures",
+              "infrastructure", "stack", "ecosystem", "capability", "capabilities",
+              "service", "services", "product", "products", "trend", "trends"}
+_PARENS_RX = re.compile(r"\([^)]*\)")
+_WORD_RX = re.compile(r"[A-Za-zА-Яа-яЁё0-9&/'.\-]+")
+
+
+def topic_phrases(name: str) -> list[str]:
+    """Фразы, любая из которых доказывает, что абзац говорит о технологии.
+
+    Само название без скобочной аббревиатуры плюс его ядро: без головных
+    модификаторов и без хвостового слова-рубрики. Ядро короче двух слов не
+    берём — «SIEM platform» → «SIEM» уже не отличить от общего слова.
+    """
+    plain = _PARENS_RX.sub(" ", name or "").strip()
+    words = _WORD_RX.findall(plain)
+    if not words:
+        return []
+    low = [re.sub(r"[^a-zа-я0-9]", "", w.lower()) for w in words]
+    out = [" ".join(words)]
+    j = len(words)
+    if j > 2 and low[j - 1] in TOPIC_TAIL:          # хвост-рубрика
+        j -= 1
+    i = 0
+    while i < j and low[i] in TOPIC_HEAD:           # головные модификаторы
+        i += 1
+    if j - i >= 2 and (i or j < len(words)):
+        out.append(" ".join(words[i:j]))
+    return list(dict.fromkeys(p for p in out if p.strip()))
+
+
+def report_names_topic(name: str, doc: dict) -> bool:
+    """Абзац отчёта называет технологию точной фразой названия или его ядра.
+
+    Без названия (`name` пуст) правило молчит и отчёт остаётся подтверждением:
+    вызов без имени — это старое поведение, а не разрешение на догадку.
+    """
+    if not (name or "").strip():
+        return True
+    text = f"{doc.get('title', '')} {doc.get('snippet', '')}"
+    return any(has_phrase(text, phrase_forms(p)) for p in topic_phrases(name))
+
+
+def report_indexes(docs: list[dict], name: str = "") -> list[int]:
+    """Номера (с единицы) отчётов, которые НАЗЫВАЮТ технологию.
+
+    По ним и только по ним заполняется поле «оценки в аналитических отчётах»:
+    абзац, где названия нет, оценкой этой технологии не является.
+    """
+    return [i for i, d in enumerate(docs, 1)
+            if (d.get("source_type") or "") == REPORT and report_names_topic(name, d)]
+
+
+def offtopic_report_indexes(docs: list[dict], name: str = "") -> list[int]:
+    """Номера отчётов, попавших в подтверждения по общим словам направления."""
+    return [i for i, d in enumerate(docs, 1)
+            if (d.get("source_type") or "") == REPORT and not report_names_topic(name, d)]
 
 
 def docs_mention_bank(docs: list[dict]) -> bool:
@@ -480,8 +560,15 @@ def clean_card(data, docs: list[dict], where: str = "") -> dict:
     return out
 
 
-def card_problems(data: dict, docs: list[dict], trend: int, name: str = "") -> list[str]:
-    """Претензии к карточке на русском — их текст уходит в повторный запрос."""
+def card_problems(data: dict, docs: list[dict], trend: int, name: str = "",
+                  name_en: str = "") -> list[str]:
+    """Претензии к карточке на русском — их текст уходит в повторный запрос.
+
+    `name` — «англ. + рус.» для проверки общих слов, `name_en` — только
+    английское название: по нему правило отчётов ищет точную фразу в абзаце
+    (`report_names_topic`), и русский перевод в этой фразе только мешал бы.
+    Без `name_en` правило молчит — старое поведение сохраняется.
+    """
     out: list[str] = []
     case = data.get("case", "")
     if case and CASE_VAGUE_RX.match(case):
@@ -517,25 +604,46 @@ def card_problems(data: dict, docs: list[dict], trend: int, name: str = "") -> l
         out.append("в поле advantage упомянут банк, но в документах нет банковского контекста: "
                    "напиши о пользе для той отрасли, которая описана в документах")
 
-    rep = report_indexes(docs)
+    # Оценку спрашиваем только по отчётам, которые НАЗЫВАЮТ технологию.
+    # Прежде претензия шла по любому отчёту среди документов, и модель, честно
+    # ответившая пустым полем на абзац про соседнюю тему, получала повторный
+    # запрос «заполни» — так и появлялись оценки, собранные из общих слов.
+    rep = report_indexes(docs, name_en)
     if rep and not data.get("reports_assessment"):
         out.append("среди документов есть аналитические отчёты ("
                    + ", ".join(f"[{i}]" for i in rep)
                    + "): заполни reports_assessment по ним — издатель, год, суть оценки и номер; "
                      "если отчёт говорит о другой технологии, так и оставь поле пустым")
+    off = offtopic_report_indexes(docs, name_en)
+    if off and set(refs_in(data.get("reports_assessment", ""))) & set(off):
+        out.append("оценка в аналитических отчётах ссылается на отчёт ("
+                   + ", ".join(f"[{i}]" for i in off)
+                   + "), в абзаце которого название технологии не встречается: "
+                     "такой абзац оценкой этой технологии не является — убери ссылку "
+                     "или верни пустую строку")
     return out
 
 
-def finalize_card(data: dict, docs: list[dict], trend: int, name: str = "") -> dict:
-    """Жёсткие правки и список `card_warnings` — что система сама считает неподтверждённым."""
-    warn: list[str] = []
-    rep = report_indexes(docs)
+def finalize_card(data: dict, docs: list[dict], trend: int, name: str = "",
+                  name_en: str = "") -> dict:
+    """Жёсткие правки и список `card_warnings` — что система сама считает неподтверждённым.
 
-    # 1. Оценка по аналитическим отчётам заполняется только по отчётам.
+    `name_en` — английское название для правила отчётов (см. `card_problems`).
+    """
+    warn: list[str] = []
+    rep = report_indexes(docs, name_en)               # отчёты, называющие технологию
+    off = offtopic_report_indexes(docs, name_en)      # отчёты по смежной теме
+
+    # 1. Оценка по аналитическим отчётам заполняется только по отчётам, и только
+    # по тем, в абзаце которых название технологии действительно стоит.
     ra = data.get("reports_assessment", "")
-    if ra and not rep:
+    if ra and not rep and not off:
         data["reports_assessment"] = ""
         warn.append("оценка в аналитических отчётах удалена: среди документов нет ни одного отчёта")
+    elif ra and not rep:
+        data["reports_assessment"] = ""
+        warn.append("оценка в аналитических отчётах удалена: отчёты среди подтверждений есть, "
+                    "но ни в одном абзаце название технологии не названо")
     elif ra and NO_REPORTS_RX.search(ra):
         data["reports_assessment"] = ""
         warn.append("оценка в аналитических отчётах удалена: отчёты эту технологию не оценивают")
@@ -544,9 +652,13 @@ def finalize_card(data: dict, docs: list[dict], trend: int, name: str = "") -> d
         if cited and not set(cited) & set(rep):
             data["reports_assessment"] = ""
             warn.append("оценка в аналитических отчётах удалена: поле ссылалось на документы, "
-                        "которые отчётами не являются")
+                        "которые отчётами этой технологии не являются")
     if rep and not data.get("reports_assessment"):
         warn.append("аналитические отчёты среди документов есть, но оценка по ним не заполнена")
+    if off and not rep:
+        warn.append(f"аналитические отчёты среди подтверждений ({len(off)}) "
+                    f"названия технологии не содержат: это оценки по смежной теме, "
+                    f"первичным подтверждением они не считаются")
 
     # 2. Кейс без названного исполнителя — честнее пустого поля с пересказом.
     case = data.get("case", "")
@@ -1855,10 +1967,20 @@ infrastructure, market, industry, innovation, trends, management, tools);
         В строке документа есть уровень доверия и пометка «(аналитический
         отчёт)»: без них модель не может выполнить два правила ТЗ — осторожно
         писать по агрегаторам и заполнять оценку только по отчётам.
+
+        Отчёт, в абзаце которого названия технологии нет, помечен отдельно:
+        поиск по каталогу находит такие абзацы по доле общих слов, и без
+        пометки модель принимала абзац про соседнюю тему за оценку этой
+        технологии (см. `report_names_topic`).
         """
+        off = set(offtopic_report_indexes(docs, name_en))
         lines = []
         for i, d in enumerate(docs, 1):
-            mark = "(аналитический отчёт) " if (d.get("source_type") or "") == REPORT else ""
+            mark = ""
+            if (d.get("source_type") or "") == REPORT:
+                mark = ("(аналитический отчёт; названия технологии в абзаце нет — "
+                        "оценкой этой технологии он не является) " if i in off
+                        else "(аналитический отчёт) ")
             lines.append(f"[{i}] {mark}{d.get('source_name', '')}, "
                          f"доверие {d.get('trust_level', '?')}/4, "
                          f"{d.get('published') or 'дата неизвестна'}, "
@@ -1872,10 +1994,12 @@ infrastructure, market, industry, innovation, trends, management, tools);
                    if trend_ru else
                    f"Динамика по строке фактов: {TREND_WORDS[trend]}. "
                    f"Противоречить ей нельзя.")
-        rep = report_indexes(docs)
-        reports_line = ("Документы-отчёты: " + ", ".join(f"[{i}]" for i in rep) + "."
+        rep = report_indexes(docs, name_en)
+        reports_line = ("Документы-отчёты, называющие технологию: "
+                        + ", ".join(f"[{i}]" for i in rep) + "."
                         if rep else
-                        "Документов-отчётов нет — поле reports_assessment должно быть пустой строкой.")
+                        ("Отчётов, называющих технологию, нет — поле reports_assessment "
+                         "должно быть пустой строкой."))
         return (f"Технология: {name_en} ({name_ru})\n"
                 f"Факты о динамике по источникам: {facts}\n"
                 f"{verdict}\n{reports_line}\n\nДокументы:\n" + "\n".join(lines))
@@ -1901,7 +2025,7 @@ infrastructure, market, industry, innovation, trends, management, tools);
         user = self._card_user(name_en, name_ru, docs, facts, stage_ru, trend_ru, trend)
         data = clean_card(self.complete_json("карточка", self.CARD_SYSTEM, user, max_tokens=1500),
                           docs, name_en)
-        problems = card_problems(data, docs, trend, name)
+        problems = card_problems(data, docs, trend, name, name_en)
         if problems:
             log.info("карточка «%s»: повтор, претензии: %s", name_en, "; ".join(problems))
             try:
@@ -1918,9 +2042,9 @@ infrastructure, market, industry, innovation, trends, management, tools);
             else:
                 # Второй ответ берём, только если он не хуже первого: иначе
                 # повтор может увести карточку в сторону.
-                if len(card_problems(again, docs, trend, name)) <= len(problems):
+                if len(card_problems(again, docs, trend, name, name_en)) <= len(problems):
                     data = again
-        return finalize_card(data, docs, trend, name)
+        return finalize_card(data, docs, trend, name, name_en)
 
     # --- 4. перевод названий пачкой ---------------------------------------
     NAME_SYSTEM = """Переведи названия технологий на русский так, как их называют

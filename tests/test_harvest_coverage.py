@@ -361,18 +361,44 @@ def test_отсутствие_платного_индекса_не_роняет_
 
 def test_широкий_список_идёт_только_в_бесплатные_индексы(sources, monkeypatch):
     monkeypatch.setattr(stage2, "WAVE2", {})
-    monkeypatch.setattr(stage2, "HARVEST_TERM_LIMIT", {"gnews": 0, "yandex": 1, "github": 1})
+    monkeypatch.setattr(stage2, "HARVEST_TERM_LIMIT",
+                        {"gnews": 0, "yandex": 1, "github": 1, "news": 1})
     узкие = ["термин один"]
     широкие = ["термин один", "термин два", "термин три"]
 
     stage2.harvest(sources, узкие, 2025, terms_ru=[], terms_wide=широкие)
 
-    # Индекс публикаций бесплатен — получает весь широкий список.
-    assert sorted(sources["openalex"].queries) == sorted(широкие)
+    # Бесплатной ленте лишняя фраза стоит одного быстрого запроса — берёт всё.
+    assert sorted(sources["techcrunch"].queries) == sorted(широкие)
     # Платный веб-поиск — только начало списка.
     assert sources["yandex"].queries == ["термин один"]
     # У ленты свой план (см. ниже), широкими фразами её не грузим.
     assert "термин три" not in sources["gnews"].queries
+
+
+def test_научные_индексы_получают_узкий_список(sources, monkeypatch):
+    """OpenAlex и arXiv в число бесплатных не входят: фраза стоит 10 кредитов.
+
+    Замер вклада 21.09.2026: из ста сигналов организаторов на документах
+    OpenAlex и arXiv держатся пятеро, и все пятеро получены прогонами, где у
+    науки был ровно узкий список. Обратная проверка на финтехе, где широкий
+    список у науки был: 59 фраз дали 312 научных документов вместо 99 у
+    первых двадцати, а присутствие сигналов не изменилось (9 из 17 при любом
+    срезе). Ширину списка окупают бесплатные источники, а не эти два —
+    и 1 180 кредитов на запрос они не стоят.
+    """
+    monkeypatch.setattr(stage2, "WAVE2", {})
+    monkeypatch.setattr(stage2, "OPENALEX_TERMS", 2)
+    monkeypatch.setattr(stage2, "HARVEST_TERM_LIMIT",
+                        dict(stage2.HARVEST_TERM_LIMIT) | {"openalex": 2, "arxiv": 2})
+    sources["arxiv"] = sources["openalex"].__class__(sources["openalex"].doc, "arxiv")
+    широкие = ["узкая одна", "узкая две", "широкая три", "широкая четыре"]
+
+    stage2.harvest(sources, ["узкая одна", "узкая две"], 2025, terms_ru=[],
+                   terms_wide=широкие)
+
+    assert sorted(sources["openalex"].queries) == ["узкая две", "узкая одна"]
+    assert sorted(sources["arxiv"].queries) == ["узкая две", "узкая одна"]
 
 
 def test_узкие_фразы_всегда_в_начале_широкого_списка(sources, monkeypatch):
