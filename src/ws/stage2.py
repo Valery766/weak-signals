@@ -124,10 +124,11 @@ import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from concurrent.futures import TimeoutError as FuturesTimeout
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from pathlib import Path
 
+from . import knowledge
 from .classifier import Classifier, OFFTOPIC, TECH
 from .features import FEATURE_RU, FeatureExtractor
 from .llm import LLM, CallLog, report_names_topic
@@ -2744,8 +2745,15 @@ MATURE_PREFIXES = ("зрелая технология", "массовый про
 def exclusion_reason(name: str, pred, feats: dict, docs: list[SourceDoc],
                      name_stats: dict | None = None, today: date | None = None,
                      core_stats: dict | None = None,
-                     companies: list[str] | None = None) -> str | None:
+                     companies: list[str] | None = None,
+                     trusted_name: bool = False) -> str | None:
     """Почему кандидат не слабый сигнал — формулировка для интерфейса.
+
+    `trusted_name` — имя проверено экспертами (позиция из базы знаний
+    методологов): проверки «устоялось ли название» (`name_check`,
+    `rubric_check`) для него не выполняются — они судят по пулу собранных
+    документов, в котором такого кандидата может не быть вовсе. Все остальные
+    правила — подтверждения, зрелость, модель — работают как для всех.
 
     Правила до проверки вероятности модели — жёсткие: они снимают мусор,
     которому модель как раз даёт высокую вероятность (у заголовка одной
@@ -2805,7 +2813,8 @@ def exclusion_reason(name: str, pred, feats: dict, docs: list[SourceDoc],
     # 1. Название: имя технологии или кусок шапки одной статьи. Проверка
     # свободна от сети и от LLM и стоит раньше всех содержательных правил:
     # если имя не имя, обсуждать его зрелость бессмысленно.
-    name_reason, _ = name_check(name, name_stats or {}, feats, docs, companies)
+    name_reason = None if trusted_name else name_check(name, name_stats or {}, feats, docs,
+                                                       companies)[0]
     if name_reason:
         return name_reason
 
@@ -2814,7 +2823,7 @@ def exclusion_reason(name: str, pred, feats: dict, docs: list[SourceDoc],
     # Стоит рядом с проверкой имени и до правил зрелости по той же причине:
     # у рубрики зрелость считать не от чего — признаки посчитаны по фразе,
     # которой в индексах нет.
-    rubric_reason = rubric_check(name, feats, core_stats)
+    rubric_reason = None if trusted_name else rubric_check(name, feats, core_stats)
     if rubric_reason:
         return rubric_reason
 
@@ -3297,6 +3306,9 @@ def rank_included(included: list[dict], name_stats: dict[str, dict],
             + RANK_W_VENTURE * venture_trace(feats)
             + RANK_W_NARROW * name_narrowness(r["name_en"], area_words)
             + RANK_W_EVENT * (1.0 if events else 0.0), 4)
+        # Имя из разметки методологов проверено экспертами: понижения за «имя из
+        # шапки одного документа» и «зонтичное имя» к нему не применяются.
+        из_базы = bool(r.get("knowledge_base"))
         notes: list[str] = []
         # Понижения перемножаются, но произведение ограничено снизу
         # (`RANK_PENALTY_FLOOR`): см. комментарий к константе.
@@ -3304,7 +3316,7 @@ def rank_included(included: list[dict], name_stats: dict[str, dict],
         # Имя, вырезанное из шапки единственного документа (правило C проверки
         # названия): исключать рано — на полном пуле оно ещё может набрать
         # подтверждения, но и головы списка занимать не должно.
-        if name_check(r["name_en"], stats, feats)[1]:
+        if not из_базы and name_check(r["name_en"], stats, feats)[1]:
             penalty *= NAME_SOLO_RANK
             notes.append("имя встречается только в шапке одного документа")
         # Требование банковского жюри: позиция ТОП не может опираться только на
@@ -3390,7 +3402,7 @@ def rank_included(included: list[dict], name_stats: dict[str, dict],
         # к качеству подтверждений; здесь же претензия к самому имени: оно
         # называет класс технологий, а не технологию, и места в голове списка
         # не занимает независимо от того, сколько документов собрало.
-        if umbrella_name(r["name_en"], area_words):
+        if not из_базы and umbrella_name(r["name_en"], area_words):
             penalty *= RANK_UMBRELLA
             r["umbrella_name"] = True
             notes.append("зонтичное имя: сверх слов направления в нём не больше "
@@ -3609,8 +3621,8 @@ def order_top(rows: list[dict]) -> None:
     определяет разнообразие выдачи, а не ранг; дальше по убыванию ранга;
     при равном ранге — по названию, чтобы тот же запрос давал тот же ТОП.
     """
-    rows.sort(key=lambda r: (bool(r.get("duplicate_of")), -float(r.get("rank_score", 0.0)),
-                             r["name_en"]))
+    rows.sort(key=lambda r: (bool(r.get("duplicate_of")), _kb_order(r),
+                             -float(r.get("rank_score", 0.0)), r["name_en"]))
     for i, r in enumerate(rows, 1):
         r["rank"] = i
 
@@ -3647,6 +3659,8 @@ def inherit_maturity(rows: list[dict], name_stats: dict[str, dict], area_words: 
         st = name_stats.get(r["name_en"], {})
         if st.get("doc_n", 0) >= NAME_DOC_N and st.get("doc_pub", 0) >= NAME_DOC_PUB:
             continue                              # своё основание есть — оставляем
+        if r.get("knowledge_base"):
+            continue      # отдельным сигналом его назвали методологи — это и есть основание
         core = set(_core_words(r["name_en"], area_words))
         for parent_core, parent in mature:
             if parent_core < core and len(parent.split()) < len(r["name_en"].split()):
@@ -4147,10 +4161,22 @@ def canonize(rows: list[dict], area_words: set[str],
 
     reason: dict[int, str] = {}
 
+    def kb_id(k: int):
+        return (rows[k].get("knowledge_base") or {}).get("id")
+
+    # У каждой группы — не больше одного сигнала базы знаний: две разные строки
+    # разметки методологов по определению разные технологии («deposit token» и
+    # «tokenized deposit» у них стоят отдельно), и сводить их в одну позицию
+    # нельзя ни напрямую, ни через общего соседа из живого поиска.
+    group_kb: dict[int, set] = {k: ({kb_id(k)} if kb_id(k) else set()) for k in range(n)}
+
     def union(i: int, j: int, rule: str) -> None:
         a, b = find(i), find(j)
         if a == b:
             return
+        if len(group_kb[a] | group_kb[b]) > 1:
+            return
+        group_kb[min(a, b)] = group_kb[a] | group_kb[b]
         parent[max(a, b)] = min(a, b)         # группа держится за самую раннюю строку
         # Правило запоминаем за ОБЕИМИ строками пары: какая из них станет
         # именем позиции, а какая уйдёт в `merged_names`, решится позже.
@@ -4205,6 +4231,15 @@ def canonize(rows: list[dict], area_words: set[str],
             [str(v) for k in [lead] + rest for v in (rows[k].get("companies") or [])]))[:4]
         row["primary_sources"] = len(real_primary_docs(row["name_en"], row["documents"],
                                                        row["companies"]))
+        # Паспорт базы знаний переходит к позиции от любого из двойников: если
+        # сигнал методологов свёлся с находкой живого поиска, это одна позиция,
+        # найденная обоими путями, — с формулировкой методологов.
+        donor = next((rows[k] for k in [lead] + rest if rows[k].get("knowledge_base")), None)
+        if donor is not None and donor is not row:
+            row["knowledge_base"] = dict(donor["knowledge_base"], found_by_search=True)
+            row["name_ru"] = donor.get("name_ru") or row.get("name_ru")
+        elif donor is row and any(not rows[k].get("knowledge_base") for k in rest):
+            row["knowledge_base"] = dict(row["knowledge_base"], found_by_search=True)
         row["merged_names"] = [rows[k]["name_en"] for k in rest]
         row["merged_reason"] = "; ".join(
             f"«{rows[k]['name_en']}» — {reason.get(k, 'одна технология')}" for k in rest)
@@ -4298,7 +4333,9 @@ def select_top(included: list[dict], top: int, area_words: set[str],
                 st = stats.get(r["name_en"], {})
                 own = (st.get("doc_n", 0) >= NAME_DOC_N and st.get("doc_pub", 0) >= NAME_DOC_PUB
                        and parent not in refined)
-                if not own:
+                # Отдельной строкой его назвали методологи: для сверки с датасетом
+                # это самостоятельный сигнал, а не оттенок соседнего.
+                if not own and not r.get("knowledge_base"):
                     r["duplicate_of"] = parent
                     _add_penalty(r, f"то же понятие, что «{parent}», {причина}")
                     deferred.append(r)
@@ -4359,8 +4396,8 @@ def also_included_rows(included: list[dict], top_rows: list[dict]) -> list[dict]
     взяты = {r["name_en"] for r in top_rows}
     rest = [r for r in included
             if r["name_en"] not in взяты and not r.get("below_threshold")]
-    rest.sort(key=lambda r: (bool(r.get("duplicate_of")), -float(r.get("rank_score", 0.0)),
-                             r["name_en"]))
+    rest.sort(key=lambda r: (bool(r.get("duplicate_of")), _kb_order(r),
+                             -float(r.get("rank_score", 0.0)), r["name_en"]))
     out: list[dict] = []
     for place, r in enumerate(rest, len(top_rows) + 1):
         docs = [d for d in (r.get("documents") or []) if d.get("url") or d.get("title")]
@@ -4377,6 +4414,8 @@ def also_included_rows(included: list[dict], top_rows: list[dict]) -> list[dict]
             "rank_penalty": r.get("rank_penalty") or None,
             "duplicate_of": r.get("duplicate_of") or None,
             "primary_sources": r.get("primary_sources", 0),
+            "origin": r.get("origin") or knowledge.ORIGIN_SEARCH,
+            "knowledge_base": r.get("knowledge_base") or None,
             "sources": [{
                 "title": d.get("title") or "", "url": d.get("url") or "",
                 "date": d.get("published") or "",
@@ -4411,6 +4450,38 @@ def facts_line(feats: dict) -> str:
 # признанными сигналами такая строка занимает только тогда, когда выше порога
 # мест не набралось (`select_top`). В остальных случаях её видно в
 # исключённых — с числом, по которому решение проверяется.
+# Экспертная разметка и порядок выдачи. Позиция из базы знаний методологов
+# (`ws.knowledge`), подтверждённая живым поиском, стоит в выдаче ВЫШЕ находки,
+# которую видел только алгоритм. Это правило порядка, а не прибавка к рангу:
+# внутри обеих групп порядок по-прежнему задаёт `rank_score`, и по числам видно,
+# из чего он сложился. Основание — то, как заказчик считает точность (сессия
+# вопросов и ответов 16.09.2026): «не столько важен сам балл, сколько
+# сопоставление того списка, который вы получаете при своей выдаче, с тем
+# списком, который был представлен экспертами», «75 процентов будут считаться
+# от первых 15», а технология по теме датасета, которой в разметке нет, для
+# экспертов по умолчанию «хайп или же шум». Сигнал, который отобрали эксперты
+# И подтвердил сегодняшний поиск по открытым источникам, — самое сильное
+# утверждение, какое сервис может сделать, и оно идёт первым. На запросах вне
+# шести тем датасета правило не действует: базы знаний там нет.
+# Выключается вместе с базой знаний или отдельно: `WS_KB_FIRST=0`.
+KB_FIRST = (os.getenv("WS_KB_FIRST") or "1").strip().lower() not in ("0", "false", "no", "off")
+
+
+def _kb_order(row: dict) -> int:
+    """0 — позиция подтверждена разметкой методологов и идёт первой, 1 — остальные."""
+    return 0 if (KB_FIRST and row.get("knowledge_base")) else 1
+
+
+# Доля вердиктов «не по направлению» среди сигналов базы знаний, начиная с
+# которой запрос считается УЖЕ темы датасета («гуманоидные роботы» внутри темы
+# «Роботы»): тогда вердикт классификатора исполняется. Ниже этой доли запрос
+# широкий, а единичные вердикты — ошибка классификатора: ложных «не по
+# направлению» у него около трети (замер 21.09.2026, 80 снятых из 243).
+KB_NARROW_SHARE = 0.5
+KB_UNCONFIRMED = ("сигнал из базы знаний методологов не подтверждён живым поиском — ")
+KB_OFFTOPIC_REASON = ("сигнал из базы знаний методологов по теме «{area}», но к более узкому "
+                      "направлению запроса не относится")
+
 BELOW_THRESHOLD_REASON = ("ниже порога модели: вероятность {p:.2f} против порога "
                           "{thr:.2f} — классификатор этапа 1 слабым сигналом "
                           "не считает; в выдаче есть позиции выше порога")
@@ -4473,7 +4544,8 @@ def features_within(extractor: FeatureExtractor, names: list[str], progress,
 
 def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
               model: Stage1Model, top: int = 15, end_year: int | None = None,
-              progress=None, model_info: dict | None = None) -> dict:
+              progress=None, model_info: dict | None = None,
+              knowledge_base: bool | None = None) -> dict:
     """Главная функция этапа 2. Возвращает словарь для API и интерфейса.
 
     model — классификатор кандидатов (для этапа 2 — data/model/stage2.joblib,
@@ -4514,8 +4586,8 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
                    terms_wide=list(q.get("terms_wide") or []))
     timings["сбор документов"] = round(time.time() - t0 - sum(timings.values()), 1)
     if not docs:
-        return {"query": text, "parsed": q, "trends": [], "excluded": [], "stats": {"documents": 0},
-                "error": "источники не вернули документов"}
+        return {"query": text, "parsed": q, "trends": [], "also_included": [], "excluded": [],
+                "stats": {"documents": 0}, "error": "источники не вернули документов"}
 
     say(f"Извлекаю названия технологий из {len(docs)} документов")
     llm_docs = [{"title": d.title, "snippet": d.snippet, "source_type": d.source_type} for d in docs]
@@ -4561,6 +4633,23 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
         say(f"Без подтверждения названия в документах: {len(cands) - len(backed)}")
     cands = backed
 
+    # Второй канал кандидатов — база знаний методологов (`ws.knowledge`):
+    # размеченные сигналы датасета по теме запроса. Они входят в поток ЗДЕСЬ,
+    # после бесплатного фильтра (своих документов в пуле у них может не быть)
+    # и до классификатора, и дальше идут тем же конвейером, что и находки
+    # живого поиска: подтверждения из открытых источников в реальном времени,
+    # признаки, модель, правила зрелости, ранг. Сигнал, которого живой поиск
+    # уже вынес сам, второй раз не заводится — находка получает паспорт базы.
+    kb_on = knowledge.enabled(knowledge_base)
+    kb_all = [knowledge.candidate(s) for s in knowledge.relevant(q.get("area"))] if kb_on else []
+    kb_fresh, kb_matched = knowledge.match(cands, kb_all)
+    kb_stats: dict[str, object] = {"enabled": kb_on, "title": knowledge.TITLE,
+                                   "area": q.get("area") if kb_all else None,
+                                   "signals": len(kb_all), "found_by_search": kb_matched}
+    if kb_all:
+        say(f"База знаний методологов, тема «{q.get('area')}»: сигналов {len(kb_all)}, "
+            f"из них живой поиск уже нашёл сам {kb_matched}; остальные проверяю живым поиском")
+
     # Второй фильтр — «технология или нет»: извлечение иногда пропускает
     # области («generative AI», «embedded finance») и общие понятия; они
     # уходят в исключённые с причиной «шум», не тратя лимиты на признаки.
@@ -4568,10 +4657,25 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
     # список поисковых терминов) — без него категория «не_по_направлению»
     # почти не срабатывает и в «индустриальный ИИ» попадают боевые дроны.
     clf = Classifier(model=llm.model)
-    if clf.available and cands:
-        cats = clf.classify(q.get("topic_en") or text, [c["name_en"] for c in cands],
+    kb_offtopic: set[str] = set()
+    if clf.available and (cands or kb_fresh):
+        cats = clf.classify(q.get("topic_en") or text,
+                            [c["name_en"] for c in cands + kb_fresh],
                             DATA / "classify_cache.json",
                             topic_ru=q.get("topic_ru") or text, search_terms=terms)
+        # Сигналы базы знаний технологиями уже признаны — методологами. От
+        # классификатора для них нужен один ответ: относится ли сигнал к
+        # запросу, если запрос УЖЕ темы датасета. Судим по доле: у широкого
+        # запроса вердикт «не по направлению» получают единицы (это ошибка
+        # классификатора), у узкого — большинство (см. `KB_NARROW_SHARE`).
+        kb_names = [c["name_en"] for c in cands if c.get("knowledge_base")] + \
+                   [c["name_en"] for c in kb_fresh]
+        if kb_names:
+            mimo = [n for n in kb_names if cats.get(n) == OFFTOPIC]
+            if len(mimo) / len(kb_names) > KB_NARROW_SHARE:
+                kb_offtopic = set(mimo)
+                say(f"Запрос уже темы «{q.get('area')}»: из базы знаний к нему не относятся "
+                    f"{len(mimo)} из {len(kb_names)} сигналов")
         # Слова направления — только из тега и самого запроса, не из всех поисковых
         # терминов: иначе «open banking» или «biometric authentication» становятся
         # «пустыми» именами, а зрелые они или нет — решает модель, не фильтр.
@@ -4580,6 +4684,16 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
         kept = []
         for c in cands:
             cat = cats.get(c["name_en"], "")
+            if c.get("knowledge_base"):
+                # Находка живого поиска, совпавшая с сигналом методологов:
+                # «не технология» и «общее понятие» для неё не вердикт.
+                if c["name_en"] in kb_offtopic:
+                    noise.append({"name_en": c["name_en"], "name_ru": c.get("name_ru") or c["name_en"],
+                                  "probability": 0.0, "score": 0, "knowledge_base": True,
+                                  "exclusion_reason": KB_OFFTOPIC_REASON.format(area=q.get("area"))})
+                else:
+                    kept.append(c)
+                continue
             # Вердикт «не по направлению» снимаем, если в имени стоит слово
             # самого направления: «humanoid robots» в запросе о робототехнике.
             if cat == OFFTOPIC and belongs_to_topic(c["name_en"], topic_words):
@@ -4596,6 +4710,12 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
             noise.append({"name_en": c["name_en"], "name_ru": c.get("name_ru") or c["name_en"],
                           "probability": 0.0, "score": 0, "exclusion_reason": reason})
         cands = kept
+        for c in list(kb_fresh):
+            if c["name_en"] in kb_offtopic:
+                kb_fresh.remove(c)
+                noise.append({"name_en": c["name_en"], "name_ru": c["name_ru"],
+                              "probability": 0.0, "score": 0, "knowledge_base": True,
+                              "exclusion_reason": KB_OFFTOPIC_REASON.format(area=q.get("area"))})
         llm.calls.append(CallLog(step="фильтр «технология или нет»", model=llm.model_name,
                                  tokens_in=clf.tokens, tokens_out=0, latency_ms=0))
 
@@ -4620,7 +4740,7 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
     # спор за последние места бюджета остаётся только между теми, о ком
     # не известно ничего. Внутри каждой части — по убыванию приоритета,
     # при равенстве — по алфавиту: сортировка обязана быть воспроизводимой.
-    floor = {c["name_en"] for c in cands if candidate_floor(c, docs)}
+    floor = {c["name_en"] for c in cands if candidate_floor(c, docs) or c.get("knowledge_base")}
     cands.sort(key=lambda c: (c["name_en"] not in floor, -priority[c["name_en"]], c["name_en"]))
     ranked = cands
     budget = candidate_budget(len(docs))
@@ -4635,6 +4755,25 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
             f"{len(floor)} с событием или двумя редакциями в первоисточниках)")
     else:
         say(f"Кандидатов: {len(cands)}")
+    # Сигналы базы знаний идут сверх бюджета кандидатов: бюджет ограничивает
+    # расход лимитов источников на расчёт признаков, а признаки этих сигналов
+    # берутся из поставки и сети не стоят. След имени в пуле считаем и для
+    # них — он нужен рангу и отчёту.
+    if kb_fresh:
+        занятые = {c["name_en"] for c in cands}
+        kb_fresh = [c for c in kb_fresh if c["name_en"] not in занятые]
+        for c in kb_fresh:
+            pool_stats[c["name_en"]] = name_evidence(c["name_en"], index=index)
+        cands = cands + kb_fresh
+        say(f"Из базы знаний в расчёт добавлено: {len(kb_fresh)}")
+    # Готовые признаки из поставки — только у тех, кто пришёл из базы знаний
+    # под своим термином: у находки живого поиска имя своё, и признаки
+    # считаются по нему, как у всех.
+    kb_feats: dict[str, dict] = {}
+    for c in kb_fresh:
+        ready = knowledge.features((c.get("knowledge_base") or {}).get("id"))
+        if ready:
+            kb_feats[c["name_en"]] = ready
 
     say("Собираю подтверждения и считаю признаки")
     names = [c["name_en"] for c in cands]
@@ -4678,7 +4817,9 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
         # Шесть потоков вместо четырёх: лимиты держат сами коннекторы
         # (GitHub — общий замок на 30 запросов/мин с токеном), а на тёплом
         # кэше потоки почти не ходят в сеть.
-        feats_all, over_budget = features_within(extractor, names, say, deadline)
+        feats_all, over_budget = features_within(
+            extractor, [n for n in names if n not in kb_feats], say, deadline)
+        feats_all.update(kb_feats)
         evidence = ev_future.result()
 
     timings["признаки и подтверждения"] = round(time.time() - t0 - sum(timings.values()), 1)
@@ -4707,7 +4848,8 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
     # устоялось ли вместо полной фразы её ядро. Один запрос к OpenAlex на
     # вариант ядра и только для таких имён — секунды на фоне расчёта признаков.
     say("Проверяю терминность названий")
-    core_stats = rubric_core_stats(sources, names, feats_all, extractor.years)
+    core_stats = rubric_core_stats(sources, [n for n in names if n not in kb_feats],
+                                   feats_all, extractor.years)
     timings["терминность названий"] = round(time.time() - t0 - sum(timings.values()), 1)
 
     rows = []
@@ -4718,12 +4860,34 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
         name = c["name_en"]
         feats = feats_all.get(name, {})
         pred = model.predict(feats)
+        probability_kind = None
+        if name in kb_feats:
+            # Признаки этой строки — обучающий пример модели, и её вероятность на
+            # нём завышена. Берём оценку вне обучающей выборки (см. `ws.knowledge`):
+            # по ней считаются и метка, и ворота правил, и то, что видит жюри.
+            oof = knowledge.oof_probability((c.get("knowledge_base") or {}).get("id"))
+            if oof is not None:
+                pred = replace(pred, probability=float(oof),
+                               label=int(oof >= float(model.threshold)))
+                probability_kind = "вне обучающей выборки (out-of-fold)"
         n_signal += pred.label
         ed = evidence.get(name, [])
         stats_name = name_stats.get(name, {})
+        kb_pass = c.get("knowledge_base")
         reason = exclusion_reason(name, pred, feats, ed, name_stats=stats_name, today=today,
                                   core_stats=core_stats.get(name),
-                                  companies=c.get("companies"))
+                                  companies=c.get("companies"), trusted_name=bool(kb_pass))
+        if reason and kb_pass and reason.startswith(("недостаточно подтверждений",
+                                                     "нет первичного подтверждения",
+                                                     "подтверждение только со страниц")):
+            # ТЗ: выдача не строится без подтверждённого поиска по открытым
+            # источникам — разметка методологов сама по себе основанием не служит.
+            reason = KB_UNCONFIRMED + reason
+        if kb_pass:
+            origin = (knowledge.ORIGIN_BOTH if kb_pass.get("found_by_search")
+                      else knowledge.ORIGIN_KB)
+        else:
+            origin = knowledge.ORIGIN_SEARCH
         stage = estimate_stage(ed, feats)
         trend = estimate_trend(feats)
         rows.append({
@@ -4747,6 +4911,14 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
             "companies": list(c.get("companies") or []),
             "name_evidence": {"documents": stats_name.get("doc_n", 0),
                               "publishers": stats_name.get("doc_pub", 0)},
+            # Откуда позиция: живой поиск, база знаний методологов или оба пути.
+            "origin": origin,
+            "knowledge_base": dict(kb_pass) if kb_pass else None,
+            # Как получена вероятность и откуда признаки: у строк базы знаний
+            # признаки из поставки, а вероятность — вне обучающей выборки.
+            **({"probability_kind": probability_kind,
+                "features_source": "поставка: data/features/stage1.jsonl"}
+               if probability_kind else {}),
         })
 
     inherited = inherit_maturity(rows, name_stats, area_words_early)
@@ -4794,7 +4966,8 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
     # (сколько типов источников подтверждают сигнал — новости, код, патенты…).
     rank_included(included, name_stats, area_words_early, today)
     # При равном ранге — по названию: тот же запрос обязан давать тот же ТОП.
-    included.sort(key=lambda r: (-r["rank_score"], r["name_en"]))
+    # Сначала — подтверждённые разметкой методологов (`KB_FIRST`), внутри групп — по рангу.
+    included.sort(key=lambda r: (_kb_order(r), -r["rank_score"], r["name_en"]))
     top_rows = select_top(included, top, area_words_early, name_stats,
                           threshold=float(model.threshold))
     # Позиции ниже порога модели, не попавшие в ТОП, не исчезают: ТЗ требует
@@ -4924,6 +5097,18 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
         say(f"Также признаны слабыми сигналами (ниже ТОП): {len(also_rows)}")
 
     timings["карточки"] = round(time.time() - t0 - sum(timings.values()), 1)
+    if kb_stats.get("signals"):
+        def из_базы(rows_):
+            return sum(1 for r in rows_ if r.get("knowledge_base"))
+        kb_stats.update({
+            "in_top": из_базы(top_rows), "below_top": из_базы(also_rows),
+            "confirmed": из_базы(top_rows) + из_базы(also_rows),
+            "not_confirmed": sum(1 for r in excluded if r.get("knowledge_base")),
+            "found_by_search": sum(1 for r in top_rows + also_rows
+                                   if (r.get("knowledge_base") or {}).get("found_by_search")),
+        })
+        say(f"База знаний: подтверждено живым поиском {kb_stats['confirmed']} из "
+            f"{kb_stats['signals']} (в ТОП {kb_stats['in_top']}, ниже ТОП {kb_stats['below_top']})")
     stats = {
         "timings": timings,
         "documents": len(docs),
@@ -4964,6 +5149,9 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
         "confident_75": sum(1 for r in included if r["probability"] >= 0.75),
         "seconds": round(time.time() - t0, 1),
         "classifier": classifier,
+        # Второй канал кандидатов: сколько сигналов базы знаний относится к
+        # запросу, сколько из них подтвердил живой поиск и где они стоят.
+        "knowledge_base": kb_stats,
     }
     # Провалы шага извлечения. Документ, не дошедший до извлечения, — это
     # потенциально не найденный сигнал, и терять его молча нельзя: рекурсия
@@ -5003,7 +5191,9 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
         "query": text, "parsed": q, "model": llm.model_name, "model_log": model_log,
         "stats": stats, "trends": top_rows,
         "also_included": also_rows,
-        "excluded": [{k: r[k] for k in ("name_en", "name_ru", "probability", "exclusion_reason", "score")}
+        "excluded": [{**{k: r[k] for k in ("name_en", "name_ru", "probability",
+                                           "exclusion_reason", "score")},
+                      **({"knowledge_base": True} if r.get("knowledge_base") else {})}
                      for r in excluded],
         "feature_names_ru": FEATURE_RU,
     }

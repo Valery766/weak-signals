@@ -34,6 +34,11 @@ os.environ.setdefault("WS_DATA_DIR", tempfile.mkdtemp(prefix="ws-tests-"))
 Path(os.environ["WS_DATA_DIR"]).mkdir(parents=True, exist_ok=True)
 # 2. Индекс аналитических отчётов в фоне не строим: это 25 документов из сети.
 os.environ["WS_REPORTS_LAZY"] = "1"
+# 2а. База знаний методологов по умолчанию выключена: тесты конвейера проверяют
+#     правила живого поиска на своих заглушках, и семнадцать сигналов датасета,
+#     добавленных к ним молча, меняли бы каждый счётчик. Тесты самой базы знаний
+#     (tests/test_knowledge_base.py) включают её явно — параметром `run_query`.
+os.environ["WS_KNOWLEDGE_BASE"] = "0"
 # 3. Ключей нет: LLM и классификатор считаются недоступными, PostgreSQL не нужен.
 for _var in ("YC_API_KEY", "YC_FOLDER_ID", "OPENALEX_API_KEY", "GITHUB_TOKEN", "DATABASE_URL"):
     os.environ.pop(_var, None)

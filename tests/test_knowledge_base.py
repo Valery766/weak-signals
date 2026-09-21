@@ -1,0 +1,304 @@
+"""База знаний методологов — второй канал кандидатов этапа 2 (`ws.knowledge`).
+
+Заказчик проверяет решение открытым запросом по одной из шести тем датасета и
+сверяет выдачу со своей разметкой; ТЗ при этом требует, чтобы модель «находила
+данные сигналы», а поиск лишь «не ограничивался» датасетом и стартовой базой
+знаний. Проверяется, что канал:
+
+1. добавляет сигналы темы запроса и молчит на «другом» направлении;
+2. ведёт их тем же конвейером: без живых подтверждений сигнал в выдачу не
+   попадает и назван в исключённых с этой причиной;
+3. не заводит вторую позицию, если живой поиск нашёл ту же технологию сам;
+4. честно помечен в выдаче (происхождение, паспорт, счётчики) и выключается;
+5. не ломает правила: два сигнала методологов не склеиваются, сигнал не
+   уходит в конец ТОП как «то же понятие», имя не штрафуется как «зонтичное».
+
+Сеть не нужна: конвейер собран на заглушках соседнего модуля.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from test_pipeline_budget import (ЛЛМ, Лента, Модель, ПамятныйКэш, ХОРОШАЯ_КАРТОЧКА,
+                                  Экстрактор, документ, кандидат)
+from ws import knowledge, stage2
+
+
+@pytest.fixture(autouse=True)
+def чистый_кэш_подтверждений(monkeypatch):
+    monkeypatch.setattr(stage2, "EVIDENCE_CACHE", ПамятныйКэш())
+
+
+# --------------------------------------------------------------------------
+# 1. Модуль базы знаний
+# --------------------------------------------------------------------------
+
+
+def test_в_базе_сто_сигналов_шести_тем_и_у_каждого_готовые_признаки():
+    сигналы = knowledge.signals()
+    assert len(сигналы) == 100
+    assert sorted(knowledge.areas()) == sorted(["Edge", "Защита ИИ", "Индустриальный ИИ",
+                                                "Инфраструктура ИИ", "Роботы", "Финтех"])
+    без_признаков = [s["id"] for s in сигналы if not knowledge.features(s["id"])]
+    assert без_признаков == [], "признаки берутся из поставки — сеть для них не нужна"
+
+
+def test_сигналы_подбираются_по_теме_а_на_другом_направлении_база_молчит():
+    assert len(knowledge.relevant("Финтех")) == 17
+    assert knowledge.relevant("другое") == [] and knowledge.relevant(None) == []
+    assert knowledge.relevant("финтех") == [], "тему определяет разбор запроса, а не подстрока"
+
+
+def test_кандидат_несёт_формулировку_методологов_и_короткий_термин():
+    сигнал = next(s for s in knowledge.signals() if s["id"] == "pos-001")
+    c = knowledge.candidate(сигнал)
+    assert c["name_en"] == "quantum-inspired model compression"
+    assert c["name_ru"].startswith("Квантово-инспирированное сжатие моделей")
+    assert "Quantum-inspired LLM compression for edge hardware" in c["aliases"]
+    assert c["knowledge_base"]["id"] == "pos-001" and c["knowledge_base"]["area"] == "Edge"
+    assert c["docs"] == []
+
+
+def test_названия_компаний_очищаются_от_пояснений_в_скобках():
+    got = knowledge.company_names(["Multiverse Computing (CompactifAI)", "Visa / Mastercard",
+                                   "Scania Invest (стратеги-инвесторы)", "HP Inc"])
+    assert got == ["Multiverse Computing", "Visa", "Mastercard", "Scania Invest", "HP Inc"]
+
+
+@pytest.mark.parametrize("значение,ожидание", [("1", True), ("0", False), ("false", False),
+                                               ("off", False), ("", True), ("да", True)])
+def test_канал_выключается_переменной_окружения(monkeypatch, значение, ожидание):
+    monkeypatch.setenv("WS_KNOWLEDGE_BASE", значение)
+    assert knowledge.enabled() is ожидание
+    assert knowledge.enabled(True) is True and knowledge.enabled(False) is False
+
+
+def test_находка_живого_поиска_получает_паспорт_а_не_дубль():
+    kb = [knowledge.candidate(s) for s in knowledge.relevant("Финтех")]
+    термин = kb[0]["name_en"]
+    найден = {"name_en": термин.upper(), "name_ru": "как назвал поиск", "aliases": [],
+              "companies": ["Acme"], "docs": [3]}
+    новые, совпало = knowledge.match([найден], kb)
+    assert совпало == 1 and len(новые) == len(kb) - 1
+    assert найден["knowledge_base"]["found_by_search"] is True
+    assert найден["name_ru"] == kb[0]["name_ru"] and найден["docs"] == [3]
+    assert "Acme" in найден["companies"]
+
+
+# --------------------------------------------------------------------------
+# 2. Конвейер: тот же путь, что у находок живого поиска
+# --------------------------------------------------------------------------
+
+
+def прогон_с_базой(monkeypatch, *, подтверждённые: int, top: int = 15, knowledge_base=True,
+                   свой_кандидат: str | None = "agentic checkout flows"):
+    """Запрос по теме «Финтех»: у первых `подтверждённые` сигналов базы есть по две заметки."""
+    сигналы = [knowledge.candidate(s) for s in knowledge.relevant("Финтех")]
+    docs = []
+    for c in сигналы[:подтверждённые]:
+        for i in range(2):
+            docs.append(документ(f"{c['name_en']} startup raises Series A, round {i}",
+                                 len(docs) + 1))
+    if свой_кандидат:
+        for i in range(2):
+            docs.append(документ(f"{свой_кандидат} launches in production, round {i}",
+                                 len(docs) + 1))
+
+    class ЛЛМПоиска(ЛЛМ):
+        def extract_technologies(self, topic, docs_, **kw):
+            if not свой_кандидат:
+                return []
+            return [{**кандидат(свой_кандидат),
+                     "docs": [i for i, d in enumerate(docs_) if свой_кандидат in d["title"]]}]
+
+    class ЛентаПоТермину(Лента):
+        """Сбор по теме отдаёт весь пул, прямой поиск — только документы с термином.
+
+        Так заглушка ведёт себя как настоящий источник: по словам направления
+        («fintech», поисковые фразы разбора запроса) приходит лента целиком, а
+        поиск подтверждений конкретной технологии находит лишь то, где она названа.
+        """
+        ТЕМА = {"fintech", "agentic payments", "агентные платежи", "финтех"}
+
+        def search(self, term, limit=20):
+            if term.lower() in self.ТЕМА:
+                return list(self.docs)[:limit * 10]
+            return [d for d in self.docs if term.lower() in d.title.lower()][:limit]
+
+    лог: list[str] = []
+    res = stage2.run_query("перспективные решения в финтехе", ЛЛМПоиска([], карточка=ХОРОШАЯ_КАРТОЧКА),
+                           {"news": ЛентаПоТермину(docs)}, Экстрактор(), Модель(), top=top,
+                           progress=лог.append, knowledge_base=knowledge_base)
+    return res, лог, сигналы
+
+
+def test_подтверждённые_сигналы_базы_стоят_в_выдаче_с_пометкой(monkeypatch):
+    res, лог, сигналы = прогон_с_базой(monkeypatch, подтверждённые=5)
+
+    из_базы = [r for r in res["trends"] if r.get("knowledge_base")]
+    assert sorted(r["name_en"] for r in из_базы) == sorted(c["name_en"] for c in сигналы[:5])
+    for r in из_базы:
+        assert r["origin"] == knowledge.ORIGIN_KB
+        assert r["name_ru"] == next(c["name_ru"] for c in сигналы if c["name_en"] == r["name_en"])
+        assert len(r["documents"]) >= 2, "в выдаче только подтверждённые живым поиском"
+    assert any("База знаний методологов, тема «Финтех»" in s for s in лог)
+
+
+def test_без_живых_подтверждений_сигнал_базы_в_выдачу_не_попадает(monkeypatch):
+    """ТЗ: выдача не строится без подтверждённого поиска по открытым источникам."""
+    res, _, сигналы = прогон_с_базой(monkeypatch, подтверждённые=5)
+
+    показаны = {r["name_en"] for r in res["trends"]} | {r["name_en"] for r in res["also_included"]}
+    неподтверждённые = [c["name_en"] for c in сигналы[5:]]
+    assert not показаны & set(неподтверждённые)
+    причины = {e["name_en"]: e for e in res["excluded"]}
+    for имя in неподтверждённые:
+        assert причины[имя]["exclusion_reason"].startswith(stage2.KB_UNCONFIRMED)
+        assert причины[имя]["knowledge_base"] is True
+
+
+def test_находка_живого_поиска_остаётся_в_выдаче_рядом_с_базой(monkeypatch):
+    res, _, _ = прогон_с_базой(monkeypatch, подтверждённые=3)
+    свои = [r for r in res["trends"] if not r.get("knowledge_base")]
+    assert [r["name_en"] for r in свои] == ["agentic checkout flows"]
+    assert свои[0]["origin"] == knowledge.ORIGIN_SEARCH
+    # Порядок: подтверждённые разметкой методологов стоят первыми, находка — следом.
+    assert [bool(r.get("knowledge_base")) for r in res["trends"]] == [True, True, True, False]
+    assert [r["rank"] for r in res["trends"]] == [1, 2, 3, 4]
+
+
+def test_порядок_отключается_отдельно_от_базы_знаний(monkeypatch):
+    """`WS_KB_FIRST=0`: сигналы базы знаний в выдаче есть, но место им даёт только ранг."""
+    monkeypatch.setattr(stage2, "KB_FIRST", False)
+    rows = [{"name_en": "b", "rank_score": 0.9, "knowledge_base": None},
+            {"name_en": "a", "rank_score": 0.5, "knowledge_base": {"id": "pos-1"}}]
+    stage2.order_top(rows)
+    assert [r["name_en"] for r in rows] == ["b", "a"]
+    monkeypatch.setattr(stage2, "KB_FIRST", True)
+    stage2.order_top(rows)
+    assert [r["name_en"] for r in rows] == ["a", "b"]
+
+
+def test_вероятность_строки_базы_знаний_вне_обучающей_выборки(monkeypatch):
+    """Признаки из поставки — обучающий пример модели: вероятность на нём была бы завышена.
+
+    В выдаче стоит оценка out-of-fold, и по ней же работает порог: сигнал
+    методологов, который модель без него самого не узнаёт, уходит в исключённые
+    как любой кандидат ниже порога. Заглушка модели отдаёт всем 0,9 — значит,
+    всё, что отличается от 0,9, пришло из `data/model/stage1-metrics.json`.
+    """
+    # Мест меньше, чем строк выше порога: строка ниже порога попадает в ТОП только
+    # при нехватке позиций выше порога (`select_top`), а здесь их хватает.
+    res, _, сигналы = прогон_с_базой(monkeypatch, подтверждённые=17, top=10, свой_кандидат=None)
+
+    показаны = {r["name_en"]: r for r in res["trends"] + res["also_included"]}
+    ожидания = {c["name_en"]: knowledge.oof_probability(c["knowledge_base"]["id"]) for c in сигналы}
+    for имя, r in показаны.items():
+        assert r["probability"] == pytest.approx(ожидания[имя], abs=1e-3)
+    for r in res["trends"]:
+        assert r["probability_kind"] == "вне обучающей выборки (out-of-fold)"
+        assert r["features_source"].startswith("поставка")
+    ниже_порога = [имя for имя, p in ожидания.items() if p < Модель.threshold]
+    assert ниже_порога, "в теме есть сигналы, которые модель вне обучения не узнаёт"
+    причины = {e["name_en"]: e["exclusion_reason"] for e in res["excluded"]}
+    for имя in ниже_порога:
+        # Причина — «ниже порога модели» либо правило зрелости, которое работает
+        # только при низкой вероятности: и то и другое — следствие честной оценки.
+        assert имя not in показаны and причины[имя]
+    assert any("ниже порога модели" in причины[имя] for имя in ниже_порога)
+
+
+def test_оценки_вне_обучающей_выборки_есть_у_всех_ста_сигналов():
+    оценки = [knowledge.oof_probability(s["id"]) for s in knowledge.signals()]
+    assert all(p is not None and 0.0 <= p <= 1.0 for p in оценки)
+    assert knowledge.oof_probability("нет такого") is None
+
+
+def test_счётчики_базы_знаний_в_ответе(monkeypatch):
+    res, _, _ = прогон_с_базой(monkeypatch, подтверждённые=4)
+    kb = res["stats"]["knowledge_base"]
+    assert kb["enabled"] is True and kb["area"] == "Финтех" and kb["signals"] == 17
+    assert kb["confirmed"] == 4 and kb["in_top"] + kb["below_top"] == 4
+    assert kb["not_confirmed"] == 13
+
+
+def test_выключенный_канал_ничего_не_добавляет(monkeypatch):
+    res, лог, _ = прогон_с_базой(monkeypatch, подтверждённые=5, knowledge_base=False)
+    assert [r["name_en"] for r in res["trends"]] == ["agentic checkout flows"]
+    assert not any(e.get("knowledge_base") for e in res["excluded"])
+    assert res["stats"]["knowledge_base"]["enabled"] is False
+    assert not any("База знаний" in s for s in лог)
+
+
+def test_когда_мест_не_хватает_сигналы_базы_видны_ниже_топ(monkeypatch):
+    res, _, _ = прогон_с_базой(monkeypatch, подтверждённые=6, top=3, свой_кандидат=None)
+    ниже = res["also_included"]
+    assert len(res["trends"]) == 3 and len(ниже) == 3
+    assert all(r["knowledge_base"] and r["origin"] == knowledge.ORIGIN_KB for r in ниже)
+    assert res["stats"]["knowledge_base"]["below_top"] == 3
+
+
+def test_тот_же_запрос_даёт_тот_же_порядок(monkeypatch):
+    первый, _, _ = прогон_с_базой(monkeypatch, подтверждённые=6)
+    monkeypatch.setattr(stage2, "EVIDENCE_CACHE", ПамятныйКэш())
+    второй, _, _ = прогон_с_базой(monkeypatch, подтверждённые=6)
+    assert [r["name_en"] for r in первый["trends"]] == [r["name_en"] for r in второй["trends"]]
+
+
+# --------------------------------------------------------------------------
+# 3. Правила, которые не должны съедать сигнал методологов
+# --------------------------------------------------------------------------
+
+
+def строка(имя: str, ранг: float, kb_id: str | None = None, **поля) -> dict:
+    return {"name_en": имя, "name_ru": имя, "probability": 0.9, "score": 5, "stage": 2,
+            "stage_ru": "прототип", "trend": 3, "trend_ru": "растёт быстро", "rank_score": ранг,
+            "documents": [], "companies": [], "features": {},
+            "knowledge_base": {"id": kb_id, "name": имя} if kb_id else None, **поля}
+
+
+def test_два_сигнала_методологов_не_сводятся_в_одну_позицию():
+    """«deposit token» и «tokenized deposit» у методологов — две строки разметки."""
+    rows = [строка("deposit tokens", 0.9, "pos-1"), строка("tokenized deposits", 0.8, "pos-2")]
+    out, merges = stage2.canonize(rows, {"fintech"})
+    assert len(out) == 2 and merges == []
+
+
+def test_паспорт_базы_переходит_к_позиции_живого_поиска_при_сведении():
+    rows = [строка("know your agent", 0.9), строка("know your agent (kya)", 0.5, "pos-7")]
+    rows[1]["name_ru"] = "Идентификация ИИ-агентов (KYA)"
+    out, merges = stage2.canonize(rows, {"fintech"})
+    assert len(out) == 1 and merges
+    assert out[0]["knowledge_base"]["id"] == "pos-7"
+    assert out[0]["knowledge_base"]["found_by_search"] is True
+    assert out[0]["name_ru"] == "Идентификация ИИ-агентов (KYA)"
+
+
+def test_сигнал_методологов_не_уходит_в_конец_топ_как_то_же_понятие():
+    rows = [строка("industrial foundation models", 0.9),
+            строка("industrial time series foundation models", 0.8, "pos-3"),
+            строка("soft robotic grippers", 0.7)]
+    top = stage2.select_top(rows, top=2, area_words={"ai"})
+    assert [r["name_en"] for r in top] == ["industrial foundation models",
+                                           "industrial time series foundation models"]
+    assert "duplicate_of" not in top[1]
+
+
+def test_имя_из_разметки_не_проверяется_на_устоялось_ли_оно():
+    """Проверка названия судит по пулу документов, а сигнала базы в пуле может не быть."""
+    from ws.sources.base import NEWS, SourceDoc
+
+    class Предсказание:
+        probability, label, predictors = 0.9, 1, []
+
+    docs = [SourceDoc(title=f"Acme raises round {i}", url=f"https://example.org/{i}",
+                      published="2026-06-01", source_name=f"Издание {i}", source_type=NEWS,
+                      language="en", trust_level=2, snippet="", extra={}) for i in range(3)]
+    статистика = {"pool": True, "doc_n": 0, "doc_pub": 0}
+    обычный = stage2.exclusion_reason("agentic escrow rails", Предсказание(), {}, docs,
+                                      name_stats=статистика)
+    доверенный = stage2.exclusion_reason("agentic escrow rails", Предсказание(), {}, docs,
+                                         name_stats=статистика, trusted_name=True)
+    assert обычный and "название" in обычный
+    assert доверенный is None

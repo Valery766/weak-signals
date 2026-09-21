@@ -467,7 +467,8 @@ def _run_pipeline(job_id: str) -> None:
                 ledger = SpendLedger(rt["sources"])
                 result = stage2.run_query(text, llm, rt["sources"], rt["extractor"], rt["model"],
                                           top=int(params.get("top", 15)), progress=progress,
-                                          model_info=rt["query_model_info"])
+                                          model_info=rt["query_model_info"],
+                                          knowledge_base=params.get("use_knowledge_base"))
                 _attach_spend(result, ledger)
                 if isinstance(result, dict) and isinstance(result.get("stats"), dict):
                     result["stats"]["счётчики_изолированы"] = bool(isolated)
@@ -824,6 +825,15 @@ class QueryRequest(BaseModel):
     # эндпоинте: им пользуется ночной прогрев, чтобы не съесть суточный
     # бюджет ключа перед рабочим днём жюри.
     openalex_max: int | None = None
+    # Второй канал кандидатов — база знаний методологов (`ws.knowledge`).
+    # По умолчанию включён (или как задано `WS_KNOWLEDGE_BASE`); `false` —
+    # только живой поиск: так проверяется, что находит сервис сам по себе.
+    use_knowledge_base: bool | None = None
+
+
+# Пометка режима в ключе дедупликации: результат «только живой поиск» и
+# результат с базой знаний — разные ответы на один и тот же текст запроса.
+LIVE_ONLY_MARK = " ⟨только живой поиск⟩"
 
 
 def _submit(kind: str, text: str, top: int, params: dict, request: Request,
@@ -837,6 +847,8 @@ def _submit(kind: str, text: str, top: int, params: dict, request: Request,
                                  f"максимум {MAX_QUERY_CHARS}")
     ensure_workers()
     norm = _norm_query(text)
+    if kind == "query" and params.get("use_knowledge_base") is False:
+        norm += LIVE_ONLY_MARK
     key = _dedup_key(kind, norm, top)
     ttl = timedelta(minutes=RESULT_TTL_MIN)
 
@@ -944,6 +956,8 @@ def query(req: QueryRequest, request: Request) -> dict:
     params = {"top": top}
     if req.openalex_max is not None:
         params["openalex_max"] = int(req.openalex_max)
+    if req.use_knowledge_base is not None:
+        params["use_knowledge_base"] = bool(req.use_knowledge_base)
     return _submit("query", req.text, top, params, request, force=bool(req.force))
 
 
