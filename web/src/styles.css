@@ -408,6 +408,21 @@ table.grid tr.doc-main td { border-bottom: 0; }
 .excluded__body { padding: 4px 16px 14px; border-top: 1px solid var(--line); }
 .reason { color: #8a3229; }
 
+/* ---------- Также признаны сигналами (позиции ниже ТОП) ---------- */
+
+/* Раздел стоит на первом экране сразу под ТОП: эти позиции прошли правила,
+   и человек, который ищет знакомую технологию, обязан их увидеть. Вид —
+   намеренно скромнее карточек ТОП: строка таблицы, а не карточка. */
+.also { margin-top: 6px; }
+.also__note { font-size: 13px; color: var(--text-2); margin: 0 0 12px; max-width: 980px; }
+.also__why { color: var(--text-2); font-size: 12.5px; }
+.also__docs { margin: 0; padding: 0; list-style: none; font-size: 12.5px; }
+.also__docs li { margin-bottom: 4px; line-height: 1.35; }
+.also__docs li:last-child { margin-bottom: 0; }
+.also__doc-meta { color: var(--muted); }
+.also__docs .trust { margin-left: 6px; }
+table.grid--also td { vertical-align: top; }
+
 /* ---------- Отчёт: документ, а не страница интерфейса ---------- */
 
 .report { counter-reset: signal; }
@@ -714,6 +729,19 @@ table.grid.facts code { font-family: var(--mono); font-size: 12.5px; word-break:
   .block--docs table.grid th:nth-child(4) { width: 18%; }
   .block--docs table.grid th:nth-child(5) { width: 7%; }
   .block--docs table.grid th:nth-child(6) { width: 20%; }
+
+  /* Ширины колонок раздела «также признаны сигналами»: номер и числа узкие,
+     причина понижения ранга и ссылки — широкие. */
+  table.grid--also th:nth-child(1) { width: 4%; }
+  table.grid--also th:nth-child(2) { width: 22%; }
+  table.grid--also th:nth-child(3) { width: 8%; }
+  table.grid--also th:nth-child(4) { width: 10%; }
+  table.grid--also th:nth-child(5) { width: 10%; }
+  table.grid--also th:nth-child(6) { width: 18%; }
+  table.grid--also th:nth-child(7) { width: 28%; }
+  .also__note { font-size: 9pt; max-width: none; color: #333; }
+  .also__docs { font-size: 8pt; }
+  .also__why { font-size: 8.5pt; color: #333; }
 
   /* Источник и его русское резюме — одна логическая строка. */
   table.grid tr.doc-main, table.grid tr.doc-summary { break-inside: avoid; page-break-inside: avoid; }

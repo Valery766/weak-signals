@@ -48,7 +48,7 @@
       "TechCrunch"
     ],
     "candidates": 10,
-    "included": 3,
+    "included": 6,
     "excluded": 7,
     "confident_75": 3,
     "seconds": 96.4,
@@ -61,7 +61,8 @@
       "fallback": false,
       "scored": 7,
       "labelled_signal": 3
-    }
+    },
+    "also_included": 3
   },
   "trends": [
     {
@@ -432,6 +433,92 @@
       "report_sources": 0,
       "evidence_kinds": 3,
       "rank_score": 0.619
+    }
+  ],
+  "also_included": [
+    {
+      "rank": 4,
+      "name_en": "programmable financial services",
+      "name_ru": "Программируемые финансовые сервисы",
+      "probability": 0.74,
+      "score": 5,
+      "stage": 2,
+      "stage_ru": "прототип",
+      "trend": 3,
+      "trend_ru": "растёт быстро",
+      "rank_penalty": "подтверждения преимущественно научные",
+      "sources": [
+        {
+          "title": "Purpose-bound money: programmable payouts in retail CBDC pilots",
+          "url": "https://example.org/pbm-pilot",
+          "date": "2026-05-19",
+          "source_type": "отчёт",
+          "trust": 1
+        },
+        {
+          "title": "Bank consortium tests programmable escrow for trade finance",
+          "url": "https://example.org/programmable-escrow",
+          "date": "2026-04-02",
+          "source_type": "новость",
+          "trust": 2
+        }
+      ]
+    },
+    {
+      "rank": 5,
+      "name_en": "stablecoin settlement rails",
+      "name_ru": "Расчётные рельсы на стейблкоинах",
+      "probability": 0.71,
+      "score": 5,
+      "stage": 3,
+      "stage_ru": "пилот",
+      "trend": 2,
+      "trend_ru": "растёт умеренно",
+      "rank_penalty": null,
+      "sources": [
+        {
+          "title": "Cross-border payouts move to stablecoin rails in three corridors",
+          "url": "https://example.org/stablecoin-rails",
+          "date": "2026-06-11",
+          "source_type": "новость",
+          "trust": 2
+        },
+        {
+          "title": "settlement-rails/sdk",
+          "url": "https://example.org/repo/settlement-rails",
+          "date": "2026-03-27",
+          "source_type": "код",
+          "trust": 3
+        },
+        {
+          "title": "Atomic settlement latency in tokenised deposit networks",
+          "url": "https://example.org/atomic-settlement",
+          "date": "2026-02-08",
+          "source_type": "публикация",
+          "trust": 1
+        }
+      ]
+    },
+    {
+      "rank": 6,
+      "name_en": "confidential compute for kyc",
+      "name_ru": "Конфиденциальные вычисления в KYC",
+      "probability": 0.68,
+      "score": 4,
+      "stage": 2,
+      "stage_ru": "прототип",
+      "trend": 2,
+      "trend_ru": "растёт умеренно",
+      "rank_penalty": "кейс без организации-исполнителя",
+      "sources": [
+        {
+          "title": "Enclave-based KYC sharing between banks: first production pilot",
+          "url": "https://example.org/enclave-kyc",
+          "date": "2026-05-04",
+          "source_type": "новость",
+          "trust": 2
+        }
+      ]
     }
   ],
   "excluded": [

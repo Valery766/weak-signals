@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { getRecentJobs } from '../api';
 import type { JobSummary } from '../types';
+import { AlsoIncludedSection } from '../components/AlsoIncluded';
 import { ExcludedSection } from '../components/ExcludedSection';
 import { ModelBar } from '../components/ModelBar';
 import { Progress } from '../components/Progress';
@@ -180,6 +181,17 @@ export function SearchPage() {
           {(result.trends ?? []).map((t) => (
             <TrendCard trend={t} key={`${t.rank}-${t.name_en}`} />
           ))}
+
+          {/*
+            Позиции ниже ТОП, которые модель тоже признала слабыми сигналами.
+            Они стоят на первом экране, сразу под ТОП: человек, который ищет
+            в выдаче знакомую технологию, иначе не увидит её вовсе — в
+            «исключённых» её нет, потому что никто её не исключал.
+          */}
+          <AlsoIncludedSection
+            items={result.also_included}
+            topCount={result.trends?.length ?? 0}
+          />
 
           <div className="section-title">
             <h2>Что не прошло отбор</h2>

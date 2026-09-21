@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { getJob } from '../api';
 import { SourceNotice } from '../components/SourceNotice';
+import { ALSO_NOTE, AlsoIncludedTable, alsoHeading, alsoRows } from '../components/AlsoIncluded';
 import { CardBlocks, CardWarningsBlock, SignalFacts } from '../components/CardBlocks';
 import { DocumentsTable } from '../components/DocumentsTable';
 import { ExcludedTable } from '../components/ExcludedTable';
@@ -138,6 +139,9 @@ export function ReportPage() {
   const stats = result.stats;
   const trends = result.trends ?? [];
   const excluded = result.excluded ?? [];
+  // Позиции ниже ТОП: поля может не быть — отчёты прогонов до 21.09.2026 его не
+  // содержат, и тогда раздел просто не печатается.
+  const also = alsoRows(result.also_included, trends.length);
   const when = reportDate(finishedAt, saved?.jobId === jobId ? saved.savedAt : null);
   const whenText = ruDateTime(when);
   const models = modelsUsed(result.model_log);
@@ -206,7 +210,7 @@ export function ReportPage() {
           <Counter value={fmt(stats?.documents)} label="документов обработано" />
           <Counter value={String(stats?.sources_used?.length ?? '—')} label="источников" />
           <Counter value={fmt(stats?.candidates)} label="кандидатов" />
-          <Counter value={fmt(stats?.included)} label="включено в ТОП" accent />
+          <Counter value={fmt(stats?.included)} label="признано сигналами" accent />
           <Counter value={fmt(stats?.excluded)} label="исключено с причиной" />
           <Counter value={fmt(stats?.confident_75)} label="с уверенностью > 75 %" />
           <Counter value={seconds(stats?.seconds)} label="время поиска" />
@@ -217,9 +221,18 @@ export function ReportPage() {
           {plural(stats?.documents, 'документ', 'документа', 'документов')} из{' '}
           <b>{stats?.sources_used?.length ?? '—'}</b>{' '}
           {plural(stats?.sources_used?.length, 'источника', 'источников', 'источников')}. Из{' '}
-          <b>{fmt(stats?.candidates)}</b> кандидатов в ТОП включено <b>{fmt(stats?.included)}</b>,
-          исключено <b>{fmt(stats?.excluded)}</b>; с уверенностью выше 75 % —{' '}
-          <b>{fmt(stats?.confident_75)}</b>.
+          <b>{fmt(stats?.candidates)}</b> кандидатов правила отбора пропустили{' '}
+          <b>{fmt(stats?.included)}</b>, исключено с причиной <b>{fmt(stats?.excluded)}</b>;
+          с уверенностью выше 75 % — <b>{fmt(stats?.confident_75)}</b>. Карточки написаны для
+          ТОП-{trends.length}
+          {also.length > 0 && (
+            <>
+              , ещё <b>{also.length}</b>{' '}
+              {plural(also.length, 'позиция названа', 'позиции названы', 'позиций названо')} ниже
+              ТОП — с вероятностью, стадией, трендом и ссылками, но без карточки
+            </>
+          )}
+          .
         </p>
 
         <SourceNotice stats={stats} />
@@ -274,6 +287,15 @@ export function ReportPage() {
           </div>
         </section>
       ))}
+
+      {/* ------------------- также признаны сигналами ---------------------- */}
+      {also.length > 0 && (
+        <section className="report-section">
+          <h2>{alsoHeading(also)}</h2>
+          <p className="report-section__lead">{ALSO_NOTE}</p>
+          <AlsoIncludedTable rows={also} />
+        </section>
+      )}
 
       {/* -------------------------- исключённые ---------------------------- */}
       <section className="report-section">

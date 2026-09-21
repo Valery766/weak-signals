@@ -80,6 +80,57 @@ export interface Trend {
   merged_reason?: string;
 }
 
+/**
+ * Ссылка на первичный документ у позиции ниже ТОП.
+ *
+ * Конвейер присылает короткую форму (`title`, `url`, `date`, `source_type`,
+ * `trust`) — у этих позиций карточка не пишется, и полного документа с резюме
+ * у них нет. Старые прогоны и ручные выгрузки встречаются в форме карточки
+ * (`published`, `trust_level`), поэтому интерфейс понимает обе.
+ */
+export interface AlsoSource {
+  title?: string;
+  url?: string;
+  /** Дата публикации, короткая форма. */
+  date?: string;
+  /** Дата публикации, форма документа карточки. */
+  published?: string;
+  source_type?: string;
+  source_name?: string;
+  language?: string;
+  /** Уровень доверия 1–4, короткая форма. */
+  trust?: number;
+  /** Уровень доверия 1–4, форма документа карточки. */
+  trust_level?: number;
+}
+
+/**
+ * Позиция ниже ТОП: модель признала её слабым сигналом, правила отбора её не
+ * сняли, но мест в ТОП-15 не хватило.
+ *
+ * ТЗ требует карточку с описанием только у ТОП-15, и карточку пишет языковая
+ * модель — поэтому здесь её нет, а есть проверяемые поля: вероятность, стадия,
+ * тренд, причина понижения ранга и первичные документы.
+ */
+export interface AlsoIncluded {
+  /** Место в общем порядке: 16, 17, … Может отсутствовать — тогда считаем по списку. */
+  rank?: number;
+  name_en: string;
+  name_ru?: string;
+  probability?: number;
+  score?: number;
+  stage?: number;
+  stage_ru?: string;
+  trend?: number;
+  trend_ru?: string;
+  /** Почему позиция стоит ниже своей вероятности (см. Trend.rank_penalty). */
+  rank_penalty?: string | null;
+  rank_score?: number;
+  /** До трёх первичных документов. Старая форма — `documents`. */
+  sources?: AlsoSource[];
+  documents?: AlsoSource[];
+}
+
 export interface ExcludedItem {
   name_en: string;
   name_ru: string;
@@ -162,6 +213,12 @@ export interface QueryResult {
   model_log?: ModelLogEntry[];
   stats?: Stats;
   trends?: Trend[];
+  /**
+   * Позиции ниже ТОП, которые модель всё равно считает слабыми сигналами.
+   * Поля может не быть вовсе: прогоны до 21.09.2026 его не содержат, и
+   * интерфейс обязан это пережить, ничего не показывая.
+   */
+  also_included?: AlsoIncluded[];
   excluded?: ExcludedItem[];
   feature_names_ru?: Record<string, string>;
 }

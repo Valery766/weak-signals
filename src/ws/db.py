@@ -54,7 +54,7 @@ class Candidate(Base):
     trend_points: Mapped[int | None] = mapped_column(Integer)
     score: Mapped[int | None] = mapped_column(Integer)            # балл 3–7 по методике организаторов
     rank: Mapped[int | None] = mapped_column(Integer)
-    status: Mapped[str] = mapped_column(String(16), default="кандидат")   # топ / исключён / кандидат
+    status: Mapped[str] = mapped_column(String(16), default="кандидат")   # топ / ниже ТОП / исключён / кандидат
     exclusion_reason: Mapped[str | None] = mapped_column(Text)
     predictors: Mapped[list] = mapped_column(JSON, default=list)  # [{признак, вклад, описание}]
     query: Mapped[Query] = relationship(back_populates="candidates")
@@ -154,6 +154,24 @@ def persist_result(session_factory, result: dict) -> int:
                 s.add(Card(candidate_id=c.id, description=card["description"],
                            advantage=card.get("advantage", ""), case_example=card.get("case", ""),
                            explanation=card.get("explanation", ""), model=result.get("model", "")))
+        # Позиции ниже ТОП: признаны слабыми сигналами, но мест не хватило. Это
+        # тоже результат анализа, и ТЗ требует хранить его в базе; карточек у
+        # них нет (карточку модель пишет только для ТОП), документы — в короткой
+        # форме, как они отданы в ответе.
+        for r in result.get("also_included") or []:
+            c = Candidate(query_id=q.id, name_en=r["name_en"], name_ru=r.get("name_ru"),
+                          probability=r.get("probability"),
+                          stage=r.get("stage_ru"), stage_points=r.get("stage"),
+                          trend=r.get("trend_ru"), trend_points=r.get("trend"),
+                          score=r.get("score"), rank=r.get("rank"), status="ниже ТОП")
+            s.add(c)
+            s.flush()
+            for d in r.get("sources") or []:
+                s.add(Document(candidate_id=c.id, title=d.get("title", ""), url=d.get("url", ""),
+                               published=(d.get("date") or "")[:10] or None,
+                               source_name=d.get("source_name", ""),
+                               source_type=d.get("source_type", ""), language=d.get("language", ""),
+                               trust_level=int(d.get("trust") or 4)))
         for r in result.get("excluded", []):
             s.add(Candidate(query_id=q.id, name_en=r["name_en"], name_ru=r.get("name_ru"),
                             probability=r.get("probability"), score=r.get("score"),

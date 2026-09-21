@@ -4323,6 +4323,72 @@ def select_top(included: list[dict], top: int, area_words: set[str],
     return (picked + deferred)[:top]
 
 
+# Сколько первичных документов показываем у позиции ниже ТОП: подтверждение,
+# а не список литературы (карточка с полным перечнем пишется только для ТОП).
+ALSO_SOURCES_N = 3
+
+
+def also_included_rows(included: list[dict], top_rows: list[dict]) -> list[dict]:
+    """Позиции ниже ТОП: признаны слабыми сигналами, но мест в ТОП не хватило.
+
+    Правила отбора пропускают дальше больше кандидатов, чем пятнадцать: модель
+    признала их слабыми сигналами, ни одно правило исключения их не сняло.
+    До 21.09.2026 такая позиция не была видна нигде — в «исключённых» её нет
+    (её никто не исключал), в ТОП её нет (мест нет), и человек, который ищет в
+    выдаче знакомую технологию, честно считал, что сервис её не нашёл. Замер
+    открытым запросом показал цену: 14 сигналов методологов из 100 стояли
+    именно здесь, включённые, но невидимые.
+
+    Сюда НЕ попадают строки ниже порога модели (`below_threshold`): бинарное
+    решение по ТЗ принимает классификатор, и позиция, которую он сигналом не
+    считает, уходит в «исключённые» со своей причиной — см. `run_query`.
+
+    Карточку (описание, преимущество, кейс) языковая модель пишет только для
+    ТОП: ТЗ требует её для пятнадцати позиций, а каждая лишняя — это время
+    ответа и оплаченные токены. Поэтому отдаём то, что посчитано и проверяемо:
+    вероятность, стадию, тренд, причину понижения ранга и до `ALSO_SOURCES_N`
+    документов с метаданными источника, которых требует ТЗ (название, ссылка,
+    дата, тип, язык, уровень доверия). Документы упорядочены так же, как их
+    читал бы аналитик: сначала первичные (меньше уровень доверия — надёжнее),
+    внутри уровня — свежие.
+
+    Порядок тот же, что у ТОП (`order_top`): уточнения уже взятых понятий —
+    в конце, дальше по убыванию ранга, при равном ранге — по названию; номера
+    мест продолжают нумерацию ТОП. Один и тот же запрос даёт один и тот же список.
+    """
+    взяты = {r["name_en"] for r in top_rows}
+    rest = [r for r in included
+            if r["name_en"] not in взяты and not r.get("below_threshold")]
+    rest.sort(key=lambda r: (bool(r.get("duplicate_of")), -float(r.get("rank_score", 0.0)),
+                             r["name_en"]))
+    out: list[dict] = []
+    for place, r in enumerate(rest, len(top_rows) + 1):
+        docs = [d for d in (r.get("documents") or []) if d.get("url") or d.get("title")]
+        docs.sort(key=lambda d: str(d.get("published") or ""), reverse=True)
+        docs.sort(key=lambda d: int(d.get("trust_level") or 4))      # устойчиво: свежесть внутри уровня
+        out.append({
+            "rank": place,
+            "name_en": r["name_en"], "name_ru": r.get("name_ru") or r["name_en"],
+            "probability": r.get("probability"),
+            "score": r.get("score"),
+            "stage": r.get("stage"), "stage_ru": r.get("stage_ru"),
+            "trend": r.get("trend"), "trend_ru": r.get("trend_ru"),
+            "rank_score": r.get("rank_score"),
+            "rank_penalty": r.get("rank_penalty") or None,
+            "duplicate_of": r.get("duplicate_of") or None,
+            "primary_sources": r.get("primary_sources", 0),
+            "sources": [{
+                "title": d.get("title") or "", "url": d.get("url") or "",
+                "date": d.get("published") or "",
+                "source_type": d.get("source_type") or "",
+                "source_name": d.get("source_name") or "",
+                "language": d.get("language") or "",
+                "trust": int(d.get("trust_level") or 4),
+            } for d in docs[:ALSO_SOURCES_N]],
+        })
+    return out
+
+
 def facts_line(feats: dict) -> str:
     """Числовые факты для карточки — чтобы LLM опиралась на данные, а не на память."""
     parts = []
@@ -4851,6 +4917,11 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
     if filled:
         say(f"Позиций без проверяемого кейса: {filled} — поле заполнено явной строкой")
     order_top(top_rows)
+    # Включённые, которым не хватило мест: отдаём отдельным разделом сразу под
+    # ТОП, с номерами 16, 17, … — см. `also_included_rows`.
+    also_rows = also_included_rows(included, top_rows)
+    if also_rows:
+        say(f"Также признаны слабыми сигналами (ниже ТОП): {len(also_rows)}")
 
     timings["карточки"] = round(time.time() - t0 - sum(timings.values()), 1)
     stats = {
@@ -4858,7 +4929,11 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
         "documents": len(docs),
         "sources_used": sorted({d.source_name.split(" · ")[0] for d in docs}),
         "candidates": len(cands) + len(noise),
-        "included": len(included),
+        # Признано слабыми сигналами и ПОКАЗАНО таковыми: ТОП плюс раздел ниже ТОП.
+        # Строки ниже порога модели, не попавшие в ТОП, сюда не входят — они уже
+        # посчитаны в `excluded` со своей причиной, и дважды считать их нельзя:
+        # баланс «кандидатов = признано + исключено» обязан сходиться.
+        "included": len(top_rows) + len(also_rows),
         "excluded": len(excluded),
         # Склейки: сколько мест в ТОП освободили двойники по имени и одна
         # история, вышедшая из извлечения под разными именами.
@@ -4879,6 +4954,10 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
         # признаков, — это видно рядом в `candidates` и `excluded`.
         "top": len(top_rows),
         "top_requested": top,
+        # Включены, но стоят ниже ТОП: раздел «Также признаны слабыми сигналами».
+        # `included` = `top` + `also_included` + ушедшие в исключённые как
+        # «ниже порога модели» (они названы там поимённо).
+        "also_included": len(also_rows),
         # Кто из источников молчал или отвечал через раз именно в этом прогоне:
         # жюри должно видеть, что выдача собрана при отказе части источников.
         "источники": sources_window.snapshot(),
@@ -4923,6 +5002,7 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
     return {
         "query": text, "parsed": q, "model": llm.model_name, "model_log": model_log,
         "stats": stats, "trends": top_rows,
+        "also_included": also_rows,
         "excluded": [{k: r[k] for k in ("name_en", "name_ru", "probability", "exclusion_reason", "score")}
                      for r in excluded],
         "feature_names_ru": FEATURE_RU,
