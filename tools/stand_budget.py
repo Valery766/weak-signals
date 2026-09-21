@@ -203,6 +203,17 @@ def openalex_verdict(body: dict, probe: dict | None = None) -> dict:
                         f"OpenAlex работает на анонимном пуле: бюджет ключа кончился, у пула "
                         f"свой — 1 000 кредитов в сутки против 10 000 у ключа{сколько}. Это "
                         f"режим доживания, до сброса {human_time(reset)}.{хвост} {делать}")
+    if remaining is not None and remaining <= 0 and prepaid and float(prepaid) > 0:
+        # Дневной лимит выбран, но ключ живёт на предоплате: OpenAlex отвечает 200
+        # и списывает с неё. Тревога здесь была бы ложной — жюри увидело бы
+        # «останется без научных признаков» при исправно работающем источнике.
+        кредитов = int(float(prepaid) * 10_000)
+        уровень = WARN if float(prepaid) < 1.0 else OK
+        return _verdict("openalex", уровень, "openalex_предоплата",
+                        f"OpenAlex: дневной лимит {чей} выбран, работает предоплата — "
+                        f"${prepaid} ≈ {кредитов} кредитов (≈ {кредитов // 1500} холодных "
+                        f"запросов), сброс дневного лимита через {human_time(reset)}.{хвост}"
+                        + (" Предоплата на исходе — пополнить ключ." if уровень == WARN else ""))
     if remaining is not None and remaining <= 0:
         return _verdict("openalex", ALARM, "openalex_остаток_ноль",
                         f"OpenAlex: остаток бюджета {чей} — 0 кредитов, сброс через "
