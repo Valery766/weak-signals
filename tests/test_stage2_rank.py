@@ -270,6 +270,82 @@ def test_select_top_takes_only_one_refinement_per_parent():
     assert rows[2]["duplicate_of"] == "swarm robotics"
 
 
+def test_select_top_defers_the_same_core_said_in_other_words():
+    """Пересказ того же ядра другими словами — дубль, а не вторая технология.
+
+    Замер 21.09.2026: в ТОП инфраструктуры подряд стояли «direct to chip
+    liquid cooling», «cold plate liquid cooling» и «liquid cooling for data
+    centers» — три места под одно жидкостное охлаждение. Ядра не вложены
+    ни одно в другое, поэтому правило уточнений молчало, а по ТЗ ТОП-15 —
+    это пятнадцать РАЗНЫХ технологий.
+    """
+    rows = [{"name_en": "direct to chip liquid cooling", "rank_score": 0.9},
+            {"name_en": "cold plate liquid cooling", "rank_score": 0.8},
+            {"name_en": "optical circuit switching", "rank_score": 0.7}]
+
+    top = stage2.select_top(rows, top=2, area_words={"ai", "infrastructure"}, name_stats={})
+
+    assert [r["name_en"] for r in top] == ["direct to chip liquid cooling",
+                                           "optical circuit switching"]
+    assert rows[1]["duplicate_of"] == "direct to chip liquid cooling"
+    assert "другими словами" in rows[1]["rank_penalty"]
+
+
+def test_one_shared_core_word_is_not_a_duplicate():
+    """Одно общее слово ядра дублем не делает: оно есть у половины направления."""
+    rows = [{"name_en": "optical circuit switching", "rank_score": 0.9},
+            {"name_en": "photonic interconnect fabric", "rank_score": 0.8},
+            {"name_en": "optical transceiver modules", "rank_score": 0.7}]
+
+    top = stage2.select_top(rows, top=3, area_words={"ai", "infrastructure"}, name_stats={})
+
+    assert [r["name_en"] for r in top] == [r["name_en"] for r in rows]
+    assert all("duplicate_of" not in r for r in rows)
+
+
+def test_same_core_rule_leaves_nested_cores_to_the_refinement_rule():
+    """К вложенным ядрам правило пересказа не применяется намеренно.
+
+    «industrial time series foundation models» делит с «industrial foundation
+    models» два слова ядра, но его ядро — НАДМНОЖЕСТВО, и это уточнение,
+    а у организаторов уточнение бывает отдельным сигналом. Решает такие случаи
+    `SAME_CONCEPT_EXTRA`, и решает в пользу позиции: два лишних слова — другой
+    класс технологии.
+    """
+    rows = [{"name_en": "industrial foundation models", "rank_score": 0.9},
+            {"name_en": "industrial time series foundation models", "rank_score": 0.8}]
+
+    top = stage2.select_top(rows, top=2, area_words={"industrial", "ai"}, name_stats={})
+
+    assert [r["name_en"] for r in top] == ["industrial foundation models",
+                                           "industrial time series foundation models"]
+    assert "duplicate_of" not in rows[1]
+
+
+def test_same_core_position_stays_when_the_pool_writes_about_it_separately():
+    """Исключение у правила пересказа то же, что у правила уточнений.
+
+    Если о позиции пишут ОТДЕЛЬНО — точная фраза имени встречается в пуле
+    не меньше чем в `NAME_DOC_N` документах у `NAME_DOC_PUB` независимых
+    издателей, — она остаётся на своём месте. Больше одной такой позиции
+    на родителя в ТОП не идёт.
+    """
+    rows = [{"name_en": "direct to chip liquid cooling", "rank_score": 0.9},
+            {"name_en": "cold plate liquid cooling", "rank_score": 0.8},
+            {"name_en": "liquid cooling for data centers", "rank_score": 0.7},
+            {"name_en": "optical circuit switching", "rank_score": 0.6}]
+    своя = {"doc_n": stage2.NAME_DOC_N, "doc_pub": stage2.NAME_DOC_PUB}
+    stats = {"cold plate liquid cooling": своя, "liquid cooling for data centers": своя}
+
+    top = stage2.select_top(rows, top=3, area_words={"ai", "infrastructure"}, name_stats=stats)
+
+    assert [r["name_en"] for r in top] == ["direct to chip liquid cooling",
+                                           "cold plate liquid cooling",
+                                           "optical circuit switching"]
+    assert rows[1]["refines"] == "direct to chip liquid cooling"
+    assert rows[2]["duplicate_of"] == "direct to chip liquid cooling"
+
+
 # --- порядок кандидатов и адаптивный потолок -------------------------------
 
 def test_candidate_priority_weights_sum_to_one(doc):
@@ -776,6 +852,104 @@ def test_general_name_no_longer_outranks_a_narrow_twin_on_breadth_alone(doc):
     assert узкое["rank_score"] > общее["rank_score"]
 
 
+# --- ранг: зонтичное имя ---------------------------------------------------
+
+@pytest.mark.parametrize("name, area, umbrella, why", [
+    ("ai native accounting", {"fintech"}, True, "сверх направления одно слово — это класс"),
+    ("edge ai agents", {"edge", "ai"}, True, "то же самое в Edge"),
+    ("deposit tokenization", {"fintech"}, False, "два содержательных слова — уже технология"),
+    ("tokenized deposit collateral", {"fintech"}, False, "три слова — точное имя"),
+    ("ai in 2026", {"ai"}, False, "это газетная шапка, у неё своё правило"),
+])
+def test_umbrella_name_is_a_class_not_a_technology(name, area, umbrella, why):
+    """Зонтичное имя называет класс технологий, а не технологию."""
+    assert stage2.umbrella_name(name, area) is umbrella, why
+
+
+def test_umbrella_name_is_lowered_with_the_reason_named(doc):
+    """Зонтичное имя уходит из головы списка, и жюри читает, почему.
+
+    Замер 21.09.2026 по шести сохранённым прогонам: три места из девяноста
+    в ТОП занимали именно такие имена («ai native accounting» третьим местом
+    в финтехе, «edge ai agents» восьмым в Edge, «ai guardrails» двенадцатым
+    в защите ИИ). Каждое из них автосопоставление приписывало сразу нескольким
+    сигналам заказчика — и ни одного из них не называло.
+    """
+    docs = [doc(f"Заметка {i}", source_name=f"RSS · Издание {i}", published="2026-08-01")
+            for i in range(3)]
+    docs.append(doc("Карточка компании", source_type=COMPANY, source_name="Y Combinator",
+                    published="2026-08-01"))
+    feats = {"openalex_total": 4.0, "github_total": 4.0, "venture": 2.0}
+    stats = {"ai native accounting": {"doc_n": 4, "doc_pub": 3},
+             "invoice reconciliation agents": {"doc_n": 4, "doc_pub": 3}}
+    зонт = _row("ai native accounting", docs, features=feats)
+    узкое = _row("invoice reconciliation agents", docs, features=feats)
+
+    stage2.rank_included([зонт, узкое], stats, {"fintech"}, TODAY)
+
+    assert зонт["umbrella_name"] is True
+    assert "зонтичное имя" in зонт["rank_penalty"]
+    assert зонт["rank_multiplier"] == pytest.approx(stage2.RANK_UMBRELLA)
+    assert узкое.get("rank_penalty") is None
+    assert зонт["rank_score"] < узкое["rank_score"]
+
+
+def test_umbrella_penalty_is_not_capped_by_the_penalty_floor(doc):
+    """Предел понижений защищает решение модели, а не зонтичное имя.
+
+    Предел (`RANK_PENALTY_FLOOR`) запрещает перемножаться претензиям
+    к КАЧЕСТВУ подтверждений. Здесь претензия к самому имени, и она
+    складывается с ними: строка, у которой и подтверждений нет, и имя
+    зонтичное, теряет больше, чем строка с одной бедой.
+    """
+    наука = [doc(f"Статья {i}", source_type=PUBLICATION, source_name=f"OpenAlex · Журнал {i}",
+                 trust_level=3, published="2026-06-01") for i in range(3)]
+    row = _row("ai native accounting", наука)
+    stage2.rank_included([row], {"ai native accounting": {"doc_n": 4, "doc_pub": 3}},
+                         {"fintech"}, TODAY)
+    assert row["rank_multiplier"] == pytest.approx(stage2.RANK_PENALTY_FLOOR * stage2.RANK_UMBRELLA)
+    assert "зонтичное имя" in row["rank_penalty"]
+    assert "нет практических подтверждений" in row["rank_penalty"]
+
+
+# --- ранг: разнообразие типов подтверждений --------------------------------
+
+def test_evidence_of_different_kinds_outranks_the_same_number_of_one_kind(doc):
+    """Четыре подтверждения РАЗНОГО рода весят больше четырёх однородных.
+
+    Это сильнейшее различие между сигналами заказчика и наполнителем выдачи
+    из всех, что есть у нас среди включённых строк: на 278 строках шести
+    областей доля пар «сигнал выше не-сигнала» — 0,637 (вероятность модели
+    там же — 0,467). Смысл прямой и тот же, что в ТЗ: у живой технологии
+    подтверждения разного рода — заметка, репозиторий, карточка компании,
+    патент; у пересказа чужого заголовка — только лента.
+    """
+    однородные = [doc(f"Заметка {i}", source_name=f"RSS · Издание {i}", published="2026-08-01")
+                  for i in range(4)]
+    разные = [doc("Заметка", source_name="RSS · Издание 0", published="2026-08-01"),
+              doc("Заметка ещё", source_name="RSS · Издание 1", published="2026-08-01"),
+              doc("Репозиторий", source_type=CODE, source_name="GitHub",
+                  url="https://github.com/acme/thing", published="2026-08-01",
+                  extra={"stars": 900}),
+              doc("Карточка компании", source_type=COMPANY, source_name="Y Combinator",
+                  published="2026-08-01")]
+    stats = {"agentic payment rails": {"doc_n": 4, "doc_pub": 3},
+             "agentic payment routing": {"doc_n": 4, "doc_pub": 3}}
+    одним = _row("agentic payment rails", однородные)
+    разным = _row("agentic payment routing", разные)
+
+    stage2.rank_included([одним, разным], stats, {"fintech"}, TODAY)
+
+    assert одним["evidence_kinds"] == 1 and разным["evidence_kinds"] == 3
+    # Слагаемое независимых редакций у обеих строк насыщено, то есть равно:
+    # разницу делает именно разнообразие ТИПОВ, а не число редакций.
+    assert min(одним["independent_publishers"], stage2.RANK_PUBS_FULL) == \
+           min(разным["independent_publishers"], stage2.RANK_PUBS_FULL) == stage2.RANK_PUBS_FULL
+    assert одним["pool_mentions"] == разным["pool_mentions"]
+    assert одним["evidence_freshness"] == разным["evidence_freshness"]
+    assert разным["rank_score"] > одним["rank_score"]
+
+
 def test_market_event_lifts_a_position_over_an_equal_neighbour(doc):
     """Раунд, названный вместе с компанией кандидата, — довод в пользу позиции."""
     общие = [doc("Обзор рынка", source_name="RSS · Издание A", published="2026-08-01"),
@@ -793,12 +967,37 @@ def test_market_event_lifts_a_position_over_an_equal_neighbour(doc):
     assert с_событием["rank_score"] > без["rank_score"]
 
 
-def test_penalties_never_overturn_the_model(doc):
-    """Понижения не опускают уверенную позицию ниже сомнительной.
+def test_penalties_do_not_multiply_past_the_floor(doc):
+    """Два понижения подряд стоят столько же, сколько худшее из них.
 
-    Два понижения подряд давали 0,6 × 0,85 = 0,51, и позиция с вероятностью
-    0,985 оказывалась ниже позиции с вероятностью 0,32 — то есть порядок
-    выдачи спорил с решением этапа 1, которое по ТЗ и есть вердикт.
+    Без предела 0,6 × 0,85 = 0,51, и позиция с вероятностью 0,98 оказывалась
+    ниже позиции с вероятностью 0,32. Предел не ослабляет ни одно правило
+    по отдельности — он запрещает им перемножаться, и обе причины остаются
+    в выдаче, каждая своей строкой.
+    """
+    наука = [doc(f"Статья {i}", source_type=PUBLICATION, source_name=f"OpenAlex · Журнал {i}",
+                 trust_level=3, published="2026-06-01") for i in range(3)]
+    уверенная = _row("agent identity verification", наука, probability=0.98)
+    stats = {"agent identity verification": {"doc_n": 4, "doc_pub": 3}}
+
+    stage2.rank_included([уверенная], stats, {"fintech"}, TODAY)
+
+    assert "нет практических подтверждений" in уверенная["rank_penalty"]
+    assert "пониженная доверенность" in уверенная["rank_penalty"]
+    assert уверенная["rank_multiplier"] == pytest.approx(stage2.RANK_PENALTY_FLOOR)
+
+
+def test_the_model_verdict_is_protected_by_the_threshold_not_by_the_weight(doc):
+    """Решение этапа 1 держит правило порога, а не арифметика ранга.
+
+    Прежде это требование держалось весом вероятности: он был настолько
+    велик, что понижения не успевали опустить уверенную позицию ниже
+    сомнительной. Держалось едва — на замере 21.09.2026 разрыв между строкой
+    с вероятностью 0,98 и строкой с 0,32 составлял 0,0017 ранга, то есть
+    требование выполнялось случайно и рассыпалось бы от любого изменения
+    весов. Структурно его выполняет `select_top`: строка ниже порога модели
+    идёт в ТОП только тогда, когда выше порога мест не набралось. Это
+    правило не зависит ни от одного веса и работает при любом ранге.
     """
     наука = [doc(f"Статья {i}", source_type=PUBLICATION, source_name=f"OpenAlex · Журнал {i}",
                  trust_level=3, published="2026-06-01") for i in range(3)]
@@ -809,9 +1008,13 @@ def test_penalties_never_overturn_the_model(doc):
     stats = {"agent identity verification": {"doc_n": 4, "doc_pub": 3},
              "blockchain security": {"doc_n": 6, "doc_pub": 4}}
     stage2.rank_included([уверенная, сомнительная], stats, {"fintech"}, TODAY)
-    assert уверенная["rank_penalty"], "понижение никуда не делось"
-    assert уверенная["rank_multiplier"] >= stage2.RANK_PENALTY_FLOOR
-    assert уверенная["rank_score"] > сомнительная["rank_score"]
+    rows = sorted([уверенная, сомнительная], key=lambda r: -r["rank_score"])
+
+    top = stage2.select_top(rows, 2, {"fintech"}, stats, threshold=0.38)
+
+    assert [r["name_en"] for r in top] == ["agent identity verification", "blockchain security"]
+    assert сомнительная["below_threshold"] is True
+    assert "ниже порога модели" in сомнительная["rank_penalty"]
 
 
 # --- порог модели этапа 1 --------------------------------------------------

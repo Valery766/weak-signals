@@ -14,7 +14,7 @@ from datetime import date
 import pytest
 
 from ws import stage2
-from ws.sources.base import PREPRINT, PUBLICATION, REPORT, SourceDoc
+from ws.sources.base import COMPANY, PREPRINT, PUBLICATION, REPORT, SourceDoc
 
 # --------------------------------------------------------------------------
 # 1. Имя кандидата: общее понятие и класс серийных изделий
@@ -752,6 +752,43 @@ def test_rank_penalty_for_position_without_practical_evidence(doc):
     # только там, где практические подтверждения есть, иначе два понижения
     # описывают одно и то же свойство и множатся друг на друга.
     assert "подтверждения преимущественно научные" not in paper_row["rank_penalty"]
+    assert market_row.get("rank_penalty") is None
+
+
+def test_paper_position_loses_to_a_market_twin_with_the_same_breadth(doc):
+    """При РАВНОЙ широте подтверждений «бумажная» позиция стоит ниже рыночной.
+
+    Проверка нарочно изолирует само понижение. Прежняя её редакция сравнивала
+    четыре журнала и отчёт (пять редакций, два типа) с двумя заметками одной
+    редакции (одна редакция, один тип) — и держалась на разнице в семь тысячных:
+    широта у «бумажной» строки была выше, понижение её только-только
+    перевешивало. После круга «отбор» 21.09.2026 вес разнообразия типов
+    подтверждений поднят с 0,04 до 0,19 (замер: это сильнейшее различие между
+    сигналами заказчика и наполнителем), и такой перевес исчез — но вместе
+    с ним исчезла и осмысленность сравнения: строка с пятью редакциями и двумя
+    типами и обязана стоять выше строки с одной редакцией.
+    Здесь у обеих строк одинаковые число редакций, число типов, свежесть, след
+    в пуле, вероятность и длина ядра имени. Разница ровно одна — из чего
+    сложены подтверждения, — и понижение обязано её решить.
+    """
+    научные = [doc(f"Статья {i}", source_type=PUBLICATION, source_name=f"OpenAlex · Журнал {i}",
+                   trust_level=1, url=f"https://example.org/p{i}").to_dict() for i in range(3)]
+    научные += [doc("Отчёт McKinsey", source_type=REPORT,
+                    source_name="Аналитические отчёты · McKinsey", trust_level=1).to_dict()]
+    рыночные = [doc(f"Заметка {i}", source_name=f"RSS · Издание {i}",
+                    url=f"https://example.com/n{i}").to_dict() for i in range(3)]
+    рыночные += [doc("Карточка компании", source_type=COMPANY,
+                     source_name="Y Combinator").to_dict()]
+    paper_row = _row("mqtt enabled iot architecture", научные)
+    market_row = _row("agentic payment orchestration", рыночные)
+    stats = {"mqtt enabled iot architecture": {"doc_n": 3, "doc_pub": 3},
+             "agentic payment orchestration": {"doc_n": 3, "doc_pub": 3}}
+
+    stage2.rank_included([paper_row, market_row], stats)
+
+    assert paper_row["evidence_kinds"] == market_row["evidence_kinds"] == 2
+    assert paper_row["independent_publishers"] == market_row["independent_publishers"]
+    assert "нет практических подтверждений" in paper_row["rank_penalty"]
     assert market_row.get("rank_penalty") is None
     # Понижение обязано вывести «бумажную» позицию из головы списка.
     assert paper_row["rank_score"] < market_row["rank_score"]
