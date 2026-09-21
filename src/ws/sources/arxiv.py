@@ -19,6 +19,24 @@ OPENALEX_API_KEY. Значит, кончившийся бюджет ключа �
 дело в бюджете, и об этом отмечается на весь процесс
 (`ws.openalex.note_key_exhausted`) — дальше и клиент, и коннектор сразу идут
 в анонимный пул, вместо того чтобы поодиночке упираться в один и тот же 429.
+
+## Цена запасного пути и три правила бережливости (21.09.2026)
+
+Замер расхода на один запрос жюри показал, что запасной путь давно перестал
+быть запасным: из 5 581 кредита OpenAlex, потраченного за вопрос, около
+половины уходило через ЭТОТ коннектор — он получал тот же широкий список
+фраз, что и OpenAlex, и те же названия кандидатов с синонимами. Отсюда:
+
+1. **общий кошелёк.** Обращения идут через `ws.openalex.take`, то есть из
+   того же потолка кредитов на запрос, что и у клиента OpenAlex: ключ-то
+   один. Потолок выбран — в сеть не идём, отвечаем кэшем;
+2. **дешёвый вопрос перед дорогим.** Работы arXiv в индексе OpenAlex — это
+   подмножество всех работ OpenAlex. Значит, если фразы нет во всём индексе
+   (ряд по годам, 1 кредит, обычно уже в кэше), то в arXiv её тем более нет,
+   и поиск за 10 кредитов не нужен;
+3. **пустой ответ — тоже ответ.** Раньше пустой результат в кэш не попадал
+   («if docs»), и одна и та же бесплодная фраза стоила 10 кредитов в каждом
+   прогоне. Теперь пустой список кэшируется наравне с непустым.
 """
 
 from __future__ import annotations
@@ -54,7 +72,7 @@ class ArxivSource:
     source_type = PREPRINT
     trust_level = 1
 
-    def __init__(self, ttl_hours: float = 24 * 7):
+    def __init__(self, ttl_hours: float = 24 * 7, science=None):
         self.cache = SafeCache("arxiv", ttl_hours)
         self._last_call = 0.0
         # Прямой API arXiv отдаёт 429 с наших адресов, а каждая попытка стоит
@@ -62,6 +80,48 @@ class ArxivSource:
         # (тот же корпус); прямой API включается переменной ARXIV_DIRECT=1.
         self._blocked = os.getenv("ARXIV_DIRECT", "0") != "1"
         self.fallback_used = False
+        # Коннектор OpenAlex, у которого спрашиваем дешёвые ворота (знает ли
+        # индекс такую фразу вообще). Реестр источников подставляет сюда
+        # ОБЩИЙ экземпляр (`registry.build_sources`), чтобы ворота читали тот
+        # же дисковый кэш рядов, который заполняют признаки и проверка фраз.
+        self.science = science
+
+    def _known_phrase(self, term: str) -> bool:
+        """Есть ли фраза в индексе OpenAlex вообще.
+
+        Ворота бесплатны, когда ряд уже в кэше (его кладут туда проверка фраз
+        и признаки), и стоят 1 кредит, когда нет. Ворота молчат — отвечаем
+        «есть»: собственный отказ ворот не имеет права стоить документов.
+        """
+        src = self.science
+        if src is None:
+            return True
+        try:
+            total = src.total_works(term)
+        except Exception as e:      # noqa: BLE001 — ворота не должны ронять сбор
+            log.warning("arXiv: ворота по «%s» не сработали: %s", term, e)
+            return True
+        return total is None or total > 0
+
+    def _preprint_total(self, term: str) -> int | None:
+        """Сколько препринтов с этой фразой в индексе; None — выяснить не вышло.
+
+        Заслон точнее предыдущего: работы в OpenAlex есть, а препринтов может
+        не быть вовсе. Замер по кэшу прогонов 20–21.09: из 353 названий, чью
+        фразу OpenAlex знает, у 124 (35 %) препринтов ноль — и поиск по ним
+        стоил бы 10 кредитов за пустой ответ.
+
+        Ряд по годам признакам модели нужен в любом случае (`arxiv_*`),
+        поэтому заслон не добавляет запроса, а лишь делает его первым.
+        """
+        key = f"oa|years|{term}"
+        hit = self.cache.get(key)
+        if hit is None:
+            self._openalex_years(term, [])          # ряд ляжет в кэш, 1 кредит
+            hit = self.cache.get(key)
+        if hit is None:
+            return None
+        return sum(int(v) for v in hit.values())
 
     # --- низкий уровень -------------------------------------------------
 
@@ -95,7 +155,12 @@ class ArxivSource:
         выясняем действием: повторяем тот же запрос без ключа. Ответил —
         значит отказ был про бюджет ключа, а не про сеть, и этот факт
         объявляется на весь процесс. Лишний запрос уходит только при отказе.
+
+        Кредиты списываются из общего на процесс потолка: платит за этот
+        запрос тот же ключ, что и за все остальные.
         """
+        if not openalex_api.take(openalex_api.call_cost(params), params.get("filter") or "arXiv"):
+            return None
         p = openalex_api.credentials(params)
         r = _http.get(OPENALEX, p, log=log)
         if r is not None or "api_key" not in p:
@@ -116,6 +181,12 @@ class ArxivSource:
         if hit is not None:
             self.fallback_used = True
             return {y: int(hit.get(str(y), 0)) for y in years}
+        if not self._known_phrase(term):
+            # Фразы нет во всём индексе OpenAlex — в его арxiv-части тем более.
+            # Пустой ряд здесь — это ответ, а не отказ: кэшируем и не платим.
+            self.cache.set(key, {})
+            self.fallback_used = True
+            return {y: 0 for y in years}
         params = {
             "filter": (f'title_and_abstract.search:"{term}",'
                        f"primary_location.source.id:{ARXIV_IN_OPENALEX}"),
@@ -223,6 +294,12 @@ class ArxivSource:
         if hit is not None:
             self.fallback_used = True
             return [SourceDoc(**d) for d in hit]
+        # Заслон: сначала ряд по годам (1 кредит, и он всё равно нужен
+        # признакам), и только если препринты по фразе есть — поиск за 10.
+        if self._preprint_total(term) == 0:
+            self.cache.set(key, [])
+            self.fallback_used = True
+            return []
         params = {
             "filter": (f'title_and_abstract.search:"{term}",'
                        f"primary_location.source.id:{ARXIV_IN_OPENALEX}"),
@@ -257,6 +334,8 @@ class ArxivSource:
                 snippet="", extra={"via": "openalex",
                                    "cited_by": w.get("cited_by_count", 0)},
             ))
-        if docs:
-            self.cache.set(key, [d.to_dict() for d in docs])
+        # Пустой список кэшируем наравне с непустым: «по этой фразе препринтов
+        # нет» — такой же ответ индекса, и переспрашивать его в каждом прогоне
+        # по 10 кредитов не за что.
+        self.cache.set(key, [d.to_dict() for d in docs])
         return docs

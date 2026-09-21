@@ -27,6 +27,11 @@ for line in (ROOT / ".env").read_text().splitlines():
         k, v = line.split("=", 1)
         os.environ.setdefault(k.strip(), v.strip())
 
+# Потолок расхода OpenAlex — «на пользовательский запрос» (см. ws.openalex):
+# офлайновому пересчёту он бессмыслен, здесь терминов десятки тысяч, а не
+# один вопрос жюри. Снимаем до импорта ws.*, где потолок читается.
+os.environ.setdefault("WS_OPENALEX_MAX", "0")
+
 from ws.openalex import OpenAlex, abstract_text  # noqa: E402
 from ws.terms import TermIndex  # noqa: E402
 from ws import scoring, series  # noqa: E402

@@ -536,13 +536,22 @@ def test_docs_stand_совпадает_с_кодом():
 def test_таймеры_стенда_ссылаются_на_существующие_файлы():
     """Опечатка в пути юнита обнаружилась бы только через сутки — ловим сразу."""
     units = {p.name: p.read_text(encoding="utf-8") for p in (ROOT / "deploy").glob("ws-*.service")}
-    assert set(units) == {"ws-warmup.service", "ws-watchdog.service"}
+    assert set(units) == {"ws-warmup.service", "ws-watchdog.service", "ws-budget.service"}
     for name, body in units.items():
-        path = re.search(r"/srv/weak-signals/(\S+)", body)
-        assert path, f"{name}: в ExecStart нет пути к скрипту"
-        assert (ROOT / path.group(1)).exists(), f"{name}: нет файла {path.group(1)}"
+        # Путь ищем в самой строке ExecStart: рядом бывают другие пути
+        # (EnvironmentFile с ключами), и они лежат не в репозитории.
+        start = re.search(r"ExecStart=.*?/srv/weak-signals/(\S+)", body)
+        assert start, f"{name}: в ExecStart нет пути к скрипту"
+        assert (ROOT / start.group(1)).exists(), f"{name}: нет файла {start.group(1)}"
     timer = (ROOT / "deploy" / "ws-warmup.timer").read_text(encoding="utf-8")
     assert "Europe/Moscow" in timer, "прогрев должен быть привязан к московскому времени"
     assert "Persistent=true" in timer, "пропущенный из-за выключенной ВМ прогрев надо догонять"
     watchdog = (ROOT / "deploy" / "ws-watchdog.timer").read_text(encoding="utf-8")
     assert "OnUnitActiveSec=5min" in watchdog
+    # Страж бюджетов: раз в час, и пропущенный запуск догоняется — иначе
+    # выключенная на ночь ВМ проспала бы исчерпание ключа до следующего утра.
+    budget = (ROOT / "deploy" / "ws-budget.timer").read_text(encoding="utf-8")
+    assert "OnUnitActiveSec=1h" in budget and "Persistent=true" in budget
+    assert "install-timers.sh" in (ROOT / "deploy" / "ws-budget.service").read_text(encoding="utf-8")
+    install = (ROOT / "deploy" / "install-timers.sh").read_text(encoding="utf-8")
+    assert install.count("ws-budget.timer") >= 3, "страж бюджетов не ставится и не снимается"

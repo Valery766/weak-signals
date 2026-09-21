@@ -352,9 +352,13 @@ def _run_pipeline(job_id: str) -> None:
             if rt["query_model_info"].get("fallback"):
                 progress(f"ВНИМАНИЕ: нет {MODEL_PATHS[QUERY_MODEL_KEY].name} — кандидатов классифицирует "
                          f"{rt['query_model_info'].get('file')}, обученная на другом стиле терминов")
+            # Цена этого запроса: обращения, кредиты и рубли по каждому
+            # источнику. Считается разницей показаний до и после прогона.
+            ledger = SpendLedger(rt["sources"])
             result = stage2.run_query(text, llm, rt["sources"], rt["extractor"], rt["model"],
                                       top=int(params.get("top", 15)), progress=progress,
                                       model_info=rt["query_model_info"])
+            _attach_spend(result, ledger)
             try:
                 result["db_query_id"] = db.persist_result(rt["db"], result)
                 with LOCK:
@@ -763,6 +767,398 @@ def jobs(limit: int = 20) -> dict:
     return {"items": out[:limit]}
 
 
+# ---------------------------------------------------------------------------
+# Сводка расхода по источникам
+#
+# Зачем. В ночь на 21.09.2026 прогоны съели весь бюджет OpenAlex — и дневной
+# лимит ключа (10 000 кредитов), и предоплату в 10 $. Снаружи это стало видно
+# только постфактум, по отказам источника: расхода не было видно нигде, ни в
+# `/api/health`, ни в ответе на запрос. Теперь виден, и в двух окнах сразу:
+#
+#   * `/api/health` → «расход» — с запуска процесса: по нему оператор стенда
+#     за минуту понимает, с какой скоростью уходит суточный бюджет и сколько
+#     его осталось;
+#   * ответ на запрос → `stats.расход` — за один запрос: цена одного вопроса
+#     жюри, её можно сверить с оценкой в docs/SOURCES.md.
+#
+# Чем платим. Деньгами напрямую — только Яндекс.Поиск: 0,49 ₽ за обращение.
+# OpenAlex — кредитами: 10 за поиск документов, 1 за ряд по годам, а
+# 10 000 кредитов = $1.00 дневного лимита бесплатного ключа
+# (help.openalex.org/access/example-costs). Остальные источники денег не
+# стоят, но стоят репутации адреса — у Google News поэтому свой потолок
+# обращений, и пропуски по нему тоже попадают в сводку.
+# ---------------------------------------------------------------------------
+
+# Курс пересчёта долларовых источников в рубли. Это НАСТРОЙКА, а не замер:
+# предоплата OpenAlex покупалась картой, курс дня закупки знает только банк.
+# Поставьте WS_USD_RUB=<курс>, и рублёвая строка станет точной; по умолчанию
+# сводка честно помечает, что курс взят из настройки.
+USD_RUB_DEFAULT = 100.0
+USD_RUB = float(os.getenv("WS_USD_RUB") or USD_RUB_DEFAULT)
+USD_RUB_IS_DEFAULT = not (os.getenv("WS_USD_RUB") or "").strip()
+
+# Цена кредита OpenAlex: дневной лимит бесплатного ключа — 10 000 кредитов
+# на $1.00, то есть кредит стоит $0.0001.
+OPENALEX_CREDIT_USD = 1.0 / 10_000
+# Дневной лимит бесплатного ключа в кредитах — им меряется остаток, когда
+# источник сообщает остаток в долларах.
+OPENALEX_DAY_CREDITS = 10_000
+
+# Чем и за что платит каждый источник — строкой, понятной без документации.
+SOURCE_PRICE_RU = {
+    "yandex": "0,49 ₽ за обращение (Yandex Search API v2)",
+    "openalex": "кредитами: 10 за поиск документов, 1 за ряд по годам; 10 000 кредитов = $1,00",
+    "arxiv": "кредитами OpenAlex: ряд препринтов идёт через его индекс",
+    "gnews": "деньгами бесплатно, платим репутацией адреса — отсюда потолок обращений",
+}
+SOURCE_PRICE_FREE = "бесплатно"
+
+# Остаток бюджета и цена вызова приходят в заголовках КАЖДОГО ответа OpenAlex,
+# но клиент их не хранит: `OpenAlex.remaining()` спрашивает остаток отдельным
+# запросом, а звать его из /api/health нельзя — эндпоинт обязан отвечать
+# быстро и не тратить кредиты. Поэтому заголовки снимаются на лету хуком
+# httpx (`_attach_openalex_meter`), и к моменту вопроса остаток уже известен.
+OPENALEX_METER: dict = {}
+_METER_LOCK = threading.Lock()
+
+
+def _num(value) -> float | None:
+    """Число из заголовка. Пустое, «?» и мусор — это «не сообщено», а не ноль."""
+    try:
+        out = float(str(value).strip())
+    except (TypeError, ValueError):
+        return None
+    return out if out == out else None            # NaN — тоже «не сообщено»
+
+
+def _note_openalex_response(response) -> None:
+    """Запомнить цену вызова и остаток бюджета из заголовков ответа OpenAlex."""
+    try:
+        headers = response.headers
+    except Exception:  # noqa: BLE001 — учёт расхода не имеет права ломать запрос
+        return
+    with _METER_LOCK:
+        OPENALEX_METER["обращений"] = int(OPENALEX_METER.get("обращений", 0)) + 1
+        cost = _num(headers.get("x-ratelimit-cost-usd"))
+        if cost is not None:
+            OPENALEX_METER["долларов"] = round(float(OPENALEX_METER.get("долларов", 0.0)) + cost, 6)
+        for header, field in (("x-ratelimit-remaining-usd", "остаток_долларов"),
+                              ("x-ratelimit-limit-usd", "лимит_долларов"),
+                              ("x-ratelimit-prepaid-remaining-usd", "предоплата_долларов"),
+                              ("x-ratelimit-reset", "сброс_через_с")):
+            value = _num(headers.get(header))
+            if value is not None:
+                OPENALEX_METER[field] = value
+        OPENALEX_METER["обновлено"] = time.time()
+
+
+def _attach_openalex_meter(sources: dict) -> bool:
+    """Повесить счётчик на httpx-клиент коннектора OpenAlex. Идемпотентно."""
+    http = getattr(getattr(sources.get("openalex"), "client", None), "client", None)
+    hooks = getattr(http, "event_hooks", None)
+    if not isinstance(hooks, dict):
+        return False
+    bucket = list(hooks.get("response") or [])
+    if _note_openalex_response not in bucket:
+        bucket.append(_note_openalex_response)
+    try:
+        http.event_hooks = {"request": list(hooks.get("request") or []), "response": bucket}
+    except Exception as exc:  # noqa: BLE001 — без счётчика сервис работает, просто молча
+        log.warning("event=openalex_meter_failed error=%s", exc)
+        return False
+    return True
+
+
+def _first_number(holder, names: tuple[str, ...]) -> float | None:
+    """Первое заданное число среди атрибутов (или методов без аргументов).
+
+    Нужно, чтобы сводка не зависела от того, как именно коннектор назовёт свой
+    счётчик кредитов: цену вызова источник знает точнее заголовков (анонимный
+    пул их отдаёт не всегда), и если счётчик появился — верим ему.
+    """
+    for name in names:
+        value = getattr(holder, name, None)
+        if callable(value):
+            try:
+                value = value()
+            except Exception:  # noqa: BLE001
+                continue
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            return float(value)
+    return None
+
+
+def _raw_spend(sources: dict) -> dict[str, dict]:
+    """Показания счётчиков расхода на текущий момент, по ключам реестра.
+
+    Реестр здоровья (`ws.sources.health`) считает обращения всех источников,
+    которые в нём отмечаются. OpenAlex и Яндекс.Поиск считают себя сами —
+    кредитами и рублями, а не попытками, — поэтому их показания берутся прямо
+    у коннекторов.
+    """
+    from ws.sources import health as sources_health
+
+    out: dict[str, dict] = {}
+    for key, row in sources_health.snapshot().items():
+        out[key] = {"обращений": int(row.get("обращений") or 0),
+                    "пропущено_по_лимиту": int(row.get("пропущено_по_лимиту") or 0)}
+
+    client = getattr(sources.get("openalex"), "client", None)
+    if client is not None:
+        with _METER_LOCK:
+            meter = dict(OPENALEX_METER)
+        usd = max(float(getattr(client, "cost_usd", 0.0) or 0.0),
+                  float(meter.get("долларов") or 0.0))
+        credits = usd / OPENALEX_CREDIT_USD
+        own = _first_number(client, ("spent_credits", "credits_spent", "credits"))
+        if own is None:
+            own = _first_number(sys.modules.get("ws.openalex"),
+                                ("spent_credits", "credits_spent"))
+        if own is not None and own > credits:
+            # Коннектор знает цену вызова точнее заголовков (поиск — 10
+            # кредитов, ряд по годам — 1), а анонимный пул заголовок с ценой
+            # отдаёт не всегда. Доллары тогда пересчитываем из кредитов,
+            # иначе в сводке рядом оказались бы 398 кредитов и $0,0026.
+            credits = own
+            usd = max(usd, credits * OPENALEX_CREDIT_USD)
+        row = out.setdefault("openalex", {"обращений": 0, "пропущено_по_лимиту": 0})
+        row["обращений"] = max(int(row.get("обращений") or 0),
+                               int(getattr(client, "calls", 0) or 0),
+                               int(meter.get("обращений") or 0))
+        row["кредитов"] = int(round(credits))
+        row["долларов"] = round(usd, 4)
+
+    yandex = sources.get("yandex")
+    if yandex is not None:
+        row = out.setdefault("yandex", {"обращений": 0, "пропущено_по_лимиту": 0})
+        row["обращений"] = int(getattr(yandex, "requests_made", 0) or 0)
+    return out
+
+
+def _spend_delta(now: dict[str, dict], before: dict[str, dict]) -> dict[str, dict]:
+    """Разница показаний: что израсходовано между двумя снимками.
+
+    Счётчик источника может обнулиться прямо во время прогона (у Яндекс.Поиска
+    и Google News бюджет открывается заново каждые 15 минут). Тогда разница
+    ушла бы в минус; в этом случае честнее взять текущее значение — оно уже
+    относится к нашему окну.
+    """
+    out: dict[str, dict] = {}
+    for key, row in now.items():
+        was = before.get(key) or {}
+        delta = {}
+        for field, value in row.items():
+            old = was.get(field) or 0
+            delta[field] = value - old if value >= old else value
+        out[key] = delta
+    return out
+
+
+def _openalex_budget(client) -> dict:
+    """Остаток бюджета OpenAlex так, как его сообщил сам источник."""
+    with _METER_LOCK:
+        meter = dict(OPENALEX_METER)
+    out: dict = {"режим": "анонимный пул" if getattr(client, "anonymous", False) else "ключ",
+                 "ключ_есть": bool(getattr(client, "api_key", "")),
+                 "исчерпан": bool(getattr(client, "unavailable", ""))}
+    # Наш собственный потолок расхода — он про другое, чем остаток у OpenAlex:
+    # остаток кончается за сутки на всех, потолок ограничивает ОДИН вопрос
+    # жюри, чтобы этих суток хватило на всю экспертизу.
+    try:
+        from ws import openalex as openalex_mod
+        out["потолок_на_запрос_кредитов"] = int(openalex_mod.MAX_CREDITS)
+        out["израсходовано_в_окне_кредитов"] = int(openalex_mod.spent_credits())
+        out["заповедник_для_рядов_кредитов"] = int(openalex_mod.SERIES_RESERVE)
+    except Exception:  # noqa: BLE001 — сводка не имеет права падать из-за источника
+        pass
+    remaining = meter.get("остаток_долларов")
+    if remaining is None:
+        out["остаток"] = "источник не сообщил (с запуска не было ни одного ответа OpenAlex)"
+        return out
+    out["остаток_долларов"] = round(float(remaining), 4)
+    out["остаток_кредитов"] = int(round(float(remaining) / OPENALEX_CREDIT_USD))
+    if meter.get("лимит_долларов") is not None:
+        out["лимит_долларов"] = round(float(meter["лимит_долларов"]), 4)
+        out["лимит_кредитов"] = int(round(float(meter["лимит_долларов"]) / OPENALEX_CREDIT_USD))
+    if meter.get("предоплата_долларов") is not None:
+        out["предоплата_долларов"] = round(float(meter["предоплата_долларов"]), 4)
+    if meter.get("сброс_через_с") is not None:
+        out["сброс_через_с"] = int(meter["сброс_через_с"])
+    if meter.get("обновлено"):
+        out["сколько_секунд_назад"] = int(time.time() - float(meter["обновлено"]))
+    return out
+
+
+def _openalex_request_budget() -> dict:
+    """Потолок кредитов на один пользовательский запрос и сколько его занято.
+
+    Дневной лимит ключа защищает сутки, этот потолок — отдельный вопрос жюри:
+    без него один запрос способен выбрать весь дневной бюджет (так и вышло
+    в ночь на 21.09.2026). Лежит в `ws.openalex`, читается мягко — сводка
+    не должна падать, если источник переименует счётчик.
+    """
+    module = sys.modules.get("ws.openalex")
+    if module is None:
+        return {}
+    out = {}
+    cap = getattr(module, "MAX_CREDITS", None)
+    if isinstance(cap, int):
+        out["на_запрос_кредитов"] = cap
+    spent = _first_number(module, ("spent_credits",))
+    if spent is not None:
+        out["израсходовано_в_окне"] = int(spent)
+    return out
+
+
+def _gnews_budget() -> dict:
+    """Потолок обращений к новостной ленте и сколько его уже занято."""
+    try:
+        from ws.sources import gnews
+        return {"на_запрос": int(gnews.MAX_REQUESTS),
+                "израсходовано_в_окне": int(gnews.spent_requests())}
+    except Exception:  # noqa: BLE001 — сводка не имеет права падать из-за источника
+        return {}
+
+
+def _spend_report(sources: dict, before: dict[str, dict] | None = None,
+                  window: str = "с запуска процесса") -> dict:
+    """Сводка расхода: обращения, кредиты, рубли и остаток бюджета по источникам."""
+    try:
+        from ws.sources.yandex_search import PRICE_RUB as YANDEX_RUB
+    except Exception:  # noqa: BLE001
+        YANDEX_RUB = 0.49
+
+    now = _raw_spend(sources)
+    flows = _spend_delta(now, before) if before is not None else now
+
+    rows: dict[str, dict] = {}
+    total = {"обращений": 0, "кредитов": 0, "рублей": 0.0, "долларов": 0.0}
+    for key, flow in sorted(flows.items()):
+        calls = int(flow.get("обращений") or 0)
+        skipped = int(flow.get("пропущено_по_лимиту") or 0)
+        if calls <= 0 and skipped <= 0 and key not in ("openalex", "yandex"):
+            continue                      # источник в этом окне не работал
+        src = sources.get(key)
+        row: dict = {"название": getattr(src, "name", None) or key,
+                     "обращений": calls,
+                     "цена": SOURCE_PRICE_RU.get(key, SOURCE_PRICE_FREE)}
+        if skipped:
+            row["пропущено_по_лимиту"] = skipped
+        rub = usd = 0.0
+        credits = 0
+        if key == "yandex":
+            rub = round(calls * YANDEX_RUB, 2)
+        elif key == "openalex":
+            credits = int(flow.get("кредитов") or 0)
+            usd = round(float(flow.get("долларов") or 0.0), 4)
+            rub = round(usd * USD_RUB, 2)
+            row["кредитов"] = credits
+            row["долларов"] = usd
+        row["рублей"] = rub
+        if key == "openalex":
+            client = getattr(sources.get("openalex"), "client", None)
+            if client is not None:
+                row["бюджет"] = {**_openalex_budget(client), **_openalex_request_budget()}
+        elif key == "yandex" and src is not None:
+            row["бюджет"] = {"на_запрос": int(getattr(src, "max_requests", 0) or 0),
+                             "израсходовано_в_окне": int(getattr(src, "requests_made", 0) or 0),
+                             "включён": bool(getattr(src, "enabled", False))}
+        elif key == "gnews":
+            budget = _gnews_budget()
+            if budget:
+                row["бюджет"] = budget
+        rows[key] = row
+        total["обращений"] += calls
+        total["кредитов"] += credits
+        total["рублей"] = round(total["рублей"] + rub, 2)
+        total["долларов"] = round(total["долларов"] + usd, 4)
+
+    return {
+        "окно": window,
+        "курс_доллара": USD_RUB,
+        "курс_по_умолчанию": USD_RUB_IS_DEFAULT,
+        "источники": rows,
+        "итого": total,
+    }
+
+
+class SpendLedger:
+    """Расход за один прогон: снимает показания до и считает разницу после.
+
+    Тот же приём, что у `ws.sources.health.Window`, только считаются не отказы,
+    а деньги и кредиты:
+
+        ledger = SpendLedger(rt["sources"])     # перед прогоном
+        ...                                     # прогон
+        result["stats"]["расход"] = ledger.report()
+    """
+
+    def __init__(self, sources: dict) -> None:
+        self.sources = sources or {}
+        try:
+            self._before = _raw_spend(self.sources)
+        except Exception as exc:  # noqa: BLE001 — учёт не должен ломать запрос
+            log.warning("event=spend_ledger_failed error=%s", exc)
+            self._before = None
+
+    def report(self) -> dict | None:
+        if self._before is None:
+            return None
+        try:
+            return _spend_report(self.sources, before=self._before, window="за этот запрос")
+        except Exception as exc:  # noqa: BLE001
+            log.warning("event=spend_report_failed error=%s", exc)
+            return None
+
+
+def _spend_warnings(report: dict) -> list[str]:
+    """Что в этой выдаче стоило бюджета — словами, для плашки над результатом.
+
+    Отказ источника выдачу не роняет, и это правильно. Но выдача, собранная
+    без научных рядов или на запасном бюджете, — обеднённая, и жюри обязано
+    узнать об этом из ответа, а не по отсутствию строк в ТОП. Реестр здоровья
+    такие случаи не ловит: источник не отказывал, у него просто кончились
+    деньги.
+    """
+    out: list[str] = []
+    row = (report.get("источники") or {}).get("openalex") or {}
+    budget = row.get("бюджет") or {}
+    остаток = budget.get("остаток_кредитов")
+    if budget.get("исчерпан"):
+        out.append("OpenAlex недоступен: исчерпан бюджет — научные признаки "
+                   "(публикации OpenAlex и препринты arXiv) в этой выдаче не считались")
+    elif budget.get("режим") == "анонимный пул":
+        хвост = f" (осталось {остаток} кредитов)" if остаток is not None else ""
+        out.append("OpenAlex работает на анонимном пуле: бюджет ключа исчерпан, научные ряды "
+                   f"считались на запасном бюджете{хвост}")
+    if row.get("пропущено_по_лимиту"):
+        out.append(f"OpenAlex: {row['пропущено_по_лимиту']} обращений пропущено — выбран "
+                   f"потолок {budget.get('на_запрос_кредитов', '?')} кредитов на запрос")
+    return out
+
+
+def _attach_spend(result: dict, ledger: "SpendLedger | None") -> None:
+    """Дописать сводку расхода в ответ на запрос (`stats.расход`) и предупреждения."""
+    if ledger is None or not isinstance(result, dict):
+        return
+    report = ledger.report()
+    if not report:
+        return
+    stats = result.get("stats")
+    if not isinstance(stats, dict):
+        stats = {}
+        result["stats"] = stats
+    stats["расход"] = report
+    # Плашку «Не все источники ответили» интерфейс строит по этому полю —
+    # дописываем в него, а не заводим второе место для тех же новостей.
+    warnings = list(stats.get("предупреждения_источников") or [])
+    for line in _spend_warnings(report):
+        if line not in warnings:
+            warnings.append(line)
+    if warnings:
+        stats["предупреждения_источников"] = warnings
+
+
 def _sources_health() -> dict:
     """Состояние источников: кто отвечает, кто отказал и почему.
 
@@ -856,6 +1252,10 @@ def health() -> JSONResponse:
                  "ошибка": db_error},
         "модель": models,
         "источники": _sources_health(),
+        # Сколько обращений, кредитов и рублей ушло с запуска процесса и
+        # сколько бюджета осталось: по этому разделу оператор стенда каждый
+        # день решает, доживёт ли ключ до конца экспертизы.
+        "расход": _spend_report(_RT.get("sources") or {}),
         "llm": {"ключ_есть": llm_ok, "модель": os.getenv("YC_MODEL", "yandexgpt"),
                 "заглушка": FAKE_QUERY},
         "задания": {"в_работе": running, "в_очереди": queued, "воркеров": workers_alive,
@@ -956,6 +1356,10 @@ def runtime() -> dict:
             extractor = build_extractor()
             _RT["extractor"] = extractor
             _RT["sources"] = extractor.sources
+            # Остаток бюджета OpenAlex приходит в заголовках каждого ответа —
+            # снимаем их на лету, чтобы /api/health отвечал остатком, а не
+            # лишним платным запросом (см. «Сводка расхода по источникам»).
+            _attach_openalex_meter(_RT["sources"])
             models = {key: _load_model(key) for key in MODEL_PATHS}
             _RT["models"] = models
             # Кандидатов этапа 2 классифицирует рабочая модель stage1: имена

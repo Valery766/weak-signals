@@ -10,10 +10,11 @@ set -euo pipefail
 
 ROOT="${WS_ROOT:-/srv/weak-signals}"
 DATA="${WS_DATA:-/srv/ws-data}"
-UNITS=(ws-warmup.service ws-warmup.timer ws-watchdog.service ws-watchdog.timer)
+UNITS=(ws-warmup.service ws-warmup.timer ws-watchdog.service ws-watchdog.timer
+       ws-budget.service ws-budget.timer)
 
 if [ "${1:-}" = "--remove" ]; then
-  systemctl disable --now ws-warmup.timer ws-watchdog.timer 2>/dev/null || true
+  systemctl disable --now ws-warmup.timer ws-watchdog.timer ws-budget.timer 2>/dev/null || true
   for unit in "${UNITS[@]}"; do rm -f "/etc/systemd/system/$unit"; done
   systemctl daemon-reload
   echo "таймеры сняты"
@@ -28,9 +29,10 @@ for unit in "${UNITS[@]}"; do
   install -m 0644 "$ROOT/deploy/$unit" "/etc/systemd/system/$unit"
 done
 systemctl daemon-reload
-systemctl enable --now ws-warmup.timer ws-watchdog.timer
+systemctl enable --now ws-warmup.timer ws-watchdog.timer ws-budget.timer
 systemctl list-timers --all 'ws-*' --no-pager
 echo
 echo "лог прогрева: $DATA/warmup.log, сводка: $DATA/warmup-last.json"
 echo "лог сторожа:  $DATA/watchdog.log"
+echo "лог бюджетов: $DATA/budget.log, сводка: $DATA/budget-last.json"
 echo "разовый прогрев прямо сейчас: systemctl start ws-warmup.service (смотреть journalctl -u ws-warmup -f)"

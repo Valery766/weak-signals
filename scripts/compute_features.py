@@ -27,6 +27,7 @@ import argparse
 import hashlib
 import json
 import logging
+import os
 import sys
 import threading
 import time
@@ -38,6 +39,11 @@ sys.path.insert(0, str(ROOT / "src"))
 from dotenv import load_dotenv  # noqa: E402
 
 load_dotenv(ROOT / ".env")
+
+# Потолок расхода OpenAlex — «на пользовательский запрос» (см. ws.openalex):
+# офлайновому пересчёту он бессмыслен, здесь терминов десятки тысяч, а не
+# один вопрос жюри. Снимаем до импорта ws.*, где потолок читается.
+os.environ.setdefault("WS_OPENALEX_MAX", "0")
 
 from ws.features import cross_features, derived, feature_names  # noqa: E402
 from ws.sources.base import DATA, clean_term  # noqa: E402

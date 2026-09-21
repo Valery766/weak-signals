@@ -23,6 +23,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import sys
 import time
 from pathlib import Path
@@ -36,6 +37,11 @@ sys.path.insert(0, str(ROOT / "src"))
 from dotenv import load_dotenv  # noqa: E402
 
 load_dotenv(ROOT / ".env")
+
+# Потолок расхода OpenAlex — «на пользовательский запрос» (см. ws.openalex):
+# офлайновому пересчёту он бессмыслен, здесь терминов десятки тысяч, а не
+# один вопрос жюри. Снимаем до импорта ws.*, где потолок читается.
+os.environ.setdefault("WS_OPENALEX_MAX", "0")
 
 from sklearn.linear_model import LogisticRegression  # noqa: E402
 from sklearn.metrics import roc_auc_score  # noqa: E402

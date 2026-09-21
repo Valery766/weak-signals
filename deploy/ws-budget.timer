@@ -1,0 +1,15 @@
+# Раз в час: чаще незачем (бюджет OpenAlex сбрасывается раз в сутки, бан
+# адреса держится 15 минут), реже — можно проспать полдня экспертизы.
+[Unit]
+Description=Слабые сигналы: запуск проверки бюджетов источников
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=1h
+# Пропущенный запуск (ВМ была выключена) догоняем после старта.
+Persistent=true
+RandomizedDelaySec=120
+Unit=ws-budget.service
+
+[Install]
+WantedBy=timers.target

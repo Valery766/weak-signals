@@ -1,0 +1,33 @@
+# Страж бюджетов источников: раз в час смотрит, на что ещё хватает денег,
+# и пишет перемены в лог стенда понятным текстом. Нужен потому, что
+# экспертиза идёт две недели без нас, а бюджеты за это время кончаются:
+# дневной лимит ключа OpenAlex — 10 000 кредитов, одна область стоит около
+# тысячи. Жюри не должно узнавать об исчерпании из пустой выдачи.
+# Ставится скриптом deploy/install-timers.sh, запускается ws-budget.timer.
+[Unit]
+Description=Слабые сигналы: проверка бюджетов источников
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+WorkingDirectory=/srv/weak-signals
+# Ключ OpenAlex нужен для прямого вопроса об остатке (один вызов, 1 кредит из
+# 10 000 в сутки): /api/health знает только то, что видел конвейер, а после
+# перезапуска контейнера он не видел ничего. Файла может не быть — «-».
+EnvironmentFile=-/srv/weak-signals/.env
+ExecStart=/usr/bin/python3 /srv/weak-signals/tools/stand_budget.py \
+    --base-url https://signals.digital-projects.tech \
+    --log /srv/ws-data/budget.log \
+    --summary /srv/ws-data/budget-last.json \
+    --state /srv/ws-data/budget.state
+# Код 1 — «есть деградация», это не поломка юнита, а рабочий сигнал: он и
+# должен быть виден в systemctl list-timers как failed, иначе тревогу
+# придётся выискивать в логе (поведение по умолчанию, ничего не настраиваем).
+# Код 2 — стенд не ответил вовсе.
+TimeoutStartSec=180
+Nice=10
+
+[Install]
+WantedBy=multi-user.target

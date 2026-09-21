@@ -51,6 +51,12 @@ def build_sources(include: set[str] | None = None) -> dict:
             out[key] = make()
         except Exception as e:
             log.warning("коннектор %s не создан: %s", key, e)
+    # Ряд препринтов arXiv идёт через индекс OpenAlex и тем же ключом, поэтому
+    # перед дорогим поиском коннектор спрашивает дешёвые ворота «знает ли
+    # индекс такую фразу вообще». Ворота обязаны читать ТОТ ЖЕ кэш рядов, что
+    # заполняют признаки и проверка фраз, — иначе они не бесплатны, а платны.
+    if "arxiv" in out and "openalex" in out:
+        out["arxiv"].science = out["openalex"]
     return out
 
 
