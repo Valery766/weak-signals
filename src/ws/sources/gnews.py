@@ -75,11 +75,12 @@ sending automated queries» — `503` с HTML вместо ленты, один�
 
 from __future__ import annotations
 
+import contextlib
 import logging
+import os
 import re
 import threading
 import time
-import contextlib
 from datetime import datetime
 from urllib.parse import quote_plus
 
@@ -136,6 +137,18 @@ BAN_COOLDOWN_S = 900.0
 # будет один — источника нет. По истечении паузы один запрос идёт как проба:
 # ответил — авария снята, не ответил — ждём ещё столько же.
 COOLDOWN_S = 60.0
+
+# Сколько часов считать запись кэша свежей. По умолчанию 12 часов —
+# новости и должны быть новостями. Но на экспертизе есть отдельный сценарий:
+# адрес ВМ у Google в бане, а кэш собран с чистого адреса (ноутбук) и привезён
+# seed-архивом (`tools/seed/make_seed.sh`). Тогда оператор осознанно продлевает
+# срок годности: `WS_GNEWS_TTL_HOURS=72`. Всё, что старше, продолжает
+# отдаваться, но уже с пометкой «из просроченного кэша» — см. `_stale`.
+def _default_ttl() -> float:
+    try:
+        return max(float(os.getenv("WS_GNEWS_TTL_HOURS") or 0), 0.0) or 12.0
+    except ValueError:
+        return 12.0
 
 # Издания, которым ставим доверие 2 (деловые и профильные). Всё остальное — 3.
 TRUSTED = ("reuters", "bloomberg", "financial times", "ft.com", "wall street journal", "wsj",
@@ -279,8 +292,8 @@ class GoogleNews:
     source_type = NEWS
     trust_level = 3
 
-    def __init__(self, ttl_hours: float = 12, languages: tuple[str, ...] = ("en", "ru")):
-        self.cache = DiskCache("gnews", ttl_hours)
+    def __init__(self, ttl_hours: float | None = None, languages: tuple[str, ...] = ("en", "ru")):
+        self.cache = DiskCache("gnews", _default_ttl() if ttl_hours is None else ttl_hours)
         # Тот же каталог, но без срока годности: читаем просроченные записи,
         # когда живой запрос не удался (DiskCache с ttl=0 не протухает).
         self.stale_cache = DiskCache("gnews", 0)

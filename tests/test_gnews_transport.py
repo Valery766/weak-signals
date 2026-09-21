@@ -637,3 +637,50 @@ def test_в_бане_счётчик_отказов_не_растёт(monkeypatch
 
     assert fake.calls == []                         # в сеть не ходили
     assert src.health.failures == 1                 # и отказов не приписали
+
+
+# --- срок годности кэша ----------------------------------------------------
+
+def test_срок_годности_по_умолчанию_12_часов(monkeypatch, tmp_path):
+    monkeypatch.delenv("WS_GNEWS_TTL_HOURS", raising=False)
+    assert gnews.GoogleNews().cache.ttl == 12 * 3600
+
+
+def test_оператор_может_продлить_срок_годности(monkeypatch, tmp_path):
+    """Сценарий экспертизы: кэш собран с чистого адреса и привезён seed-архивом.
+
+    Адрес ВМ у Google в бане, живых запросов нет — но привезённые новости
+    должны считаться свежими столько, сколько решит оператор.
+    """
+    monkeypatch.setenv("WS_GNEWS_TTL_HOURS", "72")
+    assert gnews.GoogleNews().cache.ttl == 72 * 3600
+
+
+def test_мусор_в_переменной_не_ломает_источник(monkeypatch):
+    """Опечатка в .env не должна ронять сбор — откатываемся на значение по умолчанию."""
+    monkeypatch.setenv("WS_GNEWS_TTL_HOURS", "очень долго")
+    assert gnews.GoogleNews().cache.ttl == 12 * 3600
+
+
+def test_явный_срок_сильнее_переменной(monkeypatch):
+    monkeypatch.setenv("WS_GNEWS_TTL_HOURS", "72")
+    assert gnews.GoogleNews(ttl_hours=1).cache.ttl == 3600
+
+
+def test_привезённый_кэш_читается_как_свой(monkeypatch, tmp_path):
+    """Ключи кэша не зависят от машины: собранное на ноутбуке читается на стенде.
+
+    Это и есть запасной путь из ТЗ-обсуждения — собрать новости с чистого
+    адреса и привезти seed-архивом. Проверяем сам контракт: запись, сделанная
+    «на другой машине», находится по тому же ключу и в сеть за ней не идут.
+    """
+    collector = source(tmp_path)                 # «ноутбук»
+    install(monkeypatch, [_Response(200, FEED)])
+    collected = collector._fetch("edge ai", "en")
+    assert collected
+
+    stand = source(tmp_path)                     # «стенд», тот же каталог кэша
+    fake = install(monkeypatch, [httpx.ConnectError("адрес в бане")])
+
+    assert stand._fetch("edge ai", "en") == collected
+    assert fake.calls == []                      # в сеть не ходили вовсе
