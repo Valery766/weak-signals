@@ -42,10 +42,10 @@ from ws.sources.base import CODE, COMPANY, NEWS, PREPRINT, PUBLICATION, REPORT
 TODAY = date(2026, 9, 20)
 
 
-def _row(name, docs, probability=0.9, score=5, features=None):
+def _row(name, docs, probability=0.9, score=5, features=None, companies=None):
     return {"name_en": name, "probability": probability, "score": score,
             "documents": [d.to_dict() if hasattr(d, "to_dict") else d for d in docs],
-            "features": features or {}}
+            "features": features or {}, "companies": list(companies or [])}
 
 
 # --- свежесть подтверждений -----------------------------------------------
@@ -109,7 +109,8 @@ def test_rank_weights_sum_to_one_and_perfect_row_scores_one(doc):
     """Ранг остаётся долей: понижения-множители сохраняют смысл «во столько раз ниже»."""
     weights = (stage2.RANK_W_PROB + stage2.RANK_W_SCORE + stage2.RANK_W_KINDS
                + stage2.RANK_W_PUBS + stage2.RANK_W_FRESH + stage2.RANK_W_VENTURE
-               + stage2.RANK_W_NARROW + stage2.RANK_W_POOL + stage2.RANK_W_TRACE)
+               + stage2.RANK_W_NARROW + stage2.RANK_W_POOL + stage2.RANK_W_TRACE
+               + stage2.RANK_W_EVENT)
     assert weights == pytest.approx(1.0)
 
     docs = [doc("Новость", source_type=NEWS, source_name=f"RSS · Издание {i}",
@@ -118,12 +119,13 @@ def test_rank_weights_sum_to_one_and_perfect_row_scores_one(doc):
              doc("Репозиторий", source_type=CODE, source_name="GitHub",
                  url="https://github.com/acme/thing", published="2026-08-01",
                  extra={"stars": 900}),
-             doc("Компания", source_type=COMPANY, source_name="Y Combinator",
+             doc("Noetive", source_type=COMPANY, source_name="Y Combinator",
                  published="2026-08-01"),
              doc("Отчёт", source_type=REPORT, source_name="Аналитические отчёты · McKinsey",
                  published="2026-08-01", trust_level=1)]
     row = _row("tokenized deposit collateral", docs, probability=1.0, score=7,
-               features={"venture": 9.0, "github_total": 5.0, "openalex_total": 5.0})
+               features={"venture": 9.0, "github_total": 5.0, "openalex_total": 5.0},
+               companies=["Noetive"])
     stats = {"tokenized deposit collateral": {"doc_n": 9, "doc_pub": 5}}
 
     stage2.rank_included([row], stats, {"fintech"}, TODAY)
@@ -273,8 +275,8 @@ def test_select_top_takes_only_one_refinement_per_parent():
 def test_candidate_priority_weights_sum_to_one(doc):
     """Приоритет кандидата — тоже доля: его можно сравнивать с `CANDIDATE_STRONG`."""
     weights = (stage2.CAND_W_DOCS + stage2.CAND_W_PUBS + stage2.CAND_W_KINDS
-               + stage2.CAND_W_FRESH + stage2.CAND_W_POOL + stage2.CAND_W_COMPANY
-               + stage2.CAND_W_TERM)
+               + stage2.CAND_W_FRESH + stage2.CAND_W_POOL + stage2.CAND_W_EVENT
+               + stage2.CAND_W_NARROW + stage2.CAND_W_COMPANY)
     assert weights == pytest.approx(1.0)
 
     docs = [doc(f"Заметка {i}", source_type=t, source_name=f"RSS · Издание {i}",
@@ -283,7 +285,8 @@ def test_candidate_priority_weights_sum_to_one(doc):
     cand = {"name_en": "tokenized deposit collateral", "docs": [0, 1, 2, 3],
             "companies": ["Acme"]}
     prio = stage2.candidate_priority(cand, docs,
-                                     {"tokenized deposit collateral": {"doc_n": 9, "doc_pub": 4}})
+                                     {"tokenized deposit collateral": {"doc_n": 9, "doc_pub": 4}},
+                                     {"fintech"})
     assert prio == pytest.approx(1.0)
 
 
@@ -401,7 +404,7 @@ def test_cut_by_limit_names_every_dropped_candidate():
 
 
 def test_cut_by_limit_explains_the_cut_by_the_numbers_it_was_made_on():
-    """Причина называет опору кандидата и опору последнего отобранного.
+    """Причина называет опору кандидата и опору самого слабого из отобранных.
 
     По этим двум числам срез проверяется без повторного прогона: видно, что
     ни один срезанный не был сильнее оставленного.
@@ -642,3 +645,205 @@ def test_limit_candidates_survives_a_missing_priority():
                                             key=lambda n: n, limit=1)
     assert kept[0] == "a"
     assert len(kept) + dropped == 3
+
+
+# --------------------------------------------------------------------------
+# Правка 21.09.2026 (круг по отбору в ТОП). Замер по шести областям показал,
+# что после починки сбора узкое место ровно одно — отбор. Разбор потерь:
+#   * срез по потолку кандидатов снимал 150 имён из 219 по сотым долям
+#     приоритета, и среди снятых были настоящие сигналы;
+#   * ранг вёл широту подтверждений, а она систематически выше у ОБЩИХ
+#     названий: общее слово встречается в любой заметке направления;
+#   * два понижения подряд (0,6 × 0,85) уводили позицию с вероятностью 0,985
+#     ниже позиции с вероятностью 0,32;
+#   * позиция ниже порога модели этапа 1 попадала в ТОП наравне с теми,
+#     кого модель сигналом признала.
+# Ниже — по тесту на каждое из этих правил.
+# --------------------------------------------------------------------------
+
+
+def test_candidate_budget_grows_with_the_pool():
+    """Бюджет кандидатов зависит от того, сколько документов мы прочитали."""
+    assert stage2.candidate_budget(100) == stage2.MAX_CANDIDATES
+    assert stage2.candidate_budget(stage2.CAND_POOL_BASE) == stage2.MAX_CANDIDATES
+    assert stage2.candidate_budget(stage2.CAND_POOL_WIDE) == stage2.MAX_CANDIDATES_WIDE
+    assert stage2.candidate_budget(5000) == stage2.MAX_CANDIDATES_WIDE
+    середина = stage2.candidate_budget((stage2.CAND_POOL_BASE + stage2.CAND_POOL_WIDE) // 2)
+    assert stage2.MAX_CANDIDATES < середина < stage2.MAX_CANDIDATES_WIDE
+    # Монотонность: больше документов — не меньше кандидатов.
+    ряд = [stage2.candidate_budget(n) for n in range(0, 1200, 50)]
+    assert ряд == sorted(ряд)
+
+
+def test_candidate_floor_takes_an_event_or_two_newsrooms(doc):
+    """Признаки считаются всем, о ком в пуле уже известно главное.
+
+    Два основания, и оба — факт в собранных документах: рыночное событие
+    среди первоисточников либо две независимые редакции за ними. Имя с одной
+    опорой и без события основанием не располагает — оно идёт в общий спор
+    за места бюджета.
+    """
+    событие = doc("Noetive Raises $41 Million for agentic underwriting",
+                  source_name="RSS · Одно издание")
+    обычная = doc("Как устроен агентный андеррайтинг", source_name="RSS · Одно издание")
+    вторая = doc("Обзор рынка агентного андеррайтинга", source_name="RSS · Другое издание")
+    docs = [событие, обычная, вторая]
+
+    с_событием = {"name_en": "agentic underwriting", "docs": [0]}
+    две_редакции = {"name_en": "agentic underwriting", "docs": [1, 2]}
+    одинокий = {"name_en": "agentic underwriting", "docs": [1]}
+
+    assert stage2.candidate_floor(с_событием, docs) is True
+    assert stage2.candidate_floor(две_редакции, docs) is True
+    assert stage2.candidate_floor(одинокий, docs) is False
+
+
+def test_candidate_priority_counts_a_market_event(doc):
+    """Событие среди первоисточников поднимает кандидата над равным соседом."""
+    событие = doc("Cleargrid raises $10M to automate debt collection",
+                  source_name="RSS · Издание A")
+    обзор = doc("Автоматизация взыскания: что изменилось", source_name="RSS · Издание A")
+    docs = [событие, обзор]
+    с_событием = stage2.candidate_priority({"name_en": "ai debt collection", "docs": [0]}, docs)
+    без = stage2.candidate_priority({"name_en": "ai debt collection", "docs": [1]}, docs)
+    assert с_событием > без
+
+
+def test_limit_candidates_keeps_every_obligatory_candidate(doc):
+    """Обязательные кандидаты проходят сверх бюджета — до жёсткого предела.
+
+    Ровно этим срез и был плох: он резал по сотым долям приоритета тех, о ком
+    уже было известно, что за ними стоит событие или две редакции.
+    """
+    имена = [f"имя {i:02}" for i in range(30)]
+    обяз = set(имена[:20])
+    # Обязательные идут в начале списка (так их ставит `run_query`), а за ними —
+    # слабый хвост, который бюджет и должен отсекать.
+    priority = {n: (0.90 - i * 0.01 if n in обяз else 0.20) for i, n in enumerate(имена)}
+    kept, dropped = stage2.limit_candidates(имена, priority, key=lambda n: n,
+                                            limit=15, floor=обяз)
+    assert len(kept) == 20 and dropped == 10
+    assert обяз <= set(kept)
+
+
+def test_limit_candidates_holds_the_ceiling_even_with_many_obligatory():
+    """Обещание по времени прогона сильнее: предел остаётся `CANDIDATE_CEILING`."""
+    имена = [f"имя {i:03}" for i in range(300)]
+    priority = {n: 0.9 for n in имена}
+    kept, dropped = stage2.limit_candidates(имена, priority, key=lambda n: n,
+                                            limit=40, floor=set(имена))
+    предел = int(round(40 * stage2.CANDIDATE_CEILING))
+    assert len(kept) == предел and dropped == 300 - предел
+
+
+def test_limit_candidates_keeps_a_prefix_with_obligatory_candidates():
+    """Отобранные — по-прежнему начало списка: на этом стоит `cut_by_limit`."""
+    имена = [f"имя {i:02}" for i in range(40)]
+    priority = {n: 1.0 - i * 0.01 for i, n in enumerate(имена)}
+    kept, _ = stage2.limit_candidates(имена, priority, key=lambda n: n,
+                                      limit=5, floor=set(имена[:12]))
+    assert kept == имена[:len(kept)]
+
+
+# --- ранг: широта подтверждений и общность имени ---------------------------
+
+def test_breadth_scale_discounts_a_general_name():
+    """Чем общее имя, тем меньше весит его широта подтверждений."""
+    область = {"fintech"}
+    узкое = stage2.breadth_scale("tokenized deposit collateral", область)
+    среднее = stage2.breadth_scale("deposit tokenization", область)
+    общее = stage2.breadth_scale("fintech payments", область)
+    assert узкое == pytest.approx(1.0)
+    assert stage2.RANK_BREADTH_MIN <= общее < среднее < узкое
+
+
+def test_general_name_no_longer_outranks_a_narrow_twin_on_breadth_alone(doc):
+    """Одинаковые подтверждения, разная общность имени — узкое имя выше.
+
+    Это и была системная ошибка порядка: ОБЩЕЕ название собирает больше
+    документов и редакций просто потому, что общее слово встречается в любой
+    заметке направления, — и ранг вознаграждал ровно то, что заказчик
+    слабым сигналом не считает.
+    """
+    docs = [doc(f"Заметка {i}", source_name=f"RSS · Издание {i}", published="2026-08-01")
+            for i in range(4)]
+    feats = {"openalex_total": 4.0, "github_total": 4.0}
+    stats = {"payments infrastructure": {"doc_n": 9, "doc_pub": 5},
+             "programmable deposit tokens": {"doc_n": 9, "doc_pub": 5}}
+    общее = _row("payments infrastructure", docs, features=feats)
+    узкое = _row("programmable deposit tokens", docs, features=feats)
+    stage2.rank_included([общее, узкое], stats, {"fintech"}, TODAY)
+    assert узкое["rank_score"] > общее["rank_score"]
+
+
+def test_market_event_lifts_a_position_over_an_equal_neighbour(doc):
+    """Раунд, названный вместе с компанией кандидата, — довод в пользу позиции."""
+    общие = [doc("Обзор рынка", source_name="RSS · Издание A", published="2026-08-01"),
+             doc("Разбор технологии", source_name="RSS · Издание B", published="2026-08-01")]
+    раунд = doc("Cleargrid raises $10M seed round", source_name="RSS · Издание C",
+                published="2026-08-01")
+    нейтральный = doc("Технология в деталях", source_name="RSS · Издание C",
+                      published="2026-08-01")
+    с_событием = _row("ai debt collection", общие + [раунд], companies=["Cleargrid"])
+    без = _row("ai debt collection", общие + [нейтральный], companies=["Cleargrid"])
+    stats = {"ai debt collection": {"doc_n": 4, "doc_pub": 3}}
+    stage2.rank_included([с_событием], stats, {"fintech"}, TODAY)
+    stage2.rank_included([без], stats, {"fintech"}, TODAY)
+    assert с_событием["event_evidence"] == 1 and без["event_evidence"] == 0
+    assert с_событием["rank_score"] > без["rank_score"]
+
+
+def test_penalties_never_overturn_the_model(doc):
+    """Понижения не опускают уверенную позицию ниже сомнительной.
+
+    Два понижения подряд давали 0,6 × 0,85 = 0,51, и позиция с вероятностью
+    0,985 оказывалась ниже позиции с вероятностью 0,32 — то есть порядок
+    выдачи спорил с решением этапа 1, которое по ТЗ и есть вердикт.
+    """
+    наука = [doc(f"Статья {i}", source_type=PUBLICATION, source_name=f"OpenAlex · Журнал {i}",
+                 trust_level=3, published="2026-06-01") for i in range(3)]
+    уверенная = _row("agent identity verification", наука, probability=0.98)
+    новости = [doc(f"Заметка {i}", source_name=f"RSS · Издание {i}", published="2026-06-01",
+                   trust_level=1) for i in range(3)]
+    сомнительная = _row("blockchain security", новости, probability=0.32)
+    stats = {"agent identity verification": {"doc_n": 4, "doc_pub": 3},
+             "blockchain security": {"doc_n": 6, "doc_pub": 4}}
+    stage2.rank_included([уверенная, сомнительная], stats, {"fintech"}, TODAY)
+    assert уверенная["rank_penalty"], "понижение никуда не делось"
+    assert уверенная["rank_multiplier"] >= stage2.RANK_PENALTY_FLOOR
+    assert уверенная["rank_score"] > сомнительная["rank_score"]
+
+
+# --- порог модели этапа 1 --------------------------------------------------
+
+def _thr_row(name, probability, rank_score):
+    return {"name_en": name, "probability": probability, "rank_score": rank_score,
+            "score": 5, "documents": [], "features": {}}
+
+
+def test_select_top_defers_a_position_below_the_model_threshold():
+    """Строка ниже порога не занимает место, пока есть строки выше порога."""
+    rows = [_thr_row("слабая модель", 0.32, 0.90),
+            _thr_row("первая", 0.80, 0.50),
+            _thr_row("вторая", 0.90, 0.40)]
+    top = stage2.select_top(rows, 2, set(), {}, threshold=0.38)
+    assert [r["name_en"] for r in top] == ["первая", "вторая"]
+    слабая = rows[0]
+    assert слабая.get("below_threshold") is True
+    assert "ниже порога модели" in слабая["rank_penalty"]
+
+
+def test_select_top_takes_a_below_threshold_position_when_no_one_else_is_left():
+    """Мест выше порога не хватило — строка ниже порога идёт в ТОП с причиной."""
+    rows = [_thr_row("слабая модель", 0.32, 0.90), _thr_row("первая", 0.80, 0.50)]
+    top = stage2.select_top(rows, 3, set(), {}, threshold=0.38)
+    assert [r["name_en"] for r in top] == ["первая", "слабая модель"]
+    assert "ниже порога модели" in rows[0]["rank_penalty"]
+
+
+def test_select_top_without_a_threshold_keeps_the_old_order():
+    """Без порога правило выключено: порядок прежний."""
+    rows = [_thr_row("слабая модель", 0.32, 0.90), _thr_row("первая", 0.80, 0.50)]
+    top = stage2.select_top(rows, 2, set(), {})
+    assert [r["name_en"] for r in top] == ["слабая модель", "первая"]
+    assert "below_threshold" not in rows[0]

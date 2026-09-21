@@ -557,3 +557,79 @@ def test_число_публикаций_одинаково_во_всех_при
 
     assert причина and "Википедии" in причина, причина
     assert f"публикаций около {ждём}" in причина
+
+
+# --------------------------------------------------------------------------
+# Порог модели этапа 1 в отборе ТОП (правка 21.09.2026)
+#
+# Ворота правил зрелости (`LOW_CONFIDENCE`, 0,31) стоят НИЖЕ порога модели
+# (0,38): пограничную строку правила намеренно оставляют в выдаче с её
+# честной вероятностью. Но место в ТОП — это утверждение, а не показ, и
+# по ТЗ бинарное решение принимает интерпретируемый классификатор. Поэтому
+# такая строка идёт в ТОП только тогда, когда выше порога мест не набралось,
+# а иначе её видно в исключённых — с числом, по которому решение проверяется.
+# --------------------------------------------------------------------------
+
+
+class МодельПоПризнаку:
+    """Двойник модели: вероятность берётся из признака `p` самого кандидата."""
+
+    threshold = 0.38
+
+    def predict(self, feats):
+        p = float(feats.get("p", 0.9))
+        return Предсказание(probability=p, label=int(p >= self.threshold))
+
+
+class ЭкстракторПоИменам:
+    """Двойник экстрактора: у каждого имени свои признаки."""
+
+    sources: dict = {}
+    years = [2019, 2020, 2021, 2022, 2023, 2024, 2025, 2026]
+
+    def __init__(self, по_именам: dict[str, dict]):
+        self.по_именам = по_именам
+
+    def extract_many(self, terms, workers=4, progress=None):
+        return {t: dict(self.по_именам.get(t, {})) | {"github_total": 1.0, "breadth": 2.0}
+                for t in terms}
+
+
+def _прогон_с_порогом(monkeypatch, имена, вероятности, top):
+    llm = ЛЛМ([кандидат(и) for и in имена], карточка=ХОРОШАЯ_КАРТОЧКА)
+    ex = ЭкстракторПоИменам({и: {"p": p} for и, p in вероятности.items()})
+    docs = []
+    for имя in имена:
+        свои = []
+        for i in range(2):
+            свои.append(len(docs))
+            docs.append(документ(f"{имя} launches in production, round {i}", len(docs) + 1))
+        for c in llm.кандидаты:
+            if c["name_en"] == имя:
+                c["docs"] = свои
+    sources = {"news": Лента(docs)}
+    лог: list[str] = []
+    return stage2.run_query("перспективный финтех", llm, sources, ex, МодельПоПризнаку(),
+                            top=top, progress=лог.append), лог
+
+
+def test_позиция_ниже_порога_модели_не_занимает_место_в_топ(monkeypatch):
+    """Есть строки выше порога — строка ниже порога в ТОП не идёт."""
+    res, _ = _прогон_с_порогом(monkeypatch, ["agentic payments", "stablecoin rails"],
+                               {"agentic payments": 0.32, "stablecoin rails": 0.91}, top=1)
+    assert [t["name_en"] for t in res["trends"]] == ["stablecoin rails"]
+    снятые = {e["name_en"]: e["exclusion_reason"] for e in res["excluded"]}
+    assert "ниже порога модели" in снятые["agentic payments"]
+    assert "0.32" in снятые["agentic payments"] and "0.38" in снятые["agentic payments"]
+
+
+def test_позиция_ниже_порога_берётся_когда_заменить_её_нечем(monkeypatch):
+    """Мест выше порога не хватило — строка идёт в ТОП, но с причиной в выдаче."""
+    res, _ = _прогон_с_порогом(monkeypatch, ["agentic payments", "stablecoin rails"],
+                               {"agentic payments": 0.32, "stablecoin rails": 0.91}, top=2)
+    имена = [t["name_en"] for t in res["trends"]]
+    assert set(имена) == {"agentic payments", "stablecoin rails"}
+    слабая = next(t for t in res["trends"] if t["name_en"] == "agentic payments")
+    assert "ниже порога модели" in (слабая.get("rank_penalty") or "")
+    # И в исключённых её при этом нет: она показана, а не снята.
+    assert "agentic payments" not in {e["name_en"] for e in res["excluded"]}

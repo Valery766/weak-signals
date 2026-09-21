@@ -696,3 +696,72 @@ def test_dataset_shape_behind_the_gate():
     rows = [json.loads(line) for line in FEATURES_PATH.read_text(encoding="utf-8").splitlines() if line.strip()]
     assert sum(1 for r in rows if int(r["label"]) == 1) == 100
     assert sum(1 for r in rows if int(r["label"]) == 0) == 156
+
+
+# --------------------------------------------------------------------------
+# Наследование первоисточников и событие среди них (правка 21.09.2026)
+#
+# Разбор потерь показал, что подтверждения по ИМЕНИ находят прессу далеко не
+# всегда: у позиции про проверку личности ИИ-агентов документы-события лежали
+# в собранном пуле, а поиск по названию приносил одну науку. Первоисточники
+# кандидата — те документы, из которых его выписали, — у него и так есть;
+# сломать их могло только одно: мест под подтверждения восемь, а
+# первоисточников бывает и четырнадцать, и срез по восьмому месту шёл по
+# порядку источника, а не по смыслу.
+# --------------------------------------------------------------------------
+
+
+def test_origin_event_survives_the_evidence_limit(doc, list_source):
+    """Событие среди первоисточников не срезается потолком подтверждений."""
+    name = "agent identity verification"
+    обычные = [doc(f"Разбор {i} про agent identity verification", source_type=NEWS,
+                   trust_level=3, url=f"https://example.org/n-{i}") for i in range(9)]
+    раунд = doc("Zyphe raises $12M seed round for agent identity verification",
+                source_type=NEWS, trust_level=3, url="https://example.org/round")
+    out = stage2.evidence_for({"news": list_source([])}, name, обычные + [раунд],
+                              use_cache=False)
+    assert len(out) == stage2.EVIDENCE_LIMIT
+    assert раунд.url in {d.url for d in out}, "первоисточник-событие остался при кандидате"
+    assert out[0].url == раунд.url, "и стоит первым: карточка цитирует его"
+
+
+def test_origin_documents_keep_their_order_when_there_is_no_event(doc, list_source):
+    """Без события порядок первоисточников прежний — ответ обязан повторяться."""
+    name = "agent identity verification"
+    base = [doc(f"Разбор {i}", source_type=NEWS, trust_level=3,
+                url=f"https://example.org/n-{i}") for i in range(4)]
+    out = stage2.evidence_for({"news": list_source([])}, name, base, use_cache=False)
+    assert [d.url for d in out] == [d.url for d in base]
+
+
+def test_funding_news_about_the_candidate_company_is_a_primary_document(doc):
+    """Заметка о раунде — первичное сообщение, а не пересказ чужого.
+
+    Позиция с вероятностью 0,98 получала понижение «ни одного источника
+    уровня 1–2» ровно потому, что профильное издание о раундах стоит уровнем
+    ниже делового. Между тем пересказывать в момент раунда ещё нечего.
+    """
+    раунд = doc("Zyphe raises $12M to verify AI agent identity", source_type=NEWS,
+                trust_level=3, source_name="Google News · Tech Startups")
+    пересказ = doc("Что такое проверка личности ИИ-агентов", source_type=NEWS,
+                   trust_level=3, source_name="Google News · Некое издание")
+    docs = [пересказ, раунд]
+    assert stage2.real_primary_docs("ai agent identity", docs) == []
+    assert stage2.real_primary_docs("ai agent identity", docs, ["Zyphe"]) == [раунд]
+
+
+def test_a_retelling_without_the_company_is_still_not_primary(doc):
+    """Требование ТЗ не ослабло: пересказ в агрегаторе первичным не становится."""
+    docs = [doc("AI agent identity verification is the next big thing", source_type=NEWS,
+                trust_level=3, source_name="Google News · Некое издание"),
+            doc("Неделя раундов в ИИ", source_type=NEWS, trust_level=3,
+                source_name="Google News · Другое издание",
+                snippet="Among them Zyphe, which raised $12M")]
+    assert stage2.real_primary_docs("ai agent identity", docs, ["Zyphe"]) == []
+
+
+def test_a_press_release_about_a_round_is_not_primary(doc):
+    """Пресс-релиз ТЗ называет прямо: единственным основанием он быть не может."""
+    релиз = doc("Zyphe raises $12M", source_type=BLOG, trust_level=3,
+                source_name="PR Newswire")
+    assert stage2.real_primary_docs("ai agent identity", [релиз], ["Zyphe"]) == []

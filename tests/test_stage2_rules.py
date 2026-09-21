@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import math
 from datetime import date
 
 import pytest
@@ -527,6 +528,73 @@ def test_low_probability_is_not_softened(doc, prediction):
                                      _papers(doc, 3), name_stats={"doc_n": 3, "doc_pub": 3, "pool": 300},
                                      today=date(2026, 9, 18))
     assert reason and "ни одного подтверждения вне науки" in reason
+
+
+# --- «подтверждается только наукой»: растущий ряд вместо исключения --------
+# Разбор потерь 21.09.2026: исключение по этому правилу стоило восьми
+# кандидатов, и среди них были сигналы заказчика — орбитальные вычисления
+# (7 работ), магнитоуправляемые микророботы, самозалечивающийся
+# диэлектрический эластомер, эластомерные искусственные мышцы. В deep-tech
+# ранняя стадия так и выглядит: год-полтора технология живёт в публикациях
+# и только потом попадает в ленту. ТЗ прямо называет научные публикации
+# источником, поэтому исключать такое нельзя; понижать ранг — можно, и
+# понижение «нет практических подтверждений» остаётся при позиции.
+
+
+def _series(last2: int, growth: float, source: str = "openalex") -> dict:
+    """Признаки ряда публикаций: столько-то работ за два года и такой-то рост."""
+    return {f"{source}_last2": math.log1p(last2), f"{source}_growth": growth}
+
+
+@pytest.mark.parametrize("last2, growth, растёт", [
+    (3, 0.4, True),      # три работы за два года и рост — ранняя стадия
+    (9, 0.2, True),
+    (2, 0.9, False),     # работ мало: две бывают препринтом и журнальной версией
+    (9, 0.0, False),     # ряд не растёт
+    (9, -0.5, False),    # ряд падает — тема доживает свой век
+    (0, 0.0, False),
+])
+def test_growing_papers(last2, growth, растёт):
+    assert stage2.growing_papers(_series(last2, growth)) is растёт
+
+
+def test_science_only_candidate_with_a_growing_series_stays(doc, prediction):
+    """Ряд свежий и растёт — кандидат остаётся в выдаче, а не исключается.
+
+    Вероятность здесь ниже `FRESH_PAPER_PROB`, а даты работ — трёхлетней
+    давности: прежнее смягчение по найденным документам не срабатывает
+    ни по одному из двух своих условий. Решает именно ряд в индексе.
+    """
+    reason = stage2.exclusion_reason(
+        "orbital edge computing", prediction(0.62), _series(7, 0.8),
+        _papers(doc, 4, published="2023-05-01"),
+        name_stats={"doc_n": 4, "doc_pub": 4, "pool": 300}, today=date(2026, 9, 21))
+    assert reason is None
+
+
+def test_science_only_candidate_with_a_flat_series_is_still_excluded(doc, prediction):
+    """Ряд не растёт — это тема статьи, и правило работает как прежде."""
+    reason = stage2.exclusion_reason(
+        "orbital edge computing", prediction(0.62), _series(7, -0.3),
+        _papers(doc, 4, published="2023-05-01"),
+        name_stats={"doc_n": 4, "doc_pub": 4, "pool": 300}, today=date(2026, 9, 21))
+    assert reason and "ни одного подтверждения вне науки" in reason
+
+
+def test_a_growing_science_only_position_still_loses_rank(doc):
+    """Смягчение не бесплатное: позиция без практики остаётся с понижением.
+
+    Банковское жюри справедливо требует практики, и ТЗ разрешает оставить
+    такой сигнал только с честной отметкой. Отметка называет и то, и другое:
+    практических подтверждений нет, но ряд публикаций растёт.
+    """
+    row = {"name_en": "orbital edge computing", "probability": 0.62, "score": 5,
+           "documents": [d.to_dict() for d in _papers(doc, 4)],
+           "features": _series(7, 0.8), "companies": []}
+    stage2.rank_included([row], {"orbital edge computing": {"doc_n": 4, "doc_pub": 4}},
+                         {"edge"}, date(2026, 9, 21))
+    assert "нет практических подтверждений" in row["rank_penalty"]
+    assert "ряд публикаций свежий и растёт" in row["rank_penalty"]
 
 
 # --------------------------------------------------------------------------
