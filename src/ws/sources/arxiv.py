@@ -9,6 +9,16 @@ exceeded», HTTP 429). Поэтому между запросами выдерж
 упорно отдаёт 429 — берём тот же корпус arXiv через индекс OpenAlex
 (source S4306400194). Это честный запасной путь: данные всё те же arXiv-овские,
 меняется только индекс, и в `extra["via"]` это помечено.
+
+У запасного пути есть своя цена: он платный, и платит за него тот же ключ
+OPENALEX_API_KEY. Значит, кончившийся бюджет ключа бьёт по arXiv вдвойне —
+прямой API и так закрыт, а индекс отвечает 429. Поэтому ключ прикладывается
+не «если он есть в окружении», а через `ws.openalex.credentials`: это общее
+на процесс решение «идти с ключом или без». Если запрос с ключом не прошёл,
+коннектор один раз переспрашивает анонимно: ответ без ключа означает, что
+дело в бюджете, и об этом отмечается на весь процесс
+(`ws.openalex.note_key_exhausted`) — дальше и клиент, и коннектор сразу идут
+в анонимный пул, вместо того чтобы поодиночке упираться в один и тот же 429.
 """
 
 from __future__ import annotations
@@ -18,6 +28,7 @@ import os
 import time
 import xml.etree.ElementTree as ET
 
+from .. import openalex as openalex_api
 from . import _http
 from ._cache import SafeCache
 from .base import PREPRINT, SourceDoc, clean_term
@@ -77,6 +88,27 @@ class ArxivSource:
             log.warning("arXiv отдал не XML: %s", exc)
             return None
 
+    def _openalex_get(self, params: dict):
+        """Запрос в OpenAlex по общим правилам ключа, с проверкой бюджета.
+
+        `_http.get` отдаёт только «ответ или None», поэтому причину отказа
+        выясняем действием: повторяем тот же запрос без ключа. Ответил —
+        значит отказ был про бюджет ключа, а не про сеть, и этот факт
+        объявляется на весь процесс. Лишний запрос уходит только при отказе.
+        """
+        p = openalex_api.credentials(params)
+        r = _http.get(OPENALEX, p, log=log)
+        if r is not None or "api_key" not in p:
+            return r
+        bare = {k: v for k, v in p.items() if k != "api_key"}
+        r = _http.get(OPENALEX, bare, retries=1, log=log)
+        if r is not None:
+            openalex_api.note_key_exhausted(
+                "индекс OpenAlex ответил без ключа и отказал с ключом —"
+                " бюджет OPENALEX_API_KEY исчерпан; продолжаю через анонимный пул")
+            log.warning("arXiv: %s", openalex_api.key_exhausted())
+        return r
+
     def _openalex_years(self, term: str, years: list[int]) -> dict[int, int]:
         """Запасной ряд: работы arXiv в индексе OpenAlex, один вызов."""
         key = f"oa|years|{term}"
@@ -91,9 +123,7 @@ class ArxivSource:
             "per_page": 200,
             "mailto": os.getenv("OPENALEX_MAILTO", "valeracerevko766@gmail.com"),
         }
-        if os.getenv("OPENALEX_API_KEY"):
-            params["api_key"] = os.environ["OPENALEX_API_KEY"]
-        r = _http.get(OPENALEX, params, log=log)
+        r = self._openalex_get(params)
         if r is None:
             return {}
         try:
@@ -200,9 +230,7 @@ class ArxivSource:
             "per_page": max(1, min(limit, 50)),
             "mailto": os.getenv("OPENALEX_MAILTO", "valeracerevko766@gmail.com"),
         }
-        if os.getenv("OPENALEX_API_KEY"):
-            params["api_key"] = os.environ["OPENALEX_API_KEY"]
-        r = _http.get(OPENALEX, params, log=log)
+        r = self._openalex_get(params)
         if r is None:
             return []
         try:

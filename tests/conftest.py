@@ -38,6 +38,19 @@ os.environ["WS_REPORTS_LAZY"] = "1"
 for _var in ("YC_API_KEY", "YC_FOLDER_ID", "OPENALEX_API_KEY", "GITHUB_TOKEN", "DATABASE_URL"):
     os.environ.pop(_var, None)
 
+
+@pytest.fixture(autouse=True)
+def _forget_openalex_key_state():
+    """Отметка «бюджет ключа кончился» живёт на процесс — между тестами её нет.
+
+    Иначе тест про откат в анонимный пул менял бы поведение соседних тестов:
+    они перестали бы прикладывать ключ.
+    """
+    from ws import openalex as _openalex
+    _openalex.reset_key_state()
+    yield
+    _openalex.reset_key_state()
+
 sys.path.insert(0, str(ROOT / "src"))
 
 from ws.sources.base import NEWS, SourceDoc  # noqa: E402  (импорт после настройки окружения)

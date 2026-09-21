@@ -9,16 +9,32 @@
 Отсюда стратегия: скачиваем корпус области ОДИН раз постранично по 200 записей,
 все временные ряды по терминам считаем локально, без запроса на каждый термин.
 
-Кончился бюджет — источник НЕДОСТУПЕН, и это говорится вслух. Прежний откат
-«перехожу в анонимный пул» больше не спасает: с сентября 2026 анонимный пул
-отвечает тем же `HTTP 429 Insufficient budget` (проверено 17.09.2026), то есть
-откат только маскировал отказ. Молчаливый отказ опаснее ошибки: пустой ряд
-неотличим от «о технологии никто не пишет», в признаки уходят нули, а ряд
-arXiv по умолчанию идёт через индекс OpenAlex — обнуляются сразу два самых
-сильных положительных предиктора модели. Поэтому вместо отката —
-`OpenAlexUnavailable`, предупреждение в лог и запрет на дальнейшие запросы
-в этом прогоне (нули в кэш при этом не попадают: коннекторы кэшируют только
-успешные ответы, см. `ws.sources.openalex_src`).
+Кончился бюджет — источник НЕ замолкает молча. Молчаливый отказ опаснее
+ошибки: пустой ряд неотличим от «о технологии никто не пишет», в признаки
+уходят нули, а ряд arXiv по умолчанию идёт через индекс OpenAlex —
+обнуляются сразу два самых сильных положительных предиктора модели.
+
+Порядок действий при `429 Insufficient budget` (правка 21.09.2026):
+
+1. **Ключ исчерпан — пробуем анонимный пул.** У пула СВОЙ дневной бюджет,
+   и это не предположение, а замер заголовков в один и тот же момент
+   (21.09.2026, 04:30 МСК): с ключом `x-ratelimit-limit-usd: 1`,
+   `remaining-usd: 0` → 429; без ключа `limit-usd: 0.1`,
+   `remaining-usd: 0.0979` → 200. Запись 17.09.2026 «пул отвечает тем же
+   429» описывала день, когда кончились ОБА бюджета (они сбрасываются
+   в полночь UTC одновременно), и была ошибочно обобщена в правило.
+2. **Откат громкий, а не тихий.** Переход печатается предупреждением и
+   виден в `/api/health` (`режим: анонимный пул`): бюджет там в десять раз
+   меньше ($0.10 против $1.00 в день), это режим доживания прогона, а не
+   штатная работа. Так исходное требование «не маскировать отказ»
+   соблюдено: маскировка — это молчание, а не работающий запасной путь.
+3. **Отказал и пул — источник недоступен.** `OpenAlexUnavailable`,
+   предупреждение в лог и запрет на дальнейшие запросы в этом прогоне
+   (нули в кэш при этом не попадают: коннекторы кэшируют только успешные
+   ответы, см. `ws.sources.openalex_src`).
+
+Откат выключается `OPENALEX_ANON_FALLBACK=0` — на случай, когда анонимный
+пул нужно беречь для другой задачи на том же адресе.
 """
 
 from __future__ import annotations
@@ -50,6 +66,55 @@ WORK_FIELDS = ",".join([
 
 # Пауза между успешными запросами без ключа: вежливый темп для анонимного пула.
 ANON_PAUSE_S = float(os.getenv("OPENALEX_ANON_PAUSE_S", "0.15"))
+
+
+# Состояние ключа на весь процесс. В OpenAlex ходит не только клиент этого
+# модуля: коннектор arXiv берёт свой ряд через индекс OpenAlex тем же ключом,
+# напрямую. Без общего состояния получается худшее из двух — один уже перешёл
+# на анонимный пул и считает ряды, а второй продолжает получать 429 с
+# исчерпанным ключом и молча отдаёт пустоту по самым сильным признакам модели.
+_KEY_STATE: dict[str, str] = {}
+
+
+def key_exhausted() -> str:
+    """Причина, если бюджет ключа кончился в этом процессе; иначе пустая строка."""
+    return _KEY_STATE.get("причина", "")
+
+
+def note_key_exhausted(reason: str) -> None:
+    """Отметить исчерпание ключа для всех, кто ходит в OpenAlex в этом процессе."""
+    if not _KEY_STATE.get("причина"):
+        _KEY_STATE["причина"] = reason
+
+
+def reset_key_state() -> None:
+    """Забыть отметку (нужно автотестам и длинным процессам после полуночи UTC)."""
+    _KEY_STATE.clear()
+
+
+def credentials(params: dict) -> dict:
+    """Дописать к параметрам запроса контакт и — пока бюджет жив — ключ.
+
+    Единственное место, где решается «идти с ключом или без»: им пользуются
+    и клиент этого модуля, и коннектор arXiv.
+    """
+    p = dict(params)
+    p.setdefault("mailto", os.getenv("OPENALEX_MAILTO") or "")
+    if not p.get("mailto"):
+        p.pop("mailto", None)
+    key = os.getenv("OPENALEX_API_KEY") or ""
+    if key and not (key_exhausted() and _anon_fallback_on()):
+        p["api_key"] = key
+    return p
+
+
+def _anon_fallback_on() -> bool:
+    """Разрешён ли откат с исчерпанного ключа на анонимный пул.
+
+    Читается при каждом обращении, а не один раз на импорте: прогоны
+    запускаются из одного процесса с разными настройками окружения.
+    """
+    return os.getenv("OPENALEX_ANON_FALLBACK", "1").strip().lower() not in {"0", "нет", "no", "false"}
 
 
 class OpenAlexUnavailable(RuntimeError):
@@ -103,14 +168,31 @@ class OpenAlex:
         # Пусто — источник рабочий; иначе здесь причина недоступности на
         # русском, и она же уходит в лог, в предупреждение прогона и в CSV.
         self.unavailable = ""
+        # Пусто — работаем штатно; иначе причина перехода на анонимный пул.
+        # Ключ при этом НЕ стирается: он понадобится в следующем прогоне,
+        # после полуночи UTC, и по нему видно, что откат был именно с ключа.
+        self.degraded = ""
+        self._anon_mode = False
+
+    @property
+    def anonymous(self) -> bool:
+        """Идут ли запросы без ключа — потому что его нет или он исчерпан."""
+        return self._anon_mode or not self.api_key or bool(key_exhausted() and _anon_fallback_on())
 
     def _params(self, extra: dict) -> dict:
         p = dict(extra)
-        if self.api_key:
+        if self.api_key and not self.anonymous:
             p["api_key"] = self.api_key
         if self.mailto:
             p["mailto"] = self.mailto
         return p
+
+    def _go_anonymous(self, reason: str) -> None:
+        """Перейти на анонимный пул и сказать об этом вслух — и всем в процессе."""
+        self._anon_mode = True
+        self.degraded = reason
+        note_key_exhausted(reason)
+        log.warning("OpenAlex: %s", reason)
 
     def _mark_unavailable(self, reason: str) -> None:
         """Пометить источник недоступным до конца прогона и сказать об этом вслух."""
@@ -125,7 +207,11 @@ class OpenAlex:
         if self.unavailable:
             raise OpenAlexUnavailable(f"OpenAlex {path} не ответил: {self.unavailable}")
         last = None
-        for attempt in range(retries):
+        # Счётчик попыток ведём вручную: смена режима на анонимный пул —
+        # это не неудачная попытка, а другой способ задать тот же вопрос,
+        # и тратить на неё одну из четырёх попыток нельзя.
+        attempt = 0
+        while attempt < retries:
             try:
                 r = self.client.get(BASE + path, params=self._params(params))
                 self.calls += 1
@@ -136,14 +222,27 @@ class OpenAlex:
                     except ValueError:
                         pass
                 if r.status_code == 200:
-                    if not self.api_key and ANON_PAUSE_S:
+                    if self.anonymous and ANON_PAUSE_S:
                         time.sleep(ANON_PAUSE_S)
                     return r.json()
+                if r.status_code == 429 and _no_budget(r) and not self._anon_mode \
+                        and self.api_key and _anon_fallback_on():
+                    # Бюджет ключа кончился, но у анонимного пула он свой.
+                    # Повторяем ТОТ ЖЕ запрос без ключа: научные признаки
+                    # важнее того, что дальше прогон пойдёт на меньшем лимите.
+                    self._go_anonymous(
+                        "бюджет ключа OPENALEX_API_KEY исчерпан"
+                        f" (сброс через {r.headers.get('x-ratelimit-reset', '?')} с)"
+                        " — продолжаю через анонимный пул: у него свой дневной"
+                        " бюджет, вдесятеро меньше ($0.10 против $1.00), то есть"
+                        " режим доживания прогона, а не штатная работа")
+                    continue
                 if r.status_code == 429 and _no_budget(r):
-                    # Денег нет: ни у ключа, ни у анонимного пула (с сентября
-                    # 2026 он отвечает тем же «Insufficient budget»). Отката
-                    # нет — честно помечаем источник недоступным.
-                    where = "ключа OPENALEX_API_KEY" if self.api_key else "анонимного пула (ключ не задан)"
+                    # Денег нет ни у ключа, ни у пула. Отката больше нет —
+                    # честно помечаем источник недоступным.
+                    where = ("анонимного пула (бюджет ключа кончился раньше)" if self._anon_mode
+                             else "ключа OPENALEX_API_KEY" if self.api_key
+                             else "анонимного пула (ключ не задан)")
                     self._mark_unavailable(
                         f"HTTP 429 «Insufficient budget» — исчерпан бюджет {where}"
                         f" (сброс через {r.headers.get('x-ratelimit-reset', '?')} с)."
@@ -153,11 +252,14 @@ class OpenAlex:
                 if r.status_code in (429, 500, 502, 503, 504):
                     time.sleep(2 ** attempt)
                     last = f"HTTP {r.status_code}"
+                    attempt += 1
                     continue
                 r.raise_for_status()
+                attempt += 1
             except httpx.RequestError as exc:
                 last = str(exc)
                 time.sleep(2 ** attempt)
+                attempt += 1
         raise RuntimeError(f"OpenAlex {path} не ответил: {last}")
 
     def remaining(self) -> dict:
@@ -165,20 +267,36 @@ class OpenAlex:
 
         Этой командой проверяют готовность стенда перед прогоном, поэтому она
         отвечает не только цифрами: `доступен: False` и причина — когда денег
-        уже нет.
+        уже нет, `режим: анонимный пул` — когда кончился ключ, но прогон
+        продолжится на меньшем бюджете. Проверка готовности обязана показывать
+        остаток того пула, которым СЕЙЧАС пользуется клиент, поэтому при
+        исчерпанном ключе она переспрашивает анонимно — как это сделает и
+        любой рабочий запрос.
         """
         r = self.client.get(BASE + "/works", params=self._params({"per_page": 1}))
         self.calls += 1
+        if r.status_code == 429 and _no_budget(r) and not self._anon_mode \
+                and self.api_key and _anon_fallback_on():
+            self._go_anonymous(
+                "бюджет ключа OPENALEX_API_KEY исчерпан"
+                f" (сброс через {r.headers.get('x-ratelimit-reset', '?')} с)"
+                " — продолжаю через анонимный пул: у него свой дневной бюджет,"
+                " вдесятеро меньше ($0.10 против $1.00)")
+            r = self.client.get(BASE + "/works", params=self._params({"per_page": 1}))
+            self.calls += 1
         h = r.headers
         if r.status_code == 429 and _no_budget(r):
-            self._mark_unavailable(f"HTTP 429 «Insufficient budget» — бюджет "
-                                   f"{'ключа' if self.api_key else 'анонимного пула'} исчерпан")
+            where = ("анонимного пула (бюджет ключа кончился раньше)" if self._anon_mode
+                     else "ключа" if self.api_key else "анонимного пула")
+            self._mark_unavailable(f"HTTP 429 «Insufficient budget» — бюджет {where} исчерпан")
         return {
             "limit": h.get("x-ratelimit-limit"),
             "remaining": h.get("x-ratelimit-remaining"),
             "remaining_usd": h.get("x-ratelimit-remaining-usd"),
             "доступен": not self.unavailable,
             "причина": self.unavailable or None,
+            "режим": "анонимный пул" if self.anonymous else "ключ",
+            "деградация": self.degraded or None,
         }
 
     def year_counts(self, search: str, field: str = "title_and_abstract.search") -> dict[int, int]:

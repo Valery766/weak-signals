@@ -796,8 +796,11 @@ def _sources_health() -> dict:
 
     out: dict = {"проверено": client is not None}
     if client is not None:
+        degraded = getattr(client, "degraded", "")
         out["openalex"] = {"доступен": not reason, "причина": reason or None,
-                           "ключ_есть": bool(getattr(client, "api_key", ""))}
+                           "ключ_есть": bool(getattr(client, "api_key", "")),
+                           "режим": "анонимный пул" if getattr(client, "anonymous", False) else "ключ",
+                           "деградация": degraded or None}
 
     # Счётчики живут в памяти процесса и копятся с его старта, поэтому раздел
     # показывает не «прямо сейчас», а «как источник вёл себя за жизнь стенда».
@@ -806,6 +809,10 @@ def _sources_health() -> dict:
     warnings = list(sources_health.warnings())
     if reason:
         warnings.insert(0, f"OpenAlex недоступен: {reason}")
+    elif client is not None and getattr(client, "degraded", ""):
+        # Не отказ, но и не штатная работа: жюри должно видеть, что научные
+        # ряды считаются на запасном бюджете, до полуночи UTC.
+        warnings.insert(0, f"OpenAlex в режиме деградации: {client.degraded}")
     if warnings:
         out["предупреждения"] = warnings
     return out
