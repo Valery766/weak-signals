@@ -511,3 +511,174 @@ def test_бюджет_пула_ничего_не_трогает_когда_до�
 def test_бюджет_пула_даёт_повторяемый_порядок(doc):
     pairs = сделать(doc, "gnews", 30) + сделать(doc, "openalex", 30)
     assert stage2.limit_pool(pairs, limit=15) == stage2.limit_pool(pairs, limit=15)
+
+
+# --------------------------------------------------------------------------
+# 6. Событийный обход венчурной прессы: второй механизм сбора
+#
+# Замер 21.09.2026 на финтехе: из семнадцати сигналов методологов в собранном
+# корпусе присутствовали девять, а у семи из восьми отсутствующих не было ни
+# названия концепта, ни единого упоминания компаний-исполнителей. Упирались
+# мы не в извлечение, а в СБОР. Причина — чем спрашиваем: мы ищем
+# тематическими фразами, которые придумала модель, а пресса пишет событиями
+# («raises», «launches», «partnership»). Датасет методологов набран ровно из
+# этой популяции. Поэтому рядом с тематическим сбором стоит событийный обход,
+# и здесь стережём, как он встроен: что его зовут, что он ничего не стоит
+# новостной ленте и что найденные им компании уходят во вторую волну.
+
+
+class Пресса:
+    """Коннектор прессы с обоими механизмами: тематическим и событийным."""
+
+    def __init__(self, doc, события: list | None = None):
+        self.doc = doc
+        self.фразы: list[str] = []
+        self.области: list[str] = []
+        self.события_лимит: int | None = None
+        self._события = события or []
+
+    def search(self, term, limit=20):
+        self.фразы.append(term)
+        return [self.doc(f"press: {term}", url=f"https://press.test/{abs(hash(term)) % 999}")]
+
+    def events(self, topic, limit=0, terms=None):
+        self.области.append(topic)
+        self.события_лимит = limit
+        self.фразы_обхода = list(terms or [])
+        return list(self._события)[:limit or None]
+
+
+def test_событийный_обход_зовут_тегом_направления(doc):
+    пресса = Пресса(doc)
+    stage2.harvest({"press": пресса}, ["voice AI agents"], 2025, topic="fintech")
+    assert пресса.области == ["fintech"]
+
+
+def test_без_тега_направления_обход_получает_главную_фразу(doc):
+    """Разбор запроса тег не всегда даёт, а сбор всё равно должен работать."""
+    пресса = Пресса(doc)
+    stage2.harvest({"press": пресса}, ["voice AI agents"], 2025)
+    assert пресса.области == ["voice AI agents"]
+
+
+def test_события_попадают_в_пул(doc):
+    пресса = Пресса(doc, события=[doc("Mento raises $10M for local stablecoins",
+                                      url="https://press.test/mento")])
+    docs = stage2.harvest({"press": пресса}, ["stablecoins"], 2025, topic="fintech")
+    assert "Mento raises $10M for local stablecoins" in {d.title for d in docs}
+
+
+def test_событийный_обход_не_стоит_ленте_ни_одного_обращения(doc):
+    """Дневной запас обращений к ленте стенд теряет от объёма — растём не там.
+
+    Событийный обход идёт только в прессу: план заданий ленты (`gnews_plan`)
+    от него не меняется, а сверх плана лента получает лишь `WAVE2_GNEWS`
+    самых редких имён второй волны — сколько бы компаний обход ни принёс.
+    """
+    пресса = Пресса(doc, события=[doc(f"Company{i} raises $10M", url=f"https://press.test/e{i}")
+                                  for i in range(30)])
+    лента = Recorder(doc, "gnews")
+
+    stage2.harvest({"gnews": лента, "press": пресса}, ["stablecoins"], 2025, topic="fintech")
+
+    план = stage2.gnews_plan(["stablecoins"], "fintech", stage2.HARVEST_GNEWS_JOBS)
+    assert set(план) <= set(лента.queries)
+    assert len(лента.queries) <= len(план) + stage2.WAVE2_GNEWS
+
+
+def test_сколько_бы_событий_ни_нашли_лента_столько_же(doc):
+    """Ровно то, что проверяет критерий приёмки: обращения к ленте не растут.
+
+    Имена второй волны лента и так выбирает до потолка из собственной выдачи
+    — так было и в замере, где ей досталось восемь имён. Событийный обход
+    меняет, КАКИЕ имена уйдут в ленту, но не сколько.
+    """
+    class Венчурная(Recorder):
+        """Лента, которая сама приносит достаточно венчурных заголовков."""
+
+        def search(self, term, limit=20):
+            self.queries.append(term)
+            return [self.doc(f"Firm{i} raises a round", url=f"https://g.test/{i}")
+                    for i in range(stage2.WAVE2_GNEWS + 2)]
+
+    def обращений(события):
+        лента = Венчурная(doc, "gnews")
+        src = {"gnews": лента, "press": Пресса(doc, события=события)}
+        stage2.harvest(src, ["stablecoins"], 2025, topic="fintech")
+        return len(лента.queries)
+
+    много = [doc(f"Company{i} raises $10M", url=f"https://press.test/e{i}") for i in range(30)]
+    assert обращений(много) == обращений(много[:1]) == обращений([])
+
+
+def test_компании_из_событий_уходят_во_вторую_волну(doc, monkeypatch):
+    """Событийные заголовки — самый богатый источник имён для второй волны."""
+    monkeypatch.setattr(stage2, "WAVE2", {"press": 5})
+    пресса = Пресса(doc, события=[doc("Credora raises $8.5M for onchain ratings",
+                                      url="https://press.test/credora")])
+
+    stage2.harvest({"press": пресса}, ["термин"], 2025, topic="fintech")
+
+    assert "Credora" in пресса.фразы
+
+
+def test_коннектор_без_событийного_обхода_сбор_не_ломает(doc):
+    """Реестр источников пропускает недоступные коннекторы — сбор обязан жить."""
+    class Старая(Recorder):
+        pass
+
+    src = {"press": Старая(doc, "press")}
+    assert stage2.harvest(src, ["термин"], 2025, topic="fintech")
+
+
+def test_падение_событийного_обхода_не_роняет_запрос(doc):
+    class Злая(Пресса):
+        def events(self, topic, limit=0):
+            raise RuntimeError("площадки молчат")
+
+    src = {"press": Злая(doc)}
+    assert stage2.harvest(src, ["термин"], 2025, topic="fintech")
+
+
+def test_бюджет_событий_соблюдается(doc, monkeypatch):
+    """Без потолка обход вытеснил бы из пула патенты, репозитории и русские страницы."""
+    monkeypatch.setattr(stage2, "PRESS_EVENT_DOCS", 3)
+    пресса = Пресса(doc, события=[doc(f"Company {i} raises money", url=f"https://press.test/e{i}")
+                                  for i in range(20)])
+
+    stage2.harvest({"press": пресса}, ["термин"], 2025, topic="fintech")
+
+    assert пресса.события_лимит == 3
+
+
+def test_вторая_волна_отдаёт_прессе_только_самые_редкие_имена(doc, monkeypatch):
+    """Имя стоит прессе запроса к КАЖДОЙ площадке, а их полтора десятка.
+
+    Ограничение не денежное, а по нагрузке на чужие редакции: восемь имён
+    стоили бы больше сотни обращений сверх тематического поиска и событийного
+    обхода, и мы упёрлись бы в их собственные ограничители.
+    """
+    monkeypatch.setattr(stage2, "WAVE2", {"press": 5})
+    monkeypatch.setattr(stage2, "WAVE2_PRESS", 2)
+
+    class Много(Пресса):
+        def search(self, term, limit=20):
+            self.фразы.append(term)
+            if term != "термин":
+                return []
+            return [self.doc(f"Firm{i} raises a round", url=f"https://press.test/{i}")
+                    for i in range(6)]
+
+    пресса = Много(doc)
+    stage2.harvest({"press": пресса}, ["термин"], 2025, topic="fintech")
+
+    имена = [q for q in пресса.фразы if q != "термин"]
+    assert len(имена) == 2
+
+
+def test_событийному_обходу_отдают_поисковые_фразы(doc):
+    """По ним он строит собственный словарь области — см. `area_anchors`."""
+    пресса = Пресса(doc)
+    stage2.harvest({"press": пресса}, ["stablecoin rails"], 2025, topic="fintech",
+                   terms_wide=["stablecoin rails", "tokenized deposits"])
+    assert пресса.фразы_обхода == ["stablecoin rails", "tokenized deposits"]
