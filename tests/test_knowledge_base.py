@@ -354,14 +354,24 @@ def test_источник_методологов_идёт_в_подтвержд�
 
 @pytest.mark.parametrize("url,kind,trust", [
     ("https://arxiv.org/abs/2501.01234", "препринт", 1),
+    ("https://ijiemjournal.uns.ac.rs/index.php/ijiem/article/view/1721", "публикация", 1),
     ("https://www.prnewswire.com/news-releases/x.html", "блог/пресс-релиз", 3),
+    ("https://www.stocktitan.net/news/CEVA/x.html", "блог/пресс-релиз", 3),
     ("https://github.com/acme/tool", "код", 3),
     ("https://www.cnews.ru/news/top/2026-05-01_x", "новость", 2),
-    ("https://unknown-startup.io/post", "новость", 3),
+    ("https://www.allaboutcircuits.com/news/x/", "новость", 2),
     ("https://blog.acme.io/post", "блог/пресс-релиз", 3),
 ])
 def test_тип_и_доверие_источника_методологов_по_домену(url, kind, trust):
+    """Ссылку выбрали методологи заказчика: незнакомое издание — уровень 2, а не 3."""
     assert knowledge._classify_reference(url, "заголовок") == (kind, trust)
+
+
+def test_страница_самого_вендора_среди_источников_методологов_уровня_3():
+    url = "https://www.nordicsemi.com/Nordic-news/2026/01/nRF54L-Series-SoC-with-NPU"
+    assert knowledge._classify_reference(url, "x", ["Nordic Semiconductor", "Ceva"]) == ("блог/пресс-релиз", 3)
+    assert knowledge._classify_reference(url, "x", ["Ceva"]) == ("новость", 2)
+    assert knowledge._classify_reference("https://sherpa.ai/ai-in-manufacturing/", "x", ["Sherpa.ai"]) == ("блог/пресс-релиз", 3)
 
 
 def test_язык_источника_методологов_по_домену_и_заголовку():

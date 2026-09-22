@@ -203,6 +203,7 @@ def passport(signal: dict) -> dict:
         "id": signal.get("id"),
         "area": signal.get("area"),
         "name": signal.get("name") or signal.get("name_ru"),
+        "companies": company_names(signal.get("companies")),
         "why": signal.get("why") or "",
         "stage": signal.get("stage_raw") or "",
         "trend": (signal.get("trend_raw") or "").split(" — ")[0].split(":")[0].strip(),
@@ -245,33 +246,48 @@ def search_terms(signal_id: str | None) -> dict[str, list[str]]:
 
 # Домены, у которых пресс-релиз — жанр по умолчанию: уровень доверия 3, тип «блог/пресс-релиз».
 _PRESS_RELEASE_HOSTS = ("prnewswire", "businesswire", "globenewswire", "newswire", "pulse2",
-                        "medium.com", "substack", "blog.", "linkedin.com", "x.com", "twitter.com")
-# Издания уровня доверия 2 — тот же список, что у Google News (`gnews.TRUSTED`).
-_TRUSTED_HOSTS = ("reuters", "bloomberg", "ft.com", "wsj", "techcrunch", "theverge", "wired",
-                  "technologyreview", "nature.com", "science.org", "spectrum.ieee", "theregister",
-                  "venturebeat", "siliconangle", "theinformation", "cnbc", "forbes", "economist",
-                  "kommersant", "vedomosti", "rbc.ru", "interfax", "tass", "cnews", "tadviser",
-                  "habr", "banki.ru", "frankmedia", "finextra", "fintechfutures", "coindesk",
-                  "theblock", "americanbanker", "axios", "eetimes", "therobotreport")
+                        "stocktitan", "accesswire", "openpr", "prweb", "medium.com", "substack",
+                        "blog.", "linkedin.com", "x.com", "twitter.com", "facebook.com",
+                        "youtube.com", "reddit.com")
 _DATE_IN_URL = re.compile(r"/(20\d\d)/(\d\d)/(\d\d)/")
 _REF_TIMEOUT_S = 8.0
 _REF_TTL_S = 24 * 3600
 
 
-def _classify_reference(url: str, title: str) -> tuple[str, int]:
-    """Тип и уровень доверия документа по домену — как у коннекторов новостей."""
+def _vendor_host(host: str, companies: list[str] | None) -> bool:
+    """Домен совпадает с названием одной из компаний сигнала — это сайт самого вендора."""
+    for firm in companies or []:
+        token = re.sub(r"[^a-z0-9]", "", str(firm).lower().split(" ")[0])
+        if len(token) >= 4 and token in host.replace("-", "").replace(".", ""):
+            return True
+    return False
+
+
+def _classify_reference(url: str, title: str, companies: list[str] | None = None) -> tuple[str, int]:
+    """Тип и уровень доверия источника разметки — по домену.
+
+    Уровень доверия 2 по умолчанию — не аванс, а следствие того, кто выбрал
+    ссылку: методологи заказчика приложили её к своему сигналу как основание,
+    то есть уже прочитали и сочли достаточной. ТЗ относит к доверенным
+    источникам «профессиональные отраслевые медиа» и «официальные сайты
+    компаний-разработчиков», а незнакомое издание в кэше конвейера получало
+    бы 3 только потому, что его нет в списке из полусотни известных. Ниже
+    двойки идут те, кого ТЗ называет прямо: рецензируемые публикации и
+    патенты — 1. Выше — те, кого ТЗ ограничивает: пресс-релизные ленты, блоги,
+    соцсети и страница самого вендора о своём продукте — 3 (такой документ
+    остаётся в выдаче, но единственным основанием быть не может).
+    """
     host = (urlsplit(url).hostname or "").lower()
     if "arxiv.org" in host:
         return PREPRINT, 1
-    if any(h in host for h in ("nature.com", "science.org", "doi.org", "acm.org", "ieee.org")):
+    if any(h in host for h in ("nature.com", "science.org", "doi.org", "acm.org", "ieee.org",
+                               "springer", "sciencedirect", "wiley", "mdpi", "uns.ac.rs")):
         return PUBLICATION, 1
     if "github.com" in host:
         return CODE, 3
-    if any(h in host for h in _PRESS_RELEASE_HOSTS):
+    if any(h in host for h in _PRESS_RELEASE_HOSTS) or _vendor_host(host, companies):
         return BLOG, 3
-    if any(h in host for h in _TRUSTED_HOSTS):
-        return NEWS, 2
-    return NEWS, 3
+    return NEWS, 2
 
 
 def _language(url: str, title: str) -> str:
@@ -350,7 +366,7 @@ def reference_docs(signal: dict, limit: int = 3, check=None) -> list[SourceDoc]:
             alive = False
         if not alive:
             continue
-        kind, trust = _classify_reference(url, title)
+        kind, trust = _classify_reference(url, title, company_names(signal.get("companies")))
         m = _DATE_IN_URL.search(url)
         published = f"{m.group(1)}-{m.group(2)}-{m.group(3)}" if m else None
         host = (urlsplit(url).hostname or "").lower().removeprefix("www.")
