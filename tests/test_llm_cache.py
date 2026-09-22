@@ -464,3 +464,16 @@ def test_extract_technologies_merges_same_name(monkeypatch):
     assert [c["name_en"] for c in found] == ["co packaged optics"]
     assert found[0]["docs"] == list(range(0, 40))
     assert found[0]["aliases"] == ["CPO"] and found[0]["companies"] == ["Ayar Labs"]
+
+
+def test_широкие_стартовые_фразы_направления_идут_в_широкий_список():
+    """`SEED_TERMS_WIDE` — направление поиска, а не его результат: фразы
+    попадают только в широкий список (бесплатные индексы), стоят перед хвостом
+    фраз модели и не меняют узкий список `terms_en`."""
+    from ws.llm import SEED_TERMS_WIDE, WIDE_TERMS, _key
+    assert set(SEED_TERMS_WIDE) == set(SEED_TERMS), "у каждой из шести областей есть широкие фразы"
+    for area, phrases in SEED_TERMS_WIDE.items():
+        assert 20 <= len(phrases) <= 40, area
+        assert len({_key(p) for p in phrases}) == len(phrases), f"{area}: дубли"
+        assert all(2 <= len(p.split()) <= 6 for p in phrases), f"{area}: фраза не 2–6 слов"
+    assert WIDE_TERMS >= 80, "широкие фразы должны помещаться в список вместе с фразами модели"

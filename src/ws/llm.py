@@ -938,6 +938,89 @@ SEED_TERMS: dict[str, list[str]] = {
         "AI underwriting for SME credit", "agent to agent payment protocol",
     ],
 }
+# Широкие стартовые фразы шести направлений — второй ярус подсказки. Они не
+# проверяются по индексам и не идут в платные источники: место им в широком
+# списке (`terms_wide`), которым спрашиваются только бесплатные индексы и
+# ленты, — ровно как у фраз, которые модель придумывает на лету. Смысл тот
+# же, что у `SEED_TERMS`: направление поиска, а не его результат. Замер
+# 22.09.2026 (Edge, слепок пула из 804 документов): фразы модели описывали
+# направление рубриками уровня «edge device management platform», и в пуле
+# не было ни одного документа о спекулятивном декодировании, событийных
+# камерах или NPU в микроконтроллерах — темах, о которых пишут препринты и
+# стартапы 2025–2026 годов. Списки составлены по механизмам, а не по
+# рубрикам; в выдачу любая из этих тем попадает только если её нашли в
+# документах, назвали при извлечении и пропустили все правила.
+SEED_TERMS_WIDE: dict[str, list[str]] = {
+    "Edge": [
+        "speculative decoding on device", "small language model on device runtime",
+        "event-based vision sensor", "neuromorphic edge processor", "in-sensor computing",
+        "analog in-memory computing chip", "NPU in microcontroller", "compute-in-memory SRAM macro",
+        "hybrid edge cloud inference routing", "LoRA adapter on-device personalization",
+        "on-device AI agent workflow", "edge AI workload orchestration", "confidential edge enclave",
+        "photonic inference chip", "orbital edge computing", "quantum-inspired model compression",
+        "edge federated fine-tuning", "KV cache compression edge inference", "mixture of experts on device",
+        "spiking neural network chip", "always-on low power vision chip", "4-bit quantization edge model",
+        "on-device speech language model", "edge AI compiler", "energy harvesting sensor node",
+        "6G edge intelligence", "edge inference caching", "RISC-V vector AI extension",
+    ],
+    "Защита ИИ": [
+        "prompt injection detection", "indirect prompt injection defence", "MCP server security",
+        "AI agent identity and access", "agent authorization protocol", "LLM firewall gateway",
+        "guardrail model for LLM", "AI red teaming automation", "jailbreak detection classifier",
+        "model watermarking text", "AI-generated content provenance", "machine unlearning method",
+        "backdoor detection in models", "training data poisoning detection", "model extraction defence",
+        "membership inference defence", "differential privacy fine-tuning", "differentially private synthetic data",
+        "confidential inference enclave", "TEE for LLM inference", "chain-of-thought monitoring",
+        "interpretability-based safety", "agent memory poisoning", "RAG poisoning defence",
+        "AI supply chain SBOM", "model signing and provenance", "AI governance automation",
+        "AI compliance as code", "deepfake detection audio video", "adversarial robustness certification",
+    ],
+    "Индустриальный ИИ": [
+        "industrial foundation model", "time series foundation model", "vision foundation model for inspection",
+        "physics informed neural surrogate", "AI process control loop", "autonomous welding adaptive control",
+        "robotic geology exploration", "AI virtual power plant", "predictive thermal management data center",
+        "agentic procurement automation", "LLM code generation for PLC", "agent-based documentation generation",
+        "digital twin closed loop", "few shot visual anomaly detection", "acoustic anomaly detection",
+        "reinforcement learning scheduling factory", "generative design manufacturing", "AI copilot for operators",
+        "industrial LLM agent", "edge AI quality inspection", "synthetic data for defect detection",
+        "AI energy optimization plant", "multimodal maintenance assistant", "autonomous lab experimentation",
+        "self-driving laboratory", "AI for materials discovery", "industrial humanoid deployment",
+        "warehouse autonomous mobile robots", "AI-driven supply chain planning",
+    ],
+    "Инфраструктура ИИ": [
+        "co-packaged optics", "optical circuit switching", "KV cache tiering", "KV cache offloading",
+        "speculative decoding serving", "disaggregated prefill decode", "CXL memory pooling",
+        "3D stacked memory", "wafer-scale integration", "wafer-scale chip", "chiplet interconnect",
+        "photonic interconnect", "neuromorphic chip", "AI compiler stack", "inference scheduler",
+        "GPU disaggregation", "liquid cooling rack", "immersion cooling data center",
+        "small modular reactor data center", "orbital data center", "superconducting computing",
+        "sovereign AI cloud", "sparse mixture of experts training", "FP4 training", "low-precision training",
+        "distributed training over WAN", "AI datacenter power capping", "in-network aggregation",
+        "RDMA over converged ethernet AI", "test-time compute scaling",
+    ],
+    "Роботы": [
+        "vision language action model", "robot foundation model", "humanoid whole body control",
+        "dexterous manipulation learning", "tactile sensing skin", "teleoperation data collection",
+        "egocentric video for robot learning", "sim to real transfer", "simulation-first robot learning",
+        "world model for robots", "robot app store", "robot skills marketplace", "quadruped inspection robot",
+        "swarm robotics", "autonomous underwater vehicle", "soft robotics actuator", "electrohydraulic actuator",
+        "biohybrid actuator", "artificial muscle", "self-healing material robot", "magnetic microrobot",
+        "surgical microrobotics", "robot insurance", "robot safety certification", "physical AI security",
+        "robot fleet orchestration", "mobile manipulation warehouse", "legged robot locomotion learning",
+        "robot learning from human video", "cross-embodiment policy",
+    ],
+    "Финтех": [
+        "agentic payments", "agent payment protocol", "HTTP 402 payments", "machine to machine payments",
+        "know your agent", "agent identity verification", "AI agent liability insurance",
+        "stablecoin settlement", "stablecoin in local currency", "tokenized deposits", "deposit token",
+        "purpose-bound money", "programmable money", "tokenized money market fund", "tokenized treasuries",
+        "onchain credit scoring", "zero-knowledge KYC", "privacy-preserving KYC", "federated learning AML",
+        "post-quantum cryptography banking", "voice AI agent banking", "browser-native AI agent",
+        "AI-native core banking", "LLM trading benchmark", "AI trading agents evaluation",
+        "onboarding fraud protection", "deepfake KYC attack", "real-time payment fraud model",
+        "embedded lending", "open finance API",
+    ],
+}
 # Русские формулировки тех же фраз. Зачем они здесь: Яндекс.Поиск и русские
 # RSS-ленты (CNews, TAdviser, Хабр, vc.ru) стоят в сборе с самого начала, но
 # спрашивали мы их английскими фразами — а русский индекс по «co-packaged
@@ -1048,7 +1131,7 @@ MAX_TERMS = 20
 # Проверку по индексам широкие фразы не проходят намеренно: проверка стоит по
 # запросу на фразу, а неподтверждённая фраза в бесплатном индексе стоит ровно
 # один такой же запрос и просто ничего не находит. Платить дважды не за что.
-WIDE_TERMS = int(os.getenv("WS_WIDE_TERMS") or 60)
+WIDE_TERMS = int(os.getenv("WS_WIDE_TERMS") or 90)
 # Сколько дополнительных заходов к модели делаем за фразами. Один заход даёт
 # ~24 фразы; два доводят список до шести десятков. Четыре захода дают 75–98
 # фраз, но отдача уже мала: частичный замер 21.09.2026 (финтех, роботы) дал
@@ -2216,7 +2299,11 @@ infrastructure, market, industry, innovation, trends, management, tools);
         # идут пресс-формулировки, и только потом хвост тематических фраз:
         # потолок списка прежний, поэтому при обрезке по WIDE_TERMS место
         # достаётся тем фразам, которых в списке раньше не было вовсе.
-        data["terms_wide"] = _unique(chosen + press + wide)[:WIDE_TERMS]
+        # Широкие стартовые фразы направления (`SEED_TERMS_WIDE`) стоят за
+        # пресс-формулировками и перед хвостом фраз, придуманных на лету: они
+        # известны заранее и при обрезке по WIDE_TERMS проигрывать место не должны.
+        seeds_wide = list(SEED_TERMS_WIDE.get(data["area"], []))
+        data["terms_wide"] = _unique(chosen + press + seeds_wide + wide)[:WIDE_TERMS]
         data["terms_press"] = [t for t in press if _key(t) in {_key(w) for w in data["terms_wide"]}]
 
         # Русские формулировки. Отдельным полем, а не внутри terms_en:

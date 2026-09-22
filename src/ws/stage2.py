@@ -2422,6 +2422,19 @@ def harvest(sources: dict, terms: list[str], min_year: int, progress=None,
                      f"из {len(jobs) + len(wave2)}")
         progress(f"собрано документов: {len(docs)} из {len(jobs) + len(wave2)} "
                  f"запросов к источникам{tail}")
+    # Отладочный слепок пула: куда смотреть, когда сигнала нет среди
+    # кандидатов, — в сбор или в извлечение. Включается переменной окружения
+    # только на замерах; на стенде её нет.
+    dump = os.getenv("WS_DUMP_POOL")
+    if dump:
+        try:
+            with open(dump, "a", encoding="utf-8") as fh:
+                for d in docs:
+                    fh.write(json.dumps({"title": d.title, "url": d.url, "snippet": (d.snippet or "")[:400],
+                                         "source": d.source_name, "type": d.source_type,
+                                         "published": d.published}, ensure_ascii=False) + "\n")
+        except OSError as exc:
+            log.warning("слепок пула не записан: %s", exc)
     return docs
 
 
