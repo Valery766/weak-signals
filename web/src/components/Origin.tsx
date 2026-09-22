@@ -143,7 +143,8 @@ export function KnowledgeBlock({
 export function knowledgeSummary(kb?: KnowledgeStats): string {
   if (!kb || !kb.signals) return '';
   const confirmed = kb.confirmed ?? (kb.in_top ?? 0) + (kb.below_top ?? 0);
-  return `подтверждено ${confirmed} из ${kb.signals} сигналов методологов по теме «${kb.area ?? '—'}»`;
+  const lost = kb.lost?.length ? `; не дошли ни до выдачи, ни до исключённых: ${kb.lost.join(', ')}` : '';
+  return `подтверждено ${confirmed} из ${kb.signals} сигналов методологов по теме «${kb.area ?? '—'}»${lost}`;
 }
 
 /**

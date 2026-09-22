@@ -4903,7 +4903,7 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
                 # «не технология» и «общее понятие» для неё не вердикт.
                 if c["name_en"] in kb_offtopic:
                     noise.append({"name_en": c["name_en"], "name_ru": c.get("name_ru") or c["name_en"],
-                                  "probability": 0.0, "score": 0, "knowledge_base": True,
+                                  "probability": 0.0, "score": 0, "knowledge_base": c["knowledge_base"],
                                   "exclusion_reason": KB_OFFTOPIC_REASON.format(area=q.get("area"))})
                 else:
                     kept.append(c)
@@ -4928,7 +4928,7 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
             if c["name_en"] in kb_offtopic:
                 kb_fresh.remove(c)
                 noise.append({"name_en": c["name_en"], "name_ru": c["name_ru"],
-                              "probability": 0.0, "score": 0, "knowledge_base": True,
+                              "probability": 0.0, "score": 0, "knowledge_base": c["knowledge_base"],
                               "exclusion_reason": KB_OFFTOPIC_REASON.format(area=q.get("area"))})
         llm.calls.append(CallLog(step="фильтр «технология или нет»", model=llm.model_name,
                                  tokens_in=clf.tokens, tokens_out=0, latency_ms=0))
@@ -5391,6 +5391,17 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
         })
         say(f"База знаний: подтверждено живым поиском {kb_stats['confirmed']} из "
             f"{kb_stats['signals']} (в ТОП {kb_stats['in_top']}, ниже ТОП {kb_stats['below_top']})")
+        # Тождество: каждый сигнал темы либо в ТОП, либо ниже ТОП, либо исключён
+        # с причиной. Замер 22.09.2026 нашёл сигнал, не попавший никуда (его
+        # срезал потолок кандидатов строкой без паспорта); молчать о таком
+        # нельзя — пропавшие названы в ответе и в прогрессе.
+        учтены = {(r.get("knowledge_base") or {}).get("id")
+                  for r in top_rows + also_rows + excluded if isinstance(r.get("knowledge_base"), dict)}
+        потеряны = [c["name_en"] for c in kb_all if c["knowledge_base"].get("id") not in учтены]
+        if потеряны:
+            kb_stats["lost"] = потеряны
+            log.warning("база знаний: сигналы не дошли ни до выдачи, ни до исключённых — %s", потеряны)
+            say(f"База знаний: пропали из выдачи без причины {len(потеряны)} — " + ", ".join(потеряны))
     # Какие источники дали документы этой выдаче. Считаем по объединению пула
     # сбора и подтверждений всех показанных позиций, а не по одному пулу:
     # аналитические отчёты стоят в `EVIDENCE`, но не в `HARVEST`, то есть абзац

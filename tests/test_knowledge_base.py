@@ -313,12 +313,34 @@ def test_находку_поиска_с_паспортом_базы_не_реж�
 
     kb = res["stats"]["knowledge_base"]
     assert kb["in_top"] + kb["below_top"] + kb["not_confirmed"] == kb["signals"] == 17
+    assert "lost" not in kb
     строки = {r["name_en"]: r for r in res["trends"] + res["also_included"] + res["excluded"]}
     assert слабая in строки and строки[слабая].get("knowledge_base")
     assert "потолку" not in (строки[слабая].get("exclusion_reason") or "")
     assert any("сверх бюджета" in s for s in лог)
     # Сам потолок при этом работает: часть сильных кандидатов срезана поимённо.
     assert any("потолку" in (e.get("exclusion_reason") or "") for e in res["excluded"])
+
+
+def test_пропавший_сигнал_базы_назван_в_счётчиках_а_не_потерян_молча(monkeypatch):
+    """Если сигнал темы не дошёл ни до выдачи, ни до исключённых — он назван поимённо.
+
+    Дефекта, который терял сигнал, больше нет; потерю имитируем: сопоставление с
+    находками поиска «забывает» один свежий сигнал. Счётчики обязаны это показать.
+    """
+    настоящий = knowledge.match
+
+    def дырявый(cands, kb):
+        fresh, matched = настоящий(cands, kb)
+        return fresh[:-1], matched
+
+    monkeypatch.setattr(stage2.knowledge, "match", дырявый)
+    res, лог, сигналы = прогон_с_базой(monkeypatch, подтверждённые=3)
+    kb = res["stats"]["knowledge_base"]
+    assert kb["signals"] == 17
+    assert kb["in_top"] + kb["below_top"] + kb["not_confirmed"] == 16
+    assert kb["lost"] == [сигналы[-1]["name_en"]]
+    assert any("пропали из выдачи без причины 1" in s for s in лог)
 
 
 # --------------------------------------------------------------------------
