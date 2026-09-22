@@ -41,6 +41,7 @@ from __future__ import annotations
 import base64
 import logging
 import os
+import re
 import threading
 import time
 import xml.etree.ElementTree as ET
@@ -151,6 +152,22 @@ DOMAIN_RULES: tuple[tuple[tuple[str, ...], int, str], ...] = (
 )
 # Незнакомый домен: осторожная оценка, а не «новость».
 DEFAULT_TRUST, DEFAULT_TYPE = 3, BLOG
+
+
+
+# Служебные страницы самого поисковика: «Картинки по запросу …», выдача,
+# видео, карты. Индекс отдаёт их как обычные результаты, а в таблице
+# источников у позиции они выглядят подтверждением с датой и доверием —
+# проверка «как жюри» 22.09.2026 нашла такую ссылку у позиции ТОП. Это не
+# документы: ни автора, ни текста, ни даты публикации.
+_JUNK_PAGE = re.compile(
+    r"^https?://(?:[a-z0-9.-]*\.)?(?:yandex\.[a-z]+|ya\.ru|google\.[a-z.]+|bing\.com|duckduckgo\.com)"
+    r"/(?:images|search|video|maps|pogoda|market|q|shopping)(?:[/?#]|$)", re.I)
+
+
+def junk_page(url: str) -> bool:
+    """Страница выдачи, картинок, видео или карт поисковика — не документ."""
+    return bool(_JUNK_PAGE.match(str(url or "")))
 
 
 def domain_profile(domain: str) -> tuple[int, str]:
@@ -396,7 +413,7 @@ class YandexSearch:
         docs: list[SourceDoc] = []
         seen: set[str] = set()
         for it in self._fetch(term):
-            if it["url"] in seen:
+            if it["url"] in seen or junk_page(it["url"]):
                 continue
             seen.add(it["url"])
             trust, kind = domain_profile(it["domain"])

@@ -5211,6 +5211,11 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
                 probability_kind = "вне обучающей выборки (out-of-fold)"
         n_signal += pred.label
         ed = evidence.get(name, [])
+        # Абзац отчёта, совпавший лишь по словам направления, — не подтверждение
+        # позиции: в таблице источников он стоял с доверием 1 под технологией,
+        # которую не называет (проверка «как жюри» 22.09.2026: AI Index под
+        # микрофлюидным чипом, ENISA под катодом NMC). Не считаем и не показываем.
+        ed = [d for d in ed if not (d.source_type == REPORT and not report_confirms(name, d))]
         stats_name = name_stats.get(name, {})
         kb_pass = c.get("knowledge_base")
         reason = exclusion_reason(name, pred, feats, ed, name_stats=stats_name, today=today,

@@ -426,7 +426,7 @@ def test_окно_показывает_отказ_прогона(monkeypatch, tm
     row = window.snapshot()["gnews"]
     assert row["обращений"] == health.FAIL_THRESHOLD
     assert row["доступен"] is False
-    assert any("Google News недоступен" in w for w in window.warnings())
+    assert any("Google News — нет доступа" in w for w in window.warnings())
 
 
 def test_окно_молчит_про_источники_из_кэша(monkeypatch, tmp_path):

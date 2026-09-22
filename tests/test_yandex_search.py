@@ -387,3 +387,18 @@ def test_registry_knows_the_source_under_the_yandex_key():
     src = sources["yandex"]
     assert src.name == "Яндекс.Поиск"
     assert hasattr(src, "search") and hasattr(src, "year_counts")
+
+
+@pytest.mark.parametrize("url, junk", [
+    ("https://yandex.ru/images/search?text=microfluidic+chip", True),
+    ("https://yandex.ru/search/?text=chip", True),
+    ("https://yandex.ru/video/preview/123", True),
+    ("https://www.google.com/search?q=chip", True),
+    ("https://yandex.ru/company/press_center/news/2026", False),
+    ("https://habr.com/ru/articles/123/", False),
+    ("", False),
+])
+def test_служебные_страницы_поисковика_не_документы(url, junk):
+    """«Картинки по запросу …» и выдача поисковика — не подтверждение позиции."""
+    from ws.sources.yandex_search import junk_page
+    assert junk_page(url) is junk

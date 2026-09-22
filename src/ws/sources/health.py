@@ -319,7 +319,7 @@ class Window:
         beaten: list[str] = []
         for row in self.snapshot().values():
             if not row["доступен"]:
-                beaten.append(f"{row['название']} не отвечал")
+                beaten.append(f"{row['название']} — нет ответа")
             elif row["отказов"] and row["отказов"] >= row["обращений"]:
                 beaten.append(f"{row['название']}: отказов {row['отказов']} "
                               f"из {row['обращений']}")
@@ -358,7 +358,7 @@ class Window:
         beaten: list[str] = []
         for row in self.snapshot().values():
             if not row["доступен"]:
-                beaten.append(f"{row['название']} не отвечал")
+                beaten.append(f"{row['название']} — нет ответа")
             elif row["отказов"]:
                 beaten.append(f"{row['название']}: отказов {row['отказов']} "
                               f"из {row['обращений']}")
@@ -374,10 +374,10 @@ class Window:
         out: list[str] = []
         for row in self.snapshot().values():
             if not row["доступен"]:
-                out.append(f"{row['название']} недоступен: "
+                out.append(f"{row['название']} — нет доступа: "
                            f"{row.get('причина') or 'источник не отвечает'}")
             elif row["доля_отказов"] > 0.2:
-                out.append(f"{row['название']} отвечал через раз: отказов "
+                out.append(f"{row['название']} — ответы через раз: отказов "
                            f"{row['отказов']} из {row['обращений']} обращений")
             if row.get("ответов_из_старого_кэша"):
                 # Просроченный кэш отдаётся по двум разным причинам, и жюри
