@@ -384,3 +384,19 @@ def test_адрес_сервиса_совпадает_с_доменом_стен
     assert host, "в config.ts не задан адрес сервиса"
     caddy = read(ROOT / "deploy" / "Caddyfile")
     assert host.group(1) in caddy, f"{host.group(1)} не совпадает с доменом из deploy/Caddyfile"
+
+
+def test_модель_карточек_одна_и_та_же_на_странице_поиска_и_в_отчёте(report: str):
+    """«Модель карточек» берётся из лога вызовов в обоих местах, а не из `result.model`.
+
+    До 22.09.2026 отчёт уже показывал модель, писавшую карточки (Qwen по логу),
+    а плашка на странице поиска — базовую модель сервиса (YandexGPT): одна и та
+    же выдача называла две разные модели карточек.
+    """
+    search = read(WEB / "pages" / "SearchPage.tsx")
+    helper = read(WEB / "components" / "ScoreMethod.tsx")
+    assert "export function cardModelOf(" in helper
+    assert "startsWith('карточк')" in helper, "модель карточек — та, чьи шаги начинаются с «карточк»"
+    assert "cardModelOf(result.model_log, result.model)" in report
+    assert "model={cardModelOf(result.model_log, result.model)}" in search
+    assert "model={result.model}" not in search

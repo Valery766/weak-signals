@@ -349,6 +349,19 @@ export function modelsUsed(log?: ModelLogEntry[]): ModelUse[] {
   return [...byModel.values()].sort((a, b) => b.calls - a.calls || a.model.localeCompare(b.model, 'ru'));
 }
 
+/**
+ * Модель, которая писала карточки, — по логу вызовов, а не по `result.model`:
+ * то базовая модель сервиса (разбор запроса, извлечение), и до 22.09.2026 и
+ * страница поиска, и отчёт называли её моделью карточек. Без лога — что дали.
+ */
+export function cardModelOf(log?: ModelLogEntry[], fallback?: string): string {
+  return (
+    modelsUsed(log).find((m) => m.steps.some((s) => s.startsWith('карточк')))?.model ??
+    fallback ??
+    'не указана'
+  );
+}
+
 function documentsByTrust(trends: Trend[], level: number): number {
   let n = 0;
   for (const t of trends) for (const d of t.documents ?? []) if (d.trust_level === level) n++;

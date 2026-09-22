@@ -10,7 +10,7 @@ import { KB_NOTE, KnowledgeBlock, OriginBadge, knowledgeSummary } from '../compo
 import { Predictors } from '../components/Predictors';
 import { PrintFooter, PrintSheet } from '../components/PrintFooter';
 import { ReportTopTable } from '../components/ReportTopTable';
-import { modelsUsed, ScoreMethod } from '../components/ScoreMethod';
+import { modelsUsed, ScoreMethod, cardModelOf } from '../components/ScoreMethod';
 import { REPORT_SIGNATURE, SERVICE_HOST, SERVICE_URL, TEAM } from '../config';
 import { ruDateTime, ruNumber, seconds } from '../format';
 import { useJobContext } from '../JobContext';
@@ -146,10 +146,7 @@ export function ReportPage() {
   const when = reportDate(finishedAt, saved?.jobId === jobId ? saved.savedAt : null);
   const whenText = ruDateTime(when);
   const models = modelsUsed(result.model_log);
-  // Модель карточек — та, что писала карточки по логу вызовов; `result.model` —
-  // базовая модель сервиса, и до 22.09.2026 отчёт называл её моделью карточек.
-  const cardModel =
-    models.find((m) => m.steps.some((s) => s.startsWith('карточк')))?.model ?? result.model ?? 'не указана';
+  const cardModel = cardModelOf(result.model_log, result.model);
 
   // Тело документа отдельно от обёртки: при печати оно лежит внутри листа
   // с повторяющимся колонтитулом (см. PrintSheet), на экране — просто блоки.

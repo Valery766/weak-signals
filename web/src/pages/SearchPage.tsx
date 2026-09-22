@@ -5,6 +5,7 @@ import type { JobSummary } from '../types';
 import { AlsoIncludedSection } from '../components/AlsoIncluded';
 import { ExcludedSection } from '../components/ExcludedSection';
 import { ModelBar } from '../components/ModelBar';
+import { cardModelOf } from '../components/ScoreMethod';
 import { KnowledgeToggle, useKnowledgeFlag } from '../components/Origin';
 import { Progress } from '../components/Progress';
 import { SourceNotice } from '../components/SourceNotice';
@@ -167,7 +168,7 @@ export function SearchPage() {
 
           <StatsBar stats={result.stats} />
           <SourceNotice stats={result.stats} />
-          <ModelBar model={result.model} log={result.model_log} classifier={result.stats?.classifier} />
+          <ModelBar model={cardModelOf(result.model_log, result.model)} log={result.model_log} classifier={result.stats?.classifier} />
 
           {result.parsed?.terms_en && result.parsed.terms_en.length > 0 && (
             <p className="muted" style={{ fontSize: 13, marginTop: 10 }}>
