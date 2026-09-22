@@ -245,7 +245,9 @@ EVIDENCE_NAME_ONLY = ("openalex", "arxiv")
 # Кому в широком режиме (`search_evidence(wide=True)`, сигналы базы знаний) достаются
 # все формулировки прессы: быстрые и дешёвые новостные индексы. TechCrunch с его
 # общим шагом 0,35 с и патенты EPO получают название и одну фразу.
-WIDE_FULL = ("gnews", "news", "yandex")
+WIDE_FULL = ("news", "yandex")
+# Ключ бюджета ленты Google News в контексте прогона (`sources/gnews.BUDGET_KEY`).
+GNEWS_BUDGET_KEY = "gnews"
 
 # --- бюджеты времени -------------------------------------------------------
 # Ответ жюри обязан быть ограничен сверху. Два потолка, оба мягкие: по их
@@ -2464,7 +2466,10 @@ def search_evidence(sources: dict, name: str, limit: int = 4,
 
     jobs = [(k, q, False) for k in EVIDENCE if k in sources for q in dict.fromkeys(terms_for(k))]
     jobs += [(k, q, False) for k in HARVEST_RU if k in sources for q in dict.fromkeys(russian)]
-    jobs += [(k, q, True) for k in NEWSY if k in sources for q in dict.fromkeys(firms)]
+    # Компании в широком режиме не идут в ленту Google News: её обращения — самый
+    # дефицитный ресурс запроса, и на них стоит резерв (`KB_GNEWS_RESERVE`).
+    firm_sources = tuple(k for k in NEWSY if not (wide and k == "gnews"))
+    jobs += [(k, q, True) for k in firm_sources if k in sources for q in dict.fromkeys(firms)]
     seen: set[str] = set()
     found: list[SourceDoc] = []
     own = None if pool is not None else ThreadPoolExecutor(max_workers=min(len(jobs), 8) or 1)
@@ -4652,6 +4657,14 @@ def _kb_order(row: dict) -> int:
 # широкий, а единичные вердикты — ошибка классификатора: ложных «не по
 # направлению» у него около трети (замер 21.09.2026, 80 снятых из 243).
 KB_NARROW_SHARE = 0.5
+# Сколько обращений к Google News отложить под подтверждения сигналов базы знаний.
+# Потолок ленты на запрос маленький (`sources/gnews.MAX_REQUESTS` = 30) и
+# выбирается сбором и второй волной раньше, чем очередь доходит до
+# подтверждений: в замере 22.09.2026 широкий поиск сигналов базы знаний до
+# ленты не доходил ни разу и брал просроченный кэш. Резерв ставится, когда у
+# запроса есть сигналы базы знаний, и снимается перед шагом подтверждений;
+# сигналы базы знаний идут в этом шаге первыми.
+KB_GNEWS_RESERVE = int(os.getenv("WS_GNEWS_KB_RESERVE") or 8)
 KB_UNCONFIRMED = ("сигнал из базы знаний методологов не подтверждён живым поиском — ")
 KB_OFFTOPIC_REASON = ("сигнал из базы знаний методологов по теме «{area}», но к более узкому "
                       "направлению запроса не относится")
@@ -4840,6 +4853,7 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
     if kb_all:
         say(f"База знаний методологов, тема «{q.get('area')}»: сигналов {len(kb_all)}, "
             f"из них живой поиск уже нашёл сам {kb_matched}; остальные проверяю живым поиском")
+        runctx.reserve(GNEWS_BUDGET_KEY, KB_GNEWS_RESERVE)
 
     # Второй фильтр — «технология или нет»: извлечение иногда пропускает
     # области («generative AI», «embedded finance») и общие понятия; они
@@ -4969,6 +4983,9 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
             kb_feats[c["name_en"]] = ready
 
     say("Собираю подтверждения и считаю признаки")
+    # Резерв ленты под сигналы базы знаний снимается здесь: подтверждения —
+    # тот шаг, ради которого он отложен, и сигналы базы идут в нём первыми.
+    runctx.reserve(GNEWS_BUDGET_KEY, 0)
     names = [c["name_en"] for c in cands]
     ev_done = 0
     ev_lock = threading.Lock()
@@ -5020,8 +5037,11 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
     try:
         with ThreadPoolExecutor(max_workers=1) as bg:
             def all_evidence():
+                # Сигналы базы знаний — первыми: под них отложен резерв ленты.
+                очередь = ([c for c in cands if c.get("knowledge_base")]
+                           + [c for c in cands if not c.get("knowledge_base")])
                 with ThreadPoolExecutor(max_workers=4) as pool:
-                    return dict(pool.map(runctx.bind(ev), cands))
+                    return dict(pool.map(runctx.bind(ev), очередь))
 
             # Оба пула привязаны к прогону: иначе подтверждения (это больше
             # половины обращений к источникам за запрос) списывались бы с

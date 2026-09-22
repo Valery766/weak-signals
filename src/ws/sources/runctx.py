@@ -68,7 +68,7 @@ class Run:
     сами источники (у каждого своя цена вызова и свой смысл окна).
     """
 
-    __slots__ = ("name", "started", "_lock", "_spent", "_opened")
+    __slots__ = ("name", "started", "_lock", "_spent", "_opened", "_reserved")
 
     def __init__(self, name: str = "") -> None:
         self.name = name
@@ -78,6 +78,10 @@ class Run:
         # Какие бюджеты этот прогон уже открывал: по ним видно, что пришёл
         # СЛЕДУЮЩИЙ запрос того же потока (см. `reset`).
         self._opened: set[str] = set()
+        # Сколько обращений источника отложено под поздний шаг прогона: ранние
+        # шаги (сбор, вторая волна) не вправе выбрать потолок целиком, если
+        # позже он ещё понадобится (см. `reserve`).
+        self._reserved: dict[str, int] = {}
 
     def spent(self, key: str) -> int:
         with self._lock:
@@ -267,6 +271,29 @@ def reset(key: str, cap: int, window_s: float | None = None, name: str = "") -> 
         b.granted = max(b.granted, b.spent) + max(int(cap), 0)
         b.logged = False
     return run
+
+
+def reserve(key: str, cost: int) -> None:
+    """Отложить часть потолка источника под поздний шаг ЭТОГО прогона.
+
+    Пока резерв стоит, `take` считает потолок прогона на `cost` меньше; шаг,
+    ради которого резерв сделан, снимает его (`reserve(key, 0)`) и получает
+    отложенное. Без прогона ничего не делает: офлайновым скриптам и тестам
+    резерв не нужен.
+    """
+    run = _CURRENT.get()
+    if run is not None:
+        with run._lock:
+            run._reserved[key] = max(int(cost), 0)
+
+
+def reserved(key: str) -> int:
+    """Сколько обращений источника отложено в текущем прогоне (0 без прогона)."""
+    run = _CURRENT.get()
+    if run is None:
+        return 0
+    with run._lock:
+        return run._reserved.get(key, 0)
 
 
 def take(key: str, cost: int, run_limit: int, cap: int,

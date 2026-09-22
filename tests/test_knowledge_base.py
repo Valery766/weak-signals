@@ -440,9 +440,12 @@ def test_широкий_поиск_ходит_по_фразам_прессы_к�
                                     "tokenized cash", "tokenized treasuries"],
                            companies=["Acme", "Beta", "Gamma", "Delta", "Epsilon"],
                            ru_terms=["токенизированные паи", "токенизированные фонды", "лишняя"], wide=True)
-    assert широкие["gnews"].queries == ["tokenized mmf", "tokenized money market", "tokenized mmf shares",
-                                        "tokenized fund", "tokenized cash", "tokenized treasuries",
-                                        "Acme", "Beta", "Gamma", "Delta"]
+    # Лента Google News — самый дефицитный ресурс запроса: сигналу базы знаний
+    # достаются название и одна формулировка прессы, компании в ленту не идут.
+    assert широкие["gnews"].queries == ["tokenized mmf", "tokenized money market"]
+    assert широкие["news"].queries[:6] == ["tokenized mmf", "tokenized money market", "tokenized mmf shares",
+                                           "tokenized fund", "tokenized cash", "tokenized treasuries"]
+    assert широкие["news"].queries[-4:] == ["Acme", "Beta", "Gamma", "Delta"]
     assert "токенизированные паи" in широкие["yandex"].queries
     assert "токенизированные фонды" in широкие["news"].queries and "лишняя" not in широкие["news"].queries
     assert широкие["techcrunch"].queries[:3] == ["tokenized mmf", "tokenized money market", "Acme"], \
@@ -478,3 +481,51 @@ def test_источники_методологов_первоисточники_
         первый = r["documents"][0]
         assert первый["extra"].get("reference") == "источник разметки методологов"
         assert первый["url"] == f"https://ref.example/{r['knowledge_base']['id']}"
+
+
+# --------------------------------------------------------------------------
+# 5. Резерв ленты Google News под сигналы базы знаний
+# --------------------------------------------------------------------------
+
+
+def test_резерв_ленты_отложен_под_подтверждения_и_снимается_перед_ними():
+    """Ранние шаги видят потолок ленты меньше на резерв; шаг подтверждений получает его целиком."""
+    from ws.sources import gnews, runctx
+    runctx.reset_all()
+    gnews.reset_budget()
+    assert runctx.reserved(gnews.BUDGET_KEY) == 0
+    runctx.reserve(gnews.BUDGET_KEY, gnews.MAX_REQUESTS - 2)
+    взято = sum(gnews._take_slot("x", gnews.MAX_REQUESTS) for _ in range(gnews.MAX_REQUESTS))
+    assert взято == 2, "пока стоит резерв, ранним шагам достаются только оставшиеся обращения"
+    runctx.reserve(gnews.BUDGET_KEY, 0)
+    добрано = sum(gnews._take_slot("x", gnews.MAX_REQUESTS) for _ in range(gnews.MAX_REQUESTS))
+    assert добрано == gnews.MAX_REQUESTS - 2, "снятый резерв достаётся шагу подтверждений"
+    runctx.reset_all()
+
+
+def test_резерв_без_прогона_ничего_не_делает():
+    from ws.sources import runctx
+    runctx.reset_all()
+    runctx.reserve("gnews", 5)
+    assert runctx.reserved("gnews") == 0
+
+
+def test_в_прогоне_с_базой_знаний_её_сигналы_подтверждаются_первыми(monkeypatch):
+    порядок: list[str] = []
+    исходный = stage2.evidence_for
+
+    def следящий(sources, name, base, *a, **kw):
+        порядок.append(name)
+        return исходный(sources, name, base, *a, **kw)
+    monkeypatch.setattr(stage2, "evidence_for", следящий)
+
+    res, _, сигналы = прогон_с_базой(monkeypatch, подтверждённые=3)
+
+    имена_базы = {c["name_en"] for c in сигналы}
+    # Четыре потока стартуют одновременно, поэтому строгий порядок первых
+    # четырёх не гарантирован; находка живого поиска обязана стоять в очереди
+    # после всех сигналов базы — то есть начаться не раньше, чем стартовали
+    # хотя бы все, кроме трёх одновременно идущих.
+    assert порядок[0] in имена_базы
+    позиция = порядок.index("agentic checkout flows")
+    assert позиция >= len(имена_базы) - 3, "находка живого поиска ждёт сигналы базы знаний"

@@ -195,7 +195,9 @@ def _take_slot(term: str, cap: int) -> int:
     `MAX_REQUESTS` при этом действует всегда, потому что запас у адреса один
     на всех.
     """
-    limit = min(cap, MAX_REQUESTS)
+    # Резерв прогона (`runctx.reserve`) — обращения, отложенные под поздний шаг:
+    # ранние шаги видят потолок меньше на эту величину.
+    limit = max(min(cap, MAX_REQUESTS) - runctx.reserved(BUDGET_KEY), 0)
     if runctx.take(BUDGET_KEY, 1, run_limit=limit, cap=MAX_REQUESTS,
                    window_s=BUDGET_WINDOW_S):
         return 1
