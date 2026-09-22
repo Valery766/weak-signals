@@ -889,3 +889,174 @@ def test_у_метки_с_повтором_доли_участок_не_нуле
             continue
         сдвинулась = appmod._progress_fraction(f"{метка} 1/2", доля)
         assert сдвинулась >= доля, f"метка {метка!r} уводит полосу назад"
+
+
+# --- .env.example: пример не имеет права понижать настройки стенда ---------
+
+def _env_example() -> dict[str, str]:
+    """`.env.example` как словарь: только незакомментированные строки."""
+    out: dict[str, str] = {}
+    for line in read(ROOT / ".env.example").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        out[key.strip()] = value.strip()
+    return out
+
+
+def _app_defaults() -> dict[str, int]:
+    """Значения по умолчанию прямо из app.py — не зависят от окружения запуска."""
+    source = read(ROOT / "app.py")
+    return {k: int(v) for k, v in re.findall(r'_env_int\("(WS_\w+)",\s*(\d+)', source)}
+
+
+def test_пример_окружения_совпадает_с_умолчаниями_кода():
+    """`cp .env.example .env` не должен молча менять поведение сервиса.
+
+    docker compose читает этот файл ДВАЖДЫ: как `env_file` контейнера и как
+    источник подстановок `${VAR:-умолчание}` в самом compose. Поэтому значение
+    из примера сильнее умолчания compose, и занижение здесь означает, что
+    каждый, кто развернул стенд по README, получил другой стенд.
+    """
+    пример, умолчания = _env_example(), _app_defaults()
+    for имя in ("WS_QUERY_WORKERS", "WS_QUEUE_MAX", "WS_RATE_PER_IP", "WS_RATE_WINDOW_MIN",
+                "WS_MAX_QUERY_CHARS"):
+        assert имя in пример, f"{имя} пропал из .env.example"
+        assert int(пример[имя]) == умолчания[имя], (
+            f"{имя}: в .env.example {пример[имя]}, в app.py {умолчания[имя]}")
+    # Ключевые значения стенда: их занижение и было аварией (TTL 1440→360
+    # обесценивал ночной прогрев к 10:30 МСК, таймаут 1200→600 рвал холодный
+    # прогон на 758-й секунде).
+    assert int(пример["WS_RESULT_TTL_MIN"]) == умолчания["WS_RESULT_TTL_MIN"] == 1440
+    прод = read(ROOT / "deploy" / "docker-compose.prod.yml")
+    таймаут = re.search(r"WS_QUERY_TIMEOUT_S:\s*\$\{WS_QUERY_TIMEOUT_S:-(\d+)\}", прод)
+    assert таймаут, "в продовом compose нет WS_QUERY_TIMEOUT_S"
+    assert int(пример["WS_QUERY_TIMEOUT_S"]) >= int(таймаут.group(1)), (
+        "пример окружения понижает предел времени ниже стендового")
+    # Пароль базы обязан быть в примере: иначе он остаётся «signals» у всех.
+    assert "POSTGRES_PASSWORD" in пример, "в .env.example нет POSTGRES_PASSWORD"
+
+
+def test_пример_окружения_не_отменяет_заслон_прогрева():
+    """Прогрев не начинается при коротком окне дедупликации — пример это знает."""
+    пример = _env_example()
+    unit = read(ROOT / "deploy" / "ws-warmup.service")
+    требование = re.search(r"--require-ttl-min\s+(\d+)", unit)
+    assert требование, "в ws-warmup.service нет --require-ttl-min"
+    assert int(пример["WS_RESULT_TTL_MIN"]) >= int(требование.group(1)), (
+        "стенд, поднятый по .env.example, отказал бы собственному ночному прогреву")
+
+
+def test_в_примере_окружения_нет_заполненных_секретов():
+    пример = _env_example()
+    for имя in ("YC_API_KEY", "OPENALEX_API_KEY", "GITHUB_TOKEN", "POSTGRES_PASSWORD"):
+        assert пример.get(имя, "") == "", f"{имя} в .env.example заполнен"
+
+
+# --- compose: ротация логов, закреплённые образы, готовность ---------------
+
+def _service_blocks(path: Path) -> dict[str, str]:
+    """Секция `services:` compose-файла, разобранная на блоки по сервисам.
+
+    Читаем текстом, а не yaml: продовый файл несёт тег `!reset`, которого
+    `yaml.safe_load` не знает (разбор целиком делает `docker compose config`).
+    """
+    body = read(path)
+    section = body.split("\nservices:\n", 1)[1]
+    section = re.split(r"\n(?=[a-z]\w*:)", section)[0]      # до следующего ключа верхнего уровня
+    blocks: dict[str, str] = {}
+    name = None
+    for line in section.splitlines():
+        hit = re.match(r"^  (\w[\w-]*):\s*$", line)
+        if hit:
+            name = hit.group(1)
+            blocks[name] = ""
+        elif name:
+            blocks[name] += line + "\n"
+    return blocks
+
+
+def test_логи_докера_ротируются_у_всех_контейнеров():
+    """Диск ВМ — 30 ГБ, экспертиза идёт две недели без присмотра."""
+    for имя, ожидаем in (("docker-compose.yml", {"api", "web", "worker", "db"}),
+                         ("deploy/docker-compose.prod.yml",
+                          {"api", "web", "worker", "db", "caddy"})):
+        body = read(ROOT / имя)
+        assert "max-size" in body and "max-file" in body, f"{имя}: нет ограничений на лог"
+        blocks = _service_blocks(ROOT / имя)
+        assert ожидаем <= set(blocks), f"{имя}: сервисы {ожидаем - set(blocks)} пропали"
+        for сервис in sorted(ожидаем):
+            assert "logging:" in blocks[сервис], f"{имя}: у сервиса {сервис} нет ротации логов"
+
+
+def test_теги_базовых_образов_закреплены():
+    """Плавающий тег значит, что жюри соберёт не тот образ, который проверяли мы."""
+    образы = re.findall(r"image:\s*(\S+)",
+                        read(ROOT / "docker-compose.yml")
+                        + read(ROOT / "deploy" / "docker-compose.prod.yml"))
+    образы += re.findall(r"^FROM\s+(\S+)", read(ROOT / "Dockerfile"), re.M)
+    образы += re.findall(r"^FROM\s+(\S+)", read(ROOT / "web" / "Dockerfile"), re.M)
+    assert len(образы) >= 5, "образов не нашлось — проверять нечего"
+    for образ in образы:
+        тег = образ.split(":", 1)[1] if ":" in образ else ""
+        # Минимум две числовые части: `python:3.12-slim` и `caddy:2-alpine`
+        # означают «какая версия соберётся — узнаем при сборке».
+        assert re.match(r"^\d+\.\d+(\.\d+)?", тег), f"тег {образ} не закреплён до версии"
+
+
+def test_проверка_контейнера_смотрит_на_готовность():
+    """/api/health отдаёт 503 без ключей LLM — контейнер выглядел бы больным."""
+    base = read(ROOT / "docker-compose.yml")
+    проверка = re.search(r"test: \[\"CMD-SHELL\", \"python -c[^\]]+\]", base)
+    assert проверка, "не нашлась проверка контейнера api"
+    assert "/api/ready" in проверка.group(0)
+    assert "/api/health" not in проверка.group(0)
+    сторож = code_only(read(ROOT / "tools" / "stand_watchdog.sh"))
+    assert 'URL="${URL:-https://signals.digital-projects.tech/api/ready}"' in сторож, \
+        "сторож здоровья всё ещё дёргает /api/health и перезапускает стенд на деградации"
+
+
+def test_сборка_интерфейса_не_откатывается_на_npm_install():
+    body = code_only(read(ROOT / "web" / "Dockerfile"))
+    assert "npm ci" in body
+    assert "npm install" not in body, (
+        "запасной npm install собирает дерево зависимостей, которого никто не проверял")
+
+
+def test_версия_scikit_learn_совпадает_с_той_которой_записаны_модели():
+    """`joblib.load` на другой ветке даёт InconsistentVersionWarning и хуже."""
+    import sklearn
+
+    req = read(ROOT / "requirements.txt")
+    закреплено = re.search(r"^scikit-learn==([\d.]+)", req, re.M)
+    assert закреплено, "версия scikit-learn в requirements.txt не закреплена точно"
+    assert закреплено.group(1) == sklearn.__version__, (
+        f"в requirements.txt scikit-learn {закреплено.group(1)}, "
+        f"а модели data/model/*.joblib записаны {sklearn.__version__}")
+
+
+# --- Caddy и nginx: заголовки, размер тела, подмена адреса -----------------
+
+def test_caddy_перезаписывает_адрес_клиента():
+    body = code_only(read(ROOT / "deploy" / "Caddyfile"))
+    assert "header_up X-Forwarded-For {remote_host}" in body, (
+        "без перезаписи левый элемент цепочки пишет сам посетитель")
+
+
+def test_caddy_ограничивает_тело_и_ставит_заголовки_безопасности():
+    body = code_only(read(ROOT / "deploy" / "Caddyfile"))
+    assert "request_body" in body and "max_size 256KB" in body
+    for заголовок in ("Strict-Transport-Security", "X-Content-Type-Options",
+                      "X-Frame-Options", "Referrer-Policy", "Permissions-Policy"):
+        assert заголовок in body, f"в Caddyfile нет заголовка {заголовок}"
+    assert "-Server" in body, "версия сервера уходит наружу"
+    # CSP выкатывается отдельно и только после проверки страниц в браузере:
+    # она способна молча погасить собранный Vite скрипт.
+    assert "Content-Security-Policy" not in body
+
+
+def test_nginx_прячет_версию_и_ограничивает_тело():
+    body = code_only(read(ROOT / "web" / "nginx.conf"))
+    assert "server_tokens off;" in body
+    assert re.search(r"client_max_body_size\s+256k;", body)

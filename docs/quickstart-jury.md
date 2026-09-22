@@ -23,12 +23,17 @@
 | [/model](https://signals.digital-projects.tech/model) | паспорт модели: порог 0,38, 71 признак, коэффициенты, метрики, вторая модель для сравнения |
 | [/sources](https://signals.digital-projects.tech/sources) | 13 коннекторов: тип документа и уровень доверия 1–4 |
 
-Свой запрос считается **5–8 минут** (ВМ 2 vCPU, десяток API с лимитами; замеры последних
-прогонов — 334, 443, 470, 482 с), прогресс по шагам виден в интерфейсе. Повтор той же
-формулировки в течение 6 часов отдаёт готовый результат сразу.
+Свой запрос считается **4,5–8 минут**, на тяжёлой незнакомой теме — **до 13 минут**
+(ВМ 2 vCPU, десяток API с лимитами; замеры прогонов — 334, 403, 416, 437, 443, 470, 482
+и 758 с). Прогресс по шагам виден в интерфейсе, вкладку можно закрыть: результат остаётся
+на сервере и открывается по ссылке `/report/{job_id}`. На сессии вопросов и ответов
+16.09.2026 организаторы назвали приемлемым временем ответа «до 20 минут» — сервис
+укладывается в него с запасом. Повтор той же формулировки **в течение суток** отдаёт
+готовый результат сразу (окно дедупликации `WS_RESULT_TTL_MIN` = 1440 минут).
 
 ```bash
 curl -s https://signals.digital-projects.tech/api/health      # база, модель, ключ LLM, очередь, версия
+curl -s https://signals.digital-projects.tech/api/ready       # короткий ответ «жив и база на связи»
 # перепроверить название из ТОП той же моделью, что считала его на этапе 2:
 curl -s -X POST https://signals.digital-projects.tech/api/classify \
      -H 'Content-Type: application/json' \
@@ -43,19 +48,24 @@ docker compose up --build     # db (PostgreSQL 16) + api + worker лент + web
 ```
 
 Интерфейс — http://localhost:3000, API — http://localhost:8000 (контракт в `docs/api.md`),
-проверка готовности — `curl -s localhost:8000/api/health`. Сборка образов на чистой машине
-занимает 5–10 минут, первая загрузка 34 RSS-лент — около минуты.
+проверка готовности — `curl -s localhost:8000/api/ready`. Сборка образов на чистой машине
+занимает 5–10 минут, первая загрузка 49 RSS-лент — около минуты.
 
 Без `YC_API_KEY` и `YC_FOLDER_ID` этап 2 не работает: разбор запроса и карточки пишет
 языковая модель. Это видно честно — `/api/health` отвечает 503 и `status: degraded`,
 `llm.ключ_есть: false`. Интерфейс, API, модель и проверка этапа 1 (ниже) работают и без
-ключей. Первый запрос на пустом кэше — 6–8 минут; тёплый кэш разворачивается архивом:
+ключей, и контейнеры при этом остаются здоровыми: healthcheck смотрит на `/api/ready`
+(процесс жив и база на связи), а не на «всё ли настроено полностью». Первый запрос на
+пустом кэше — 4,5–8 минут, на тяжёлой теме до 13; тёплый кэш разворачивается архивом:
 `tools/seed/restore_seed.sh weak-signals-seed-YYYYMMDD.tar.gz`.
 
 ## 3. Проверка файла организаторов — без интернета и без ключей, минута
 
+Нужен **Python 3.12** (минимум 3.10). На macOS `python3` по умолчанию 3.9, и на нём
+импорт падает ещё до первой строки вывода, поэтому версия названа явно.
+
 ```bash
-python3 -m venv .venv && .venv/bin/pip install -r requirements.txt     # 1–3 минуты
+python3.12 -m venv .venv && .venv/bin/pip install -r requirements.txt  # 1–3 минуты
 .venv/bin/python scripts/predict_stage1.py "100_слабых_технологических_сигналов_сентябрь_2026.xlsx"
 ```
 
@@ -73,7 +83,7 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt     # 1–3 �
 
 ```bash
 .venv/bin/pip install -r requirements-dev.txt                            # добавляет pytest
-WS_DATA_DIR=/tmp/ws-check .venv/bin/python -m pytest -q tests             # автотесты, 10–20 с
+WS_DATA_DIR=/tmp/ws-check .venv/bin/python -m pytest -q tests             # автотесты, 40–90 с
 WS_DATA_DIR=/tmp/ws-check .venv/bin/python tools/ci/smoke_test.py         # дымовой тест, 5–40 с
 ```
 

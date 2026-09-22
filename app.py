@@ -10,6 +10,7 @@
     GET  /api/job/{id}         — статус, позиция в очереди и результат
     GET  /api/jobs             — последние запросы (для «недавних» в интерфейсе)
     GET  /api/health           — состояние сервиса для мониторинга стенда (и какие модели загружены)
+    GET  /api/ready            — готовность процесса (её и проверяют healthcheck и сторож)
     POST /api/classify         — этап 1: вероятность «слабый сигнал» по списку названий
     GET  /api/model            — обе модели: файл, порог, стиль терминов, метрики, коэффициенты
     POST /api/analyze          — библиометрический режим v1 (фоновая задача)
@@ -47,8 +48,10 @@ if (ROOT / ".env").exists():
             k, v = line.split("=", 1)
             os.environ.setdefault(k.strip(), v.strip())
 
+import ipaddress  # noqa: E402
 import json  # noqa: E402
 import logging  # noqa: E402
+import mimetypes  # noqa: E402
 import re  # noqa: E402
 import subprocess  # noqa: E402
 import time  # noqa: E402
@@ -60,7 +63,7 @@ from datetime import datetime, timedelta, timezone  # noqa: E402
 import uvicorn  # noqa: E402
 from fastapi import FastAPI, HTTPException, Request  # noqa: E402
 from fastapi.responses import HTMLResponse, JSONResponse  # noqa: E402
-from pydantic import BaseModel  # noqa: E402
+from pydantic import BaseModel, Field  # noqa: E402
 
 from ws import pipeline, scoring  # noqa: E402
 
@@ -93,7 +96,27 @@ QUERY_TIMEOUT_S = _env_int("WS_QUERY_TIMEOUT_S", 600, 5, 7200)   # предел 
 RESULT_TTL_MIN = _env_int("WS_RESULT_TTL_MIN", 1440, 0, 43200)
 RATE_PER_IP = _env_int("WS_RATE_PER_IP", 10, 1, 1000)           # новых заданий с IP
 RATE_WINDOW_S = _env_int("WS_RATE_WINDOW_MIN", 10, 1, 1440) * 60
+# Отдельный, более узкий счётчик на `force`. Обычное задание чаще всего
+# отдаётся дедупликацией и не стоит ничего, а `force` — это всегда холодный
+# прогон: 25–39 ₽ языковых моделей, до 19,6 ₽ Яндекс.Поиска и около 1 500
+# кредитов OpenAlex. Поле нужно ночному прогреву (deploy/ws-warmup.service
+# шлёт `--force`), поэтому не убираем его, а даём собственный бюджет: шесть
+# областей прогрева идут по одной и каждая занимает минуты, так что в окно
+# WS_RATE_WINDOW_MIN их попадает две-три, а сплошной скрипт с одного адреса
+# упирается в потолок после четвёртого пересчёта.
+FORCE_PER_IP = _env_int("WS_FORCE_PER_IP", 4, 1, 1000)
+# /api/classify мимо очереди не идёт, но каждое название — это живые
+# обращения к OpenAlex (10 кредитов за поиск), arXiv, GitHub и EPO. Свой
+# счётчик щедрее, чем у запросов: жюри проверяет имена из ТОП подряд.
+CLASSIFY_PER_IP = _env_int("WS_CLASSIFY_PER_IP", 30, 1, 1000)
+CLASSIFY_NAMES_MAX = _env_int("WS_CLASSIFY_NAMES_MAX", 10, 1, 50)
 MAX_QUERY_CHARS = _env_int("WS_MAX_QUERY_CHARS", 300, 10, 4000)
+# Потолок тела запроса. Самое большое, что принимает API, — строка запроса в
+# MAX_QUERY_CHARS символов; всё остальное лишнее. Замер 21.09.2026: тело в
+# 50 МБ Pydantic молча игнорировал, задание ставилось, а процессу это стоило
+# +180 МБ RSS на ВМ с 4 ГБ. Тот же потолок стоит в deploy/Caddyfile и
+# web/nginx.conf — здесь он на случай прямого обращения к :8000.
+MAX_BODY_BYTES = _env_int("WS_MAX_BODY_KB", 256, 16, 8192) * 1024
 FAKE_QUERY = _env_flag("WS_FAKE_QUERY")                          # заглушка для тестов очереди
 FAKE_QUERY_S = _env_int("WS_FAKE_QUERY_SECONDS", 5, 0, 600)
 JOBS_IN_MEMORY = 40                                              # хвост истории в памяти
@@ -432,6 +455,21 @@ def _fake_run_query(text: str, top: int, progress) -> dict:
 
 # --- выполнение задания ----------------------------------------------------
 
+# Абсолютный путь в тексте ошибки: /app/data/model/stage1.joblib и подобные.
+# Пробел после слэша не считается, поэтому «YC_API_KEY / YC_FOLDER_ID» цел.
+_ABS_PATH = re.compile(r"(?<![\w/])/(?:[A-Za-z0-9_.\-]+/)+[A-Za-z0-9_.\-]*")
+
+
+def _safe_error(exc: BaseException) -> str:
+    """Текст ошибки задания для интерфейса: класс ошибки и её сообщение без
+    внутренних путей. Стенд публичный, и `FileNotFoundError:
+    /app/data/...` рассказывает постороннему про устройство контейнера
+    больше, чем нужно. Полная трассировка остаётся в логе (log.exception)."""
+    text = _ABS_PATH.sub(lambda m: m.group(0).rsplit("/", 1)[-1] or "файл",
+                         f"{type(exc).__name__}: {exc}".strip())
+    return text[:600]
+
+
 def _run_pipeline(job_id: str) -> None:
     """Тело задания: конвейер этапа 2 или библиометрический режим v1."""
     with LOCK:
@@ -484,7 +522,7 @@ def _run_pipeline(job_id: str) -> None:
         _finish_job(job_id, "done", result=result)
     except Exception as exc:  # noqa: BLE001
         log.exception("event=job_failed job=%s", job_id)
-        _finish_job(job_id, "error", error=f"{type(exc).__name__}: {exc}")
+        _finish_job(job_id, "error", error=_safe_error(exc))
     finally:
         # Дорожка конвейера освободилась. Для брошенного по таймауту прогона
         # это единственный момент, когда об этом можно сказать вслух: воркер
@@ -674,31 +712,81 @@ def _reap_lost_jobs() -> list[str]:
 
 # --- ограничение частоты по IP ---------------------------------------------
 
+# Сети, изнутри которых заголовкам о чужом адресе можно верить: петля и
+# частные диапазоны. В них живут Caddy стенда и nginx контейнера web; всё
+# остальное — это сам посетитель, и его слову о собственном адресе цена нулевая.
+_TRUSTED_NETS = tuple(ipaddress.ip_network(net) for net in (
+    "127.0.0.0/8", "::1/128", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16",
+    "169.254.0.0/16", "fc00::/7", "fe80::/10",
+))
+
+
+def _internal_addr(value: str) -> bool:
+    """Адрес из нашей же инфраструктуры (петля, docker-сеть, частная сеть)."""
+    try:
+        addr = ipaddress.ip_address((value or "").strip().strip("[]").split("%", 1)[0])
+    except ValueError:
+        return False
+    return any(addr in net for net in _TRUSTED_NETS)
+
+
 def client_ip(request: Request) -> str:
-    """Реальный адрес клиента: за nginx и Caddy это левый элемент X-Forwarded-For."""
-    xff = request.headers.get("x-forwarded-for", "")
-    if xff:
-        first = xff.split(",")[0].strip()
-        if first:
-            return first[:64]
-    real = (request.headers.get("x-real-ip") or "").strip()
-    if real:
-        return real[:64]
-    return request.client.host if request.client else "неизвестно"
+    """Адрес клиента, по которому считается лимит частоты.
+
+    Заголовок X-Forwarded-For пишет не только прокси: цепочка стенда
+    (клиент → Caddy → nginx контейнера web → api) дописывает свой взгляд
+    СПРАВА, поэтому левый элемент — это ровно то, что прислал посетитель.
+    Проверено 21.09.2026 на локальном экземпляре: при лимите 2 четыре запроса
+    без заголовка давали 2×200 и 2×429, а шесть запросов с ротацией
+    X-Forwarded-For — шесть успешных постановок. То есть лимит, который стережёт
+    платный бюджет публичного стенда, не работал вовсе.
+
+    Поэтому: заголовку верим только тогда, когда соединение пришло от своего
+    прокси, и берём в цепочке ПРАВЫЙ внешний адрес — тот, который дописал
+    ближайший наш прокси, а не тот, который клиент себе придумал. Такой разбор
+    верен и когда впереди стоит Caddy с `header_up X-Forwarded-For {remote_host}`
+    (см. deploy/Caddyfile), и когда интерфейс поднят одним nginx из базового
+    docker-compose.yml.
+    """
+    peer = (request.client.host if request.client else "") or ""
+    if _internal_addr(peer):
+        chain = [p.strip() for p in (request.headers.get("x-forwarded-for") or "").split(",")
+                 if p.strip()]
+        for candidate in reversed(chain[-8:]):     # цепочка длиннее восьми — мусор
+            if not _internal_addr(candidate):
+                return candidate[:64]
+        real = (request.headers.get("x-real-ip") or "").strip()
+        if real and not _internal_addr(real):
+            return real[:64]
+        if chain:
+            return chain[-1][:64]
+    return (peer or "неизвестно")[:64]
 
 
-def _rate_check(ip: str) -> int | None:
-    """Сколько секунд ждать, если лимит исчерпан; None — можно запускать. Под LOCK."""
+_RATE_SWEEPS = 0        # счётчик вызовов: полную уборку делаем не на каждом
+
+
+def _rate_check(ip: str, limit: int | None = None) -> int | None:
+    """Сколько секунд ждать, если лимит исчерпан; None — можно запускать. Под LOCK.
+
+    `limit` задаёт отдельный бюджет для отдельного ключа: `force` и
+    /api/classify считаются своими счётчиками (ключ с приставкой), но живут в
+    том же словаре — так их не приходится чистить и сбрасывать по отдельности.
+    """
+    global _RATE_SWEEPS
     now = time.time()
+    limit = RATE_PER_IP if limit is None else limit
     marks = RATE.setdefault(ip, deque())
     while marks and now - marks[0] > RATE_WINDOW_S:
         marks.popleft()
-    if len(marks) >= RATE_PER_IP:
+    if len(marks) >= limit:
         return int(RATE_WINDOW_S - (now - marks[0])) + 1
     marks.append(now)
-    for key in [k for k, v in RATE.items() if not v]:
-        RATE.pop(key, None)
-    if len(RATE) > 5000:   # две недели публичного стенда: не копим адреса бесконечно
+    # Уборка словаря — проход по всем адресам, и раньше он шёл под LOCK на
+    # каждом запросе: при пяти тысячах посетителей это пять тысяч итераций на
+    # каждую постановку задания. Чистим редко, а не всякий раз.
+    _RATE_SWEEPS += 1
+    if _RATE_SWEEPS % 200 == 0 or len(RATE) > 5000:
         for key in [k for k, v in RATE.items() if not v or now - v[-1] > RATE_WINDOW_S]:
             RATE.pop(key, None)
     return None
@@ -754,10 +842,63 @@ def _recover_stale_db_jobs() -> list[str]:
     return fixed
 
 
+def _in_container() -> bool:
+    """Мы внутри docker: отметку кладёт сам демон при запуске контейнера."""
+    return Path("/.dockerenv").exists()
+
+
+def _warn_if_web_dist_missing() -> bool:
+    """Сказать в лог, если рядом нет собранного интерфейса.
+
+    `web/dist` не лежит в репозитории (он в .gitignore), поэтому на свежем
+    клоне ветка «React-интерфейс» ложна, и по адресу 127.0.0.1:8000
+    открывается библиометрическая страница v1 — без ТОП-15 с карточками, без
+    отчёта и без страницы «Модель». Молча это делать нельзя: тот, кто поднял
+    сервис по README без Docker, иначе оценит решение по интерфейсу прошлой
+    версии. Падать при этом не за что: API и этап 1 работают полностью.
+
+    В контейнере `api` сборки нет по устройству образа (`.dockerignore`
+    исключает `web/`, интерфейс отдаёт отдельный контейнер `web`), поэтому там
+    это не предупреждение, а справка: тревожная строка в первом же
+    `docker compose logs api` жюри не нужна.
+    """
+    if (WEB_DIST / "index.html").exists():
+        return True
+    if _in_container():
+        log.info("event=web_dist_missing путь=%s — штатно для контейнера api: "
+                 "интерфейс собран в отдельном образе и отдаётся контейнером web", WEB_DIST)
+    else:
+        log.warning("event=web_dist_missing путь=%s — интерфейс не собран, по адресу :8000 "
+                    "откроется запасная страница v1 без ТОП-15, отчёта и страницы «Модель». "
+                    "Соберите интерфейс: cd web && npm ci && npm run build (нужен Node 22)",
+                    WEB_DIST)
+    return False
+
+
+def _warm_runtime() -> None:
+    """Прогрев коннекторов и моделей в фоне (замер 21.09.2026 — 0,5 с).
+
+    Без него `/api/health` до первого запроса показывает «модель.загружена:
+    false, порог: null, источники: {}» — а `curl /api/health` стоит первой
+    командой в docs/quickstart-jury.md, и эксперт читает это как поломку.
+    Прогрев идёт отдельным потоком: старт сервиса он задерживать не должен, а
+    без ключей и без сети обязан не падать, а записать причину в лог.
+    """
+    try:
+        runtime()
+        log.info("event=runtime_warm models=%s sources=%s",
+                 sum(1 for m in (_RT.get("models") or {}).values() if m),
+                 len(_RT.get("sources") or {}))
+    except Exception as exc:  # noqa: BLE001 — прогрев не имеет права уронить сервис
+        log.warning("event=runtime_warm_failed error=%s: %s", type(exc).__name__, exc)
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     _recover_stale_db_jobs()
     ensure_workers()
+    _warn_if_web_dist_missing()
+    threading.Thread(target=_warm_runtime, name="ws-warmup", daemon=True).start()
     log.info("event=startup workers=%s queue_max=%s timeout=%ss ttl=%sмин version=%s fake=%s",
              QUERY_WORKERS, QUEUE_MAX, QUERY_TIMEOUT_S, RESULT_TTL_MIN, VERSION, int(FAKE_QUERY))
     try:
@@ -791,6 +932,25 @@ app = FastAPI(title="Слабые сигналы", version="0.1", lifespan=lifes
 
 
 @app.middleware("http")
+async def limit_body(request: Request, call_next):
+    """Отказ по объявленной длине тела, не читая его.
+
+    Проверка MAX_QUERY_CHARS стоит ПОСЛЕ разбора тела Pydantic, то есть тело
+    к этому моменту уже целиком в памяти процесса; лишние поля Pydantic молча
+    игнорирует, поэтому запрос с телом в десятки мегабайт раньше отвечал 200.
+    Здесь смотрим только заголовок Content-Length — до чтения байтов.
+    """
+    if request.method in ("POST", "PUT", "PATCH"):
+        declared = (request.headers.get("content-length") or "").strip()
+        if declared.isdigit() and int(declared) > MAX_BODY_BYTES:
+            return JSONResponse(
+                {"detail": f"слишком большое тело запроса: {int(declared)} байт, "
+                           f"максимум {MAX_BODY_BYTES // 1024} КБ"},
+                status_code=413)
+    return await call_next(request)
+
+
+@app.middleware("http")
 async def access_log(request: Request, call_next):
     """Структурированный лог обращений к API поверх access-лога uvicorn."""
     t0 = time.time()
@@ -808,11 +968,16 @@ async def access_log(request: Request, call_next):
 
 
 class AnalyzeRequest(BaseModel):
+    """Библиометрический режим v1. Границы полей заданы намеренно: эндпоинт
+    публичный, а `per_year` уходит в `oa.iter_works(max_records=...)` — без
+    потолка `{"area": "x", "per_year": 10000000}` означал бы пятьдесят тысяч
+    страниц OpenAlex за один HTTP-запрос. Пределы те же по смыслу, что у
+    /api/query, где `top` зажат в 1…50."""
     area: str
-    end_year: int = 2025
-    top: int = 15
-    per_year: int = 1500
-    max_candidates: int = 300
+    end_year: int = Field(2025, ge=2000, le=2030)
+    top: int = Field(15, ge=1, le=50)
+    per_year: int = Field(1500, ge=100, le=5000)
+    max_candidates: int = Field(300, ge=10, le=1000)
     use_cache: bool = True
 
 
@@ -898,6 +1063,17 @@ def _submit(kind: str, text: str, top: int, params: dict, request: Request,
             raise HTTPException(429, f"очередь заданий заполнена ({QUEUE_MAX}). "
                                      "Сервис считает предыдущие запросы — повторите через "
                                      "несколько минут.")
+        # Пересчёт мимо дедупликации стоит денег каждый раз, поэтому у него
+        # свой, более узкий бюджет (см. FORCE_PER_IP). Проверяем его первым:
+        # отказ не должен съедать слот общего лимита.
+        if force:
+            wait = _rate_check(f"пересчёт|{ip}", limit=FORCE_PER_IP)
+            if wait is not None:
+                raise HTTPException(429, f"слишком много пересчётов с одного адреса: не больше "
+                                         f"{FORCE_PER_IP} с force=true за "
+                                         f"{RATE_WINDOW_S // 60} минут — каждый считается заново "
+                                         f"и расходует бюджет источников. Повторите через "
+                                         f"{-(-wait // 60)} мин или снимите force.")
         wait = _rate_check(ip)
         if wait is not None:
             raise HTTPException(429, f"слишком много запросов с одного адреса: не больше "
@@ -990,8 +1166,13 @@ def job(job_id: str) -> dict:
 
 @app.get("/api/jobs")
 def jobs(limit: int = 20) -> dict:
-    """Последние запросы — для списка «недавние запросы» в интерфейсе."""
-    limit = max(1, min(int(limit or 20), 100))
+    """Последние запросы — для списка «недавние запросы» в интерфейсе.
+
+    Потолок опущен со ста до двадцати пяти: эндпоинт публичный и без лимита
+    частоты, а интерфейсу больше восьми строк не нужно (`SearchPage` просит
+    восемь на каждую смену статуса).
+    """
+    limit = max(1, min(int(limit or 20), 25))
     items: dict[str, dict] = {}
     try:
         for row in db.recent_jobs(db_factory(), limit):
@@ -1644,16 +1825,58 @@ def _watchdog_section() -> dict:
     return out
 
 
-@app.get("/api/health")
-def health() -> JSONResponse:
-    """Состояние стенда: база, модель, источники, ключ LLM, очередь, версия кода."""
-    db_ok, db_error = True, None
+def _db_ping() -> tuple[bool, str | None]:
+    """Отвечает ли база. Один запрос SELECT 1 — им пользуются health и ready."""
     try:
         from sqlalchemy import text as sql_text
         with db_factory()() as s:
             s.execute(sql_text("SELECT 1"))
     except Exception as exc:  # noqa: BLE001
-        db_ok, db_error = False, f"{type(exc).__name__}: {exc}"
+        return False, f"{type(exc).__name__}: {exc}"
+    return True, None
+
+
+@app.get("/api/ready")
+def ready() -> JSONResponse:
+    """Готовность процесса: сервис отвечает, воркеры живы, база на связи.
+
+    Заведён отдельно от /api/health намеренно. `/api/health` отдаёт 503 при
+    ЛЮБОЙ деградации, в том числе когда нет ключа Yandex AI Studio, — а без
+    ключей стенд и не обязан считать этап 2 (docs/quickstart-jury.md говорит
+    об этом честно). На код этого ответа были завязаны healthcheck контейнера
+    `api` и сторож здоровья, поэтому эксперт, поднявший стек по README без
+    ключей, первым делом видел `Up (unhealthy)`, а моргнувшая база вызывала
+    перезапуск контейнеров — возможно, посреди чужого запроса.
+
+    Готовность про другое: процесс жив, пул воркеров цел, база отвечает.
+    Заодно проверка лечит: поднимает недостающие потоки и закрывает задания,
+    чей обработчик исчез (раньше это делал только /api/health, который
+    healthcheck и дёргал каждые 30 секунд).
+    """
+    db_ok, db_error = _db_ping()
+    pool = ensure_workers()
+    lost = _reap_lost_jobs()
+    with LOCK:
+        queued = len(QUEUE)
+    body = {
+        "готов": db_ok,
+        "версия": VERSION,
+        "аптайм_с": int(time.time() - STARTED_AT),
+        "база": {"доступна": db_ok, "ошибка": db_error},
+        "воркеров": pool["живых"],
+        "в_очереди": queued,
+        "восстановлено_воркеров": pool["поднято"],
+        "потеряно_заданий": len(lost),
+        # Богатая картина (модель, источники, расход, бюджеты) — в /api/health.
+        "подробности": "/api/health",
+    }
+    return JSONResponse(body, status_code=200 if db_ok else 503)
+
+
+@app.get("/api/health")
+def health() -> JSONResponse:
+    """Состояние стенда: база, модель, источники, ключ LLM, очередь, версия кода."""
+    db_ok, db_error = _db_ping()
 
     models = _models_health()                     # без замка: прогрев не должен блокировать health
 
@@ -1727,8 +1950,13 @@ def cached() -> dict:
 
 @app.get("/api/result/{name}")
 def result(name: str) -> dict:
+    # Имя разбираем ДО обращения к диску: `{name}` в пути не матчит слэши, но
+    # порядок «сначала проверили, потом пошли за файлом» — единственный, о
+    # котором не надо рассуждать.
+    if ".." in name or "/" in name or "\\" in name:
+        raise HTTPException(404, "нет такого результата")
     f = pipeline.DATA / "results" / name
-    if not f.exists() or ".." in name:
+    if not f.is_file():
         raise HTTPException(404, "нет такого результата")
     return json.loads(f.read_text())
 
@@ -2085,7 +2313,7 @@ def _stage1_terms(llm, names: list[str]) -> dict[str, str]:
 
 
 @app.post("/api/classify")
-def classify(req: ClassifyRequest) -> dict:
+def classify(req: ClassifyRequest, request: Request) -> dict:
     """Этап 1: для списка названий технологий — вероятность «слабый сигнал» и предикторы.
 
     Считает та же модель, что классифицирует кандидатов этапа 2 (rt["model"];
@@ -2096,6 +2324,18 @@ def classify(req: ClassifyRequest) -> dict:
     или описательное название сжимает YandexGPT (как на проверке организаторов),
     короткое английское идёт в признаки как есть (как имена кандидатов этапа 2).
     """
+    # Эндпоинт не проходит через очередь, а каждое название — это живые
+    # обращения к OpenAlex (10 кредитов за поиск), arXiv, GitHub и EPO.
+    # Приглашение им пользоваться стоит прямо в инструкции для жюри, поэтому
+    # счётчик свой и щедрый, но он есть: без него сорок потоков uvicorn
+    # выбирали суточный бюджет ключа за минуты.
+    ip = client_ip(request)
+    with LOCK:
+        wait = _rate_check(f"классификация|{ip}", limit=CLASSIFY_PER_IP)
+    if wait is not None:
+        raise HTTPException(429, f"слишком много обращений к классификации с одного адреса: "
+                                 f"не больше {CLASSIFY_PER_IP} за {RATE_WINDOW_S // 60} минут. "
+                                 f"Повторите через {-(-wait // 60)} мин.")
     rt = runtime()
     model = rt["model"]
     if model is None:
@@ -2104,7 +2344,7 @@ def classify(req: ClassifyRequest) -> dict:
     card = MODEL_CARDS.get(info.get("key")) or MODEL_CARDS["stage1"]
     if req.route not in ("auto", *ROUTE_ALIASES):
         raise HTTPException(400, "route: auto, «описание» или «термин» (прежние имена stage1, stage2)")
-    names = list(dict.fromkeys(n.strip() for n in req.names if n.strip()))[:50]
+    names = list(dict.fromkeys(n.strip() for n in req.names if n.strip()))[:CLASSIFY_NAMES_MAX]
     forced = ROUTE_ALIASES.get(req.route)
     routes = {n: (forced or classify_route(n)) for n in names}
 
@@ -2201,6 +2441,33 @@ INDEX_HTML = (ROOT / "static" / "index.html").read_text(encoding="utf-8")
 WEB_DIST = ROOT / "web" / "dist"
 
 
+def _dist_file(path: str) -> Path | None:
+    """Файл собранного интерфейса по пути из запроса — или None.
+
+    `pathlib` склеивает пути так, что абсолютный справа ПОБЕЖДАЕТ левый:
+    `Path("/app/web/dist") / "/etc/passwd"` — это `/etc/passwd`, и прежняя
+    проверка «в пути нет ..» этого не ловила. Воспроизведено 21.09.2026:
+    `GET //etc/passwd` отдавал 200 и содержимое файла. В образе `api` каталога
+    web/dist нет, поэтому на стенде маршрут не регистрировался вовсе, но он
+    живёт везде, где app.py поднимают поверх собранного интерфейса — то есть
+    ровно на пути «локальный запуск без Docker» из README.
+
+    Поэтому путь разрешаем целиком (`resolve` заодно разворачивает симлинки
+    наружу) и требуем, чтобы он остался внутри web/dist.
+    """
+    rel = (path or "").lstrip("/")
+    if not rel:
+        return None
+    try:
+        root = WEB_DIST.resolve(strict=True)
+        f = (root / rel).resolve(strict=True)
+    except (OSError, RuntimeError, ValueError):
+        return None
+    if not f.is_relative_to(root) or not f.is_file():
+        return None
+    return f
+
+
 @app.get("/v1", response_class=HTMLResponse)
 def index_v1() -> HTMLResponse:
     """Библиометрический интерфейс v1 — оставлен для сравнения."""
@@ -2209,6 +2476,7 @@ def index_v1() -> HTMLResponse:
 
 if (WEB_DIST / "index.html").exists():
     # Собранный React-интерфейс: статика плюс SPA-fallback на index.html.
+    from fastapi.responses import Response  # noqa: E402
     from fastapi.staticfiles import StaticFiles  # noqa: E402
 
     app.mount("/assets", StaticFiles(directory=str(WEB_DIST / "assets")), name="assets")
@@ -2216,11 +2484,14 @@ if (WEB_DIST / "index.html").exists():
 
     @app.get("/{path:path}")
     def spa(path: str):
-        f = WEB_DIST / path
-        if path and f.is_file() and ".." not in path:
-            import mimetypes
-            from fastapi.responses import Response
-            return Response(f.read_bytes(), media_type=mimetypes.guess_type(path)[0] or "application/octet-stream")
+        # Опечатка в адресе метода не должна отдавать 200 и страницу
+        # интерфейса: эксперт, проверяющий API курлом, обязан увидеть ошибку.
+        if (path or "").lstrip("/").startswith("api/"):
+            raise HTTPException(404, "нет такого метода API — список в docs/api.md")
+        f = _dist_file(path)
+        if f is not None:
+            return Response(f.read_bytes(),
+                            media_type=mimetypes.guess_type(f.name)[0] or "application/octet-stream")
         return HTMLResponse(SPA_HTML)
 else:
     @app.get("/", response_class=HTMLResponse)

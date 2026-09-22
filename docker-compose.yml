@@ -1,9 +1,25 @@
 # Полный стенд одной командой: docker compose up --build
 # Сервисы разделены по ролям, как требует ТЗ: хранилище, парсинг (worker),
 # инференс и API (api), интерфейс (web).
+
+# Ротация логов docker. Драйвер json-file по умолчанию пишет без ограничений,
+# а логов тут много: WS_LOG_LEVEL=INFO на всё дерево ws.*, свой access-лог и
+# access-лог uvicorn, плюс строка на каждый опрос задания (раз в 1,5 с на
+# открытую вкладку — около 400 строк на один поиск). Две недели публичного
+# стенда без присмотра на диске в 30 ГБ — ровно тот отказ, который случается
+# в последний день. 20 МБ × 5 файлов на сервис.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "5"
+
 services:
   db:
-    image: postgres:16-alpine
+    # Версия закреплена целиком: плавающий тег означает, что образ, собранный
+    # жюри через две недели, отличается от проверенного нами.
+    image: postgres:16.15-alpine
+    logging: *logging
     environment:
       POSTGRES_DB: signals
       POSTGRES_USER: signals
@@ -18,6 +34,7 @@ services:
 
   api:
     build: .
+    logging: *logging
     env_file: .env
     environment:
       DATABASE_URL: postgresql+psycopg://signals:${POSTGRES_PASSWORD:-signals}@db:5432/signals
@@ -45,8 +62,15 @@ services:
       - wsdata:/data
     ports:
       - "8000:8000"
+    # Проверяем готовность, а не здоровье. /api/health отдаёт 503 при любой
+    # деградации — в том числе когда нет ключей Yandex AI Studio, а без них
+    # стенд и не обязан считать этап 2. Эксперт, поднявший стек по README без
+    # ключей, видел из-за этого `Up (unhealthy)` сразу после `docker compose
+    # up` — худший первый кадр по критерию «успешность развёртывания по
+    # инструкции». /api/ready отвечает 200, пока процесс жив, воркеры целы и
+    # база на связи, и так же лечит пул воркеров, как раньше /api/health.
     healthcheck:
-      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=5)\""]
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/ready', timeout=5)\""]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -57,6 +81,7 @@ services:
 
   web:
     build: ./web
+    logging: *logging
     ports:
       - "3000:80"
     # Без своей проверки зависший nginx выглядел здоровым: снаружи стенд не
@@ -72,6 +97,7 @@ services:
 
   worker:
     build: .
+    logging: *logging
     env_file: .env
     environment:
       DATABASE_URL: postgresql+psycopg://signals:${POSTGRES_PASSWORD:-signals}@db:5432/signals

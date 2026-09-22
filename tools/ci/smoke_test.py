@@ -297,6 +297,52 @@ print(f"   /api/health: {r.status_code}, статус {h['status']}, верси�
 print(f"   расход ({расход['окно']}): обращений {итого['обращений']}, "
       f"кредитов OpenAlex {итого['кредитов']}, {итого['рублей']} ₽")
 
+step("готовность отдельно от здоровья")
+# Без ключей Yandex AI Studio /api/health честно отдаёт 503 — и пока на этот код
+# был завязан healthcheck контейнера, эксперт, поднявший стек по README, видел
+# `Up (unhealthy)` сразу после `docker compose up`. Готовность отвечает про
+# другое: процесс жив, пул воркеров цел, база на связи.
+r = client.get("/api/ready")
+assert r.status_code == 200, f"/api/ready: HTTP {r.status_code} — контейнер будет unhealthy"
+готовность = r.json()
+for key in ("готов", "версия", "база", "воркеров"):
+    assert key in готовность, f"/api/ready: нет поля {key}"
+assert готовность["готов"] is True and готовность["база"]["доступна"] is True
+assert готовность["воркеров"] == h["настройки"]["воркеров"], "пул не поднялся"
+print(f"   /api/ready: 200, воркеров {готовность['воркеров']}, база на связи")
+
+step("пример окружения не понижает настройки стенда")
+# `docker compose` читает .env дважды: как env_file контейнера и как источник
+# подстановок ${VAR:-умолчание}. Значение из примера сильнее умолчания compose,
+# поэтому занижение здесь означает, что каждый, кто развернул стенд по README,
+# получил другой стенд — ровно так TTL 1440 превращался в 360, а предел
+# времени 1200 в 600.
+пример: dict[str, str] = {}
+for line in (ROOT / ".env.example").read_text(encoding="utf-8").splitlines():
+    line = line.strip()
+    if line and not line.startswith("#") and "=" in line:
+        k, v = line.split("=", 1)
+        пример[k.strip()] = v.strip()
+умолчания = dict(re.findall(r'_env_int\("(WS_\w+)",\s*(\d+)', (ROOT / "app.py").read_text()))
+for имя in ("WS_QUERY_WORKERS", "WS_QUEUE_MAX", "WS_RESULT_TTL_MIN", "WS_RATE_PER_IP",
+            "WS_RATE_WINDOW_MIN", "WS_MAX_QUERY_CHARS"):
+    assert имя in пример, f".env.example: пропал {имя}"
+    assert пример[имя] == умолчания[имя], (
+        f".env.example: {имя}={пример[имя]}, а в app.py умолчание {умолчания[имя]}")
+прод = (ROOT / "deploy" / "docker-compose.prod.yml").read_text(encoding="utf-8")
+стендовый_таймаут = int(re.search(r"WS_QUERY_TIMEOUT_S:\s*\$\{WS_QUERY_TIMEOUT_S:-(\d+)\}",
+                                  прод).group(1))
+assert int(пример["WS_QUERY_TIMEOUT_S"]) >= стендовый_таймаут, (
+    f".env.example понижает предел времени до {пример['WS_QUERY_TIMEOUT_S']} с "
+    f"при стендовых {стендовый_таймаут}")
+assert "POSTGRES_PASSWORD" in пример, ".env.example: нет POSTGRES_PASSWORD"
+требование_прогрева = int(re.search(r"--require-ttl-min\s+(\d+)",
+                                    (ROOT / "deploy" / "ws-warmup.service").read_text()).group(1))
+assert int(пример["WS_RESULT_TTL_MIN"]) >= требование_прогрева, (
+    "стенд, поднятый по .env.example, отказал бы собственному ночному прогреву")
+print(f"   .env.example сходится с кодом; TTL {пример['WS_RESULT_TTL_MIN']} мин, "
+      f"предел {пример['WS_QUERY_TIMEOUT_S']} с")
+
 step("валидация запроса")
 assert client.post("/api/query", json={"text": "   "}).status_code == 400, "пустой запрос не отклонён"
 assert client.post("/api/query", json={"text": "я" * 1000}).status_code == 400, "длинный запрос не отклонён"

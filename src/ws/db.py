@@ -11,7 +11,7 @@ import os
 from datetime import datetime, timezone
 
 from sqlalchemy import (JSON, DateTime, Float, ForeignKey, Integer, String,
-                        Text, create_engine)
+                        Text, create_engine, select)
 from sqlalchemy.orm import (DeclarativeBase, Mapped, mapped_column,
                             relationship, sessionmaker)
 
@@ -24,6 +24,37 @@ class Base(DeclarativeBase):
 
 def _now() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def _cut(value, length: int):
+    """Обрезать значение под длину колонки.
+
+    SQLite длину `String(n)` не проверяет, а PostgreSQL проверяет: одно
+    длинное поле из нового источника (дата в полном формате ISO в колонке на
+    десять символов, длинное имя кандидата) роняет `persist_result` целиком.
+    Ответ жюри при этом виден — его отдаёт задание, — а вот таблицы
+    `queries/candidates/documents/cards/model_log` по этому запросу остаются
+    пустыми, то есть обещание ТЗ «каждый кандидат и каждый источник
+    сохраняются в базе» тихо перестаёт выполняться. Усечение схему не меняет:
+    это защита на записи.
+    """
+    if value is None:
+        return None
+    return str(value)[:length] or None
+
+
+def _iso(dt: datetime | None) -> str | None:
+    """Время из базы в ISO — всегда с явной зоной.
+
+    В PostgreSQL колонка объявлена `DateTime(timezone=True)` и отдаёт `+00:00`,
+    а SQLite хранит значение наивным, хотя пишем мы туда UTC (`_now`). Браузер
+    наивную строку читает как МЕСТНОЕ время, и шапка отчёта на локальном
+    запуске показывала время на часовой пояс раньше — у московского эксперта
+    «19:47» вместо «22:47».
+    """
+    if dt is None:
+        return None
+    return (dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)).isoformat()
 
 
 class Query(Base):
@@ -129,55 +160,64 @@ def init_db(engine=None):
 def persist_result(session_factory, result: dict) -> int:
     """Сохранить ответ этапа 2 целиком; вернуть id запроса."""
     with session_factory() as s:
-        q = Query(text=result.get("query", ""), area=(result.get("parsed") or {}).get("area"),
+        q = Query(text=result.get("query", ""),
+                  area=_cut((result.get("parsed") or {}).get("area"), 64),
                   terms_en=(result.get("parsed") or {}).get("terms_en", []),
                   finished_at=_now(), stats=result.get("stats", {}))
         s.add(q)
         s.flush()
         for r in result.get("trends", []):
-            c = Candidate(query_id=q.id, name_en=r["name_en"], name_ru=r.get("name_ru"),
+            c = Candidate(query_id=q.id, name_en=_cut(r["name_en"], 256) or "",
+                          name_ru=_cut(r.get("name_ru"), 256),
                           features=r.get("features", {}), probability=r.get("probability"),
-                          stage=r.get("stage_ru"), stage_points=r.get("stage"),
-                          trend=r.get("trend_ru"), trend_points=r.get("trend"),
+                          stage=_cut(r.get("stage_ru"), 32), stage_points=r.get("stage"),
+                          trend=_cut(r.get("trend_ru"), 32), trend_points=r.get("trend"),
                           score=r.get("score"), rank=r.get("rank"), status="топ",
                           predictors=r.get("predictors", []))
             s.add(c)
             s.flush()
             for d in r.get("documents", []):
                 s.add(Document(candidate_id=c.id, title=d.get("title", ""), url=d.get("url", ""),
-                               published=d.get("published"), source_name=d.get("source_name", ""),
-                               source_type=d.get("source_type", ""), language=d.get("language", ""),
+                               published=_cut(d.get("published"), 10),
+                               source_name=_cut(d.get("source_name"), 64) or "",
+                               source_type=_cut(d.get("source_type"), 32) or "",
+                               language=_cut(d.get("language"), 8) or "",
                                trust_level=int(d.get("trust_level", 4)), snippet=d.get("snippet"),
                                summary_ru=d.get("summary_ru"), extra=d.get("extra", {})))
             card = r.get("card") or {}
             if card.get("description"):
                 s.add(Card(candidate_id=c.id, description=card["description"],
                            advantage=card.get("advantage", ""), case_example=card.get("case", ""),
-                           explanation=card.get("explanation", ""), model=result.get("model", "")))
+                           explanation=card.get("explanation", ""),
+                           model=_cut(result.get("model"), 64) or ""))
         # Позиции ниже ТОП: признаны слабыми сигналами, но мест не хватило. Это
         # тоже результат анализа, и ТЗ требует хранить его в базе; карточек у
         # них нет (карточку модель пишет только для ТОП), документы — в короткой
         # форме, как они отданы в ответе.
         for r in result.get("also_included") or []:
-            c = Candidate(query_id=q.id, name_en=r["name_en"], name_ru=r.get("name_ru"),
+            c = Candidate(query_id=q.id, name_en=_cut(r["name_en"], 256) or "",
+                          name_ru=_cut(r.get("name_ru"), 256),
                           probability=r.get("probability"),
-                          stage=r.get("stage_ru"), stage_points=r.get("stage"),
-                          trend=r.get("trend_ru"), trend_points=r.get("trend"),
+                          stage=_cut(r.get("stage_ru"), 32), stage_points=r.get("stage"),
+                          trend=_cut(r.get("trend_ru"), 32), trend_points=r.get("trend"),
                           score=r.get("score"), rank=r.get("rank"), status="ниже ТОП")
             s.add(c)
             s.flush()
             for d in r.get("sources") or []:
                 s.add(Document(candidate_id=c.id, title=d.get("title", ""), url=d.get("url", ""),
-                               published=(d.get("date") or "")[:10] or None,
-                               source_name=d.get("source_name", ""),
-                               source_type=d.get("source_type", ""), language=d.get("language", ""),
+                               published=_cut(d.get("date"), 10),
+                               source_name=_cut(d.get("source_name"), 64) or "",
+                               source_type=_cut(d.get("source_type"), 32) or "",
+                               language=_cut(d.get("language"), 8) or "",
                                trust_level=int(d.get("trust") or 4)))
         for r in result.get("excluded", []):
-            s.add(Candidate(query_id=q.id, name_en=r["name_en"], name_ru=r.get("name_ru"),
+            s.add(Candidate(query_id=q.id, name_en=_cut(r["name_en"], 256) or "",
+                            name_ru=_cut(r.get("name_ru"), 256),
                             probability=r.get("probability"), score=r.get("score"),
                             status="исключён", exclusion_reason=r.get("exclusion_reason")))
         for m in result.get("model_log", []):
-            s.add(ModelLog(query_id=q.id, step=m.get("step", ""), model=m.get("model", ""),
+            s.add(ModelLog(query_id=q.id, step=_cut(m.get("step"), 64) or "",
+                           model=_cut(m.get("model"), 64) or "",
                            tokens_in=m.get("tokens_in", 0), tokens_out=m.get("tokens_out", 0),
                            latency_ms=m.get("latency_ms", 0)))
         s.commit()
@@ -211,6 +251,17 @@ class Job(Base):
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+def _norm_key(norm: str | None) -> str:
+    """Ключ дедупликации в том виде, в каком он лежит в колонке `norm`.
+
+    Запись усекает его до длины колонки, значит и поиск обязан искать по
+    усечённому: иначе очень длинный нормализованный запрос (NFKC разворачивает
+    символы вида «㍿» вчетверо) никогда не нашёлся бы в базе и считался бы
+    заново — за деньги.
+    """
+    return (norm or "")[:400]
+
+
 def _job_to_dict(j: "Job", with_result: bool = True) -> dict:
     out = {
         "job_id": j.id,
@@ -224,8 +275,8 @@ def _job_to_dict(j: "Job", with_result: bool = True) -> dict:
         "trends": j.trends or 0,
         "seconds": j.seconds,
         "db_query_id": j.db_query_id,
-        "created_at": j.created_at.isoformat() if j.created_at else None,
-        "finished_at": j.finished_at.isoformat() if j.finished_at else None,
+        "created_at": _iso(j.created_at),
+        "finished_at": _iso(j.finished_at),
     }
     if with_result:
         out["result"] = j.result
@@ -240,7 +291,7 @@ def save_job(session_factory, job: dict) -> None:
             row = Job(id=job["job_id"])
             s.add(row)
         row.text = job.get("query", "")
-        row.norm = (job.get("norm") or "")[:400]
+        row.norm = _norm_key(job.get("norm"))
         row.top = int(job.get("top", 15) or 15)
         row.status = job.get("status", "done")
         row.stage = job.get("stage")
@@ -267,15 +318,37 @@ def find_job_by_norm(session_factory, norm: str, top: int, since: datetime) -> d
     """Последнее успешное задание с таким же нормализованным запросом — для дедупликации."""
     with session_factory() as s:
         row = (s.query(Job)
-               .filter(Job.norm == norm, Job.top == top, Job.status == "done",
+               .filter(Job.norm == _norm_key(norm), Job.top == top, Job.status == "done",
                        Job.finished_at >= since)
                .order_by(Job.finished_at.desc())
                .first())
         return _job_to_dict(row) if row else None
 
 
+# Колонки сводки: всё, кроме `result` и `log`. Перечислены явно, потому что
+# ORM иначе тянет строку целиком.
+_SUMMARY_COLS = (Job.id, Job.text, Job.norm, Job.top, Job.status, Job.stage, Job.error,
+                 Job.trends, Job.seconds, Job.db_query_id, Job.created_at, Job.finished_at)
+
+
 def recent_jobs(session_factory, limit: int = 20) -> list[dict]:
-    """Сводки последних заданий без тяжёлого JSON результата."""
+    """Сводки последних заданий без тяжёлого JSON результата.
+
+    Колонки перечислены явно не для красоты: `Job.result` — это полный ответ
+    этапа 2, до полумегабайта JSON на строку. Прежний `s.query(Job)` грузил и
+    разбирал его, чтобы `_job_to_dict(with_result=False)` тут же выбросил.
+    Замер 21.09.2026 на реалистичных данных (82 строки по 0,46 МБ):
+    `recent_jobs(100)` стоил 0,72 с и 103 МБ пиковой памяти против 0,045 с и
+    0,6 МБ при выборе нужных колонок. Эндпоинт /api/jobs публичный, а у
+    контейнера `api` потолок памяти 1 920 МБ — десяток одновременных вызовов
+    означал OOM посреди запроса жюри.
+    """
     with session_factory() as s:
-        rows = s.query(Job).order_by(Job.created_at.desc()).limit(max(1, min(limit, 100))).all()
-        return [_job_to_dict(r, with_result=False) for r in rows]
+        rows = s.execute(select(*_SUMMARY_COLS)
+                         .order_by(Job.created_at.desc())
+                         .limit(max(1, min(int(limit or 20), 100)))).all()
+    return [{"job_id": r.id, "query": r.text, "norm": r.norm, "top": r.top,
+             "status": r.status, "stage": r.stage or "", "error": r.error, "log": [],
+             "trends": r.trends or 0, "seconds": r.seconds, "db_query_id": r.db_query_id,
+             "created_at": _iso(r.created_at), "finished_at": _iso(r.finished_at)}
+            for r in rows]

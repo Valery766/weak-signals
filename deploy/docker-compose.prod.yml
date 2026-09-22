@@ -5,9 +5,25 @@
 # Важно: списки в compose при слиянии СКЛАДЫВАЮТСЯ, поэтому `ports: []` порты
 # базового файла не убирает — нужен тег `!reset`. Без него 8000 и 3000 были бы
 # открыты в интернет, а Docker публикует порты в обход файрвола ufw.
+
+# Ротация логов docker: по 20 МБ на файл, пять файлов на сервис. Якоря в YAML
+# действуют в пределах файла, поэтому блок повторён здесь — он должен достаться
+# и caddy, которого в базовом compose нет. Смысл — в §«Ротация логов»
+# docs/stand.md: диск ВМ 30 ГБ, а экспертиза идёт две недели без присмотра.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "5"
+
 services:
   api:
     ports: !reset []
+    logging: *logging
+    # Healthcheck наследуется из базового docker-compose.yml и с 22.09.2026
+    # проверяет /api/ready, а не /api/health: здоровье отдаёт 503 при любой
+    # деградации, и кратковременный провал базы трижды подряд заставлял сторожа
+    # перезапускать контейнеры, возможно посреди запроса жюри.
     # Предел времени на задание у стенда выше базовых 600 с. Причина замерена:
     # холодный прогон по новой области («перспективные решения в финтехе»,
     # 20.09) занял 758 с — жюри получало ошибку по времени на расчёте, который
@@ -35,22 +51,28 @@ services:
   worker:
     volumes:
       - /srv/ws-data:/data
+    logging: *logging
     restart: unless-stopped
     mem_limit: 512m
     stop_grace_period: 30s
 
   db:
+    logging: *logging
     restart: unless-stopped
     mem_limit: 512m
     stop_grace_period: 30s
 
   web:
     ports: !reset []
+    logging: *logging
     restart: unless-stopped
     mem_limit: 128m
 
   caddy:
-    image: caddy:2-alpine
+    # Версия закреплена целиком: плавающий тег означает, что при следующей
+    # выкладке на стенде окажется непроверенный образ.
+    image: caddy:2.11.4-alpine
+    logging: *logging
     restart: unless-stopped
     mem_limit: 128m
     ports:

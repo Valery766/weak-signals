@@ -5,12 +5,16 @@ python-dotenv>=1.0
 requests>=2.32
 httpx>=0.27
 feedparser>=6.0
-numpy>=1.26
-pandas>=2.2
-scipy>=1.13
-# Модели data/model/*.joblib записаны scikit-learn 1.9.1; на более старой ветке
-# распаковка pickle не гарантируется (InconsistentVersionWarning и хуже).
-scikit-learn>=1.9,<2
+# Верхние границы у научного стека — не осторожность, а воспроизводимость:
+# жюри собирает образ через две недели после нас, и мажорное обновление numpy
+# или pandas меняет поведение внутри pickle-распаковки моделей.
+numpy>=1.26,<3
+pandas>=2.2,<4
+scipy>=1.13,<2
+# Точная версия: именно ею записаны data/model/*.joblib. На другой ветке
+# распаковка pickle даёт InconsistentVersionWarning, а в худшем случае —
+# другое поведение модели, то есть другие числа в отчёте жюри.
+scikit-learn==1.9.1
 joblib>=1.4
 SQLAlchemy>=2.0
 psycopg[binary]>=3.1

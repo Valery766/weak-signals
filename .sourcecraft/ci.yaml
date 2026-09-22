@@ -109,6 +109,12 @@ workflows:
               # в интернет), а поддержка тега есть не во всех версиях compose.
               - if docker compose version >/dev/null 2>&1; then docker compose config --quiet && echo "compose OK"; else echo "compose plugin is absent on the worker, skipped"; fi
               - if docker compose version >/dev/null 2>&1; then docker compose -f docker-compose.yml -f deploy/docker-compose.prod.yml config --quiet && echo "prod compose OK"; else echo "skipped"; fi
+              # `.env` читается compose ДВАЖДЫ: как env_file контейнера и как источник
+              # подстановок ${VAR:-умолчание}. Поэтому значение из .env.example сильнее
+              # умолчания в compose, и занижение там меняет поведение стенда у каждого,
+              # кто развернул решение по README: так окно дедупликации 1440 превращалось
+              # в 360, а предел времени 1200 — в 600. Проверяем итоговую подстановку.
+              - if docker compose version >/dev/null 2>&1; then docker compose -f docker-compose.yml -f deploy/docker-compose.prod.yml config | grep -E 'WS_RESULT_TTL_MIN:\s*"?1440' && docker compose -f docker-compose.yml -f deploy/docker-compose.prod.yml config | grep -E 'WS_QUERY_TIMEOUT_S:\s*"?1200' && echo "compose values OK"; else echo "skipped"; fi
 
   ai-review:
     tasks:
