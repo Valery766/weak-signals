@@ -363,12 +363,25 @@ def test_mature_mass_technology_by_breadth(prediction, market_docs):
 
 
 def test_mature_by_wikipedia_stays_behind_probability_gate(prediction, market_docs):
-    """Жёстким это правило делать нельзя: организаторы зовут слабым сигналом
-    и swarm robotics со статьёй 2004 года."""
-    feats = {"wiki_exists_en": 1.0, "wiki_age": 22.0, "openalex_total": 7.93}
+    """Мягкое правило (статья от шести лет, ~400 публикаций) остаётся ниже ворот:
+    организаторы зовут слабым сигналом и swarm robotics со статьёй 2004 года —
+    пока наука по ней растёт, уверенный классификатор её оставляет."""
+    feats = {"wiki_exists_en": 1.0, "wiki_age": 22.0, "openalex_total": 7.93, "openalex_growth": 1.2}
     assert stage2.exclusion_reason("swarm robotics", prediction(0.64), feats, market_docs) is None
     reason = stage2.exclusion_reason("swarm robotics", prediction(0.05), feats, market_docs)
     assert reason and reason.startswith("зрелая технология: статья в Википедии 22 лет")
+
+
+def test_mature_by_wikipedia_with_big_stagnant_science_is_hard_rule(prediction, market_docs):
+    """LFP-катоды: статья 19 лет, ~1 700 публикаций, роста нет — зрелая при любой
+    вероятности. Проверка «как жюри» 22.09.2026 нашла их первыми в ТОП с 0,87."""
+    feats = {"wiki_exists_en": 1.0, "wiki_age": 19.0, "openalex_total": 7.4, "openalex_growth": 0.1}
+    reason = stage2.exclusion_reason("lfp cathodes", prediction(0.87), feats, market_docs)
+    assert reason and reason.startswith("зрелая технология: статья в Википедии 19 лет")
+    assert "сформированное направление" in reason
+    # Растущая наука при той же статье — правило молчит: направление ещё движется.
+    feats["openalex_growth"] = 1.4
+    assert stage2.exclusion_reason("lfp cathodes", prediction(0.87), feats, market_docs) is None
 
 
 # --------------------------------------------------------------------------
