@@ -32,6 +32,13 @@ export function ruDateTime(ms: number): string {
   return `${p(d.getDate())}.${p(d.getMonth() + 1)}.${d.getFullYear()}, ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
+/** Отметка времени из ответа сервиса (ISO) → «22.09.2026, 09:14». Мусор — прочерк. */
+export function ruDateTimeIso(iso: string | null | undefined): string {
+  if (!iso) return '—';
+  const ms = Date.parse(iso);
+  return Number.isNaN(ms) ? '—' : ruDateTime(ms);
+}
+
 /** Первая фраза описания — для свёрнутой карточки. */
 export function firstSentence(text: string | undefined, limit = 190): string {
   if (!text) return '';

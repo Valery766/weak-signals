@@ -1,31 +1,117 @@
-/* Деловой аналитический стиль: белый фон, графитовый текст, один акцент. */
+/* Деловой аналитический стиль: белый фон, графитовый текст, один акцент —
+   тёмно-фиолетовый из гаммы заказчика. Все цвета живут переменными: от них
+   зависят тёмная тема (переключатель в шапке) и печать, которая обязана
+   остаться светлой при любой теме. Правила ниже цветов не знают — только имена. */
 
 :root {
+  /* Поверхности и текст */
   --bg: #ffffff;
-  --bg-soft: #f6f8fb;
-  --bg-sunken: #eef2f7;
-  --text: #16202f;
-  --text-2: #43526a;
-  --muted: #7b8798;
-  --line: #e2e8f0;
-  --line-2: #cdd7e4;
-  --accent: #1c4ed8;
-  --accent-dark: #163eab;
-  --accent-soft: #eaf0fe;
+  --bg-soft: #f7f6fb;
+  --bg-sunken: #edeaf5;
+  --text: #1a1824;
+  --text-2: #4b4860;
+  --muted: #7a7690;
+  --line: #e6e3ef;
+  --line-2: #cec9de;
+
+  /* Фирменная гамма: глубокий фиолетовый, сиреневая подложка. */
+  --brand-1: #4b1e7a;
+  --brand-2: #2b0f4a;
+  --grad: linear-gradient(135deg, var(--brand-1), var(--brand-2));
+  --accent: #5b2d90;
+  --accent-dark: #43206c;
+  --accent-soft: #f3ecfb;
+  --accent-line: #ded0f1;
+  --btn-grad: linear-gradient(135deg, #5b2d90, #3a1566);
+  --btn-grad-hover: linear-gradient(135deg, #4d2480, #2f1056);
+
+  /* Смысловые цвета. У каждого — текст, подложка и рамка: пометки и плашки
+     собираются из этой тройки и потому одинаково читаются в обеих темах. */
   --neg: #b03a30;
   --neg-soft: #fbeceb;
+  --neg-line: #edc9c5;
+  --neg-text: #7e2a22;
   --ok: #157a52;
+  --ok-soft: #e8f5ef;
+  --ok-line: #c2e2d3;
+  --ok-text: #14523a;
   --warn: #9a6608;
+  --warn-soft: #fdf6e6;
+  --warn-line: #f0dfb6;
+  --warn-text: #6b4f12;
+  --neutral-soft: #f2efee;
+  --neutral-line: #ddd5d3;
+  --neutral-text: #6a5c5a;
+  --kb-soft: #efe9fb;
+  --kb-text: #4a2c8a;
+  --kb-line: #8a83d1;
+  --placeholder: #a9a4b8;
+
   --radius: 8px;
-  --shadow: 0 1px 2px rgba(22, 32, 47, 0.06), 0 6px 16px rgba(22, 32, 47, 0.05);
+  --shadow: 0 1px 2px rgba(26, 24, 36, 0.06), 0 6px 16px rgba(26, 24, 36, 0.06);
   --font: -apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, 'Helvetica Neue', Arial,
     'Noto Sans', 'PT Sans', 'Liberation Sans', sans-serif;
   --mono: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace;
 }
 
+/* Тёмная тема. Включается ТОЛЬКО кнопкой в шапке: системную настройку не
+   слушаем, потому что отчёт показывают с чужого ноутбука и тема не должна
+   меняться сама посреди показа. Подложки уведены в фиолетовый, а не в серый,
+   чтобы гамма осталась одной и той же. */
+:root[data-theme='dark'] {
+  --bg: #141220;
+  --bg-soft: #1c1930;
+  --bg-sunken: #262039;
+  --text: #ecebf3;
+  --text-2: #bfbacd;
+  --muted: #918ca6;
+  --line: #2d2842;
+  --line-2: #433c5e;
+
+  --brand-1: #6a35a8;
+  --brand-2: #3a1566;
+  --accent: #b79cf0;
+  --accent-dark: #cfbcf9;
+  --accent-soft: #2a2245;
+  --accent-line: #453b6d;
+  --btn-grad: linear-gradient(135deg, #7b4cc0, #4a2183);
+  --btn-grad-hover: linear-gradient(135deg, #8b5cd0, #5a2c98);
+
+  --neg: #ef958b;
+  --neg-soft: #382025;
+  --neg-line: #5d3138;
+  --neg-text: #f3b3aa;
+  --ok: #6dd2a6;
+  --ok-soft: #16322a;
+  --ok-line: #2b5849;
+  --ok-text: #93dcbc;
+  --warn: #e3b75f;
+  --warn-soft: #322810;
+  --warn-line: #574722;
+  --warn-text: #e9c98a;
+  --neutral-soft: #2a2437;
+  --neutral-line: #3f3852;
+  --neutral-text: #bfbacd;
+  --kb-soft: #2b2350;
+  --kb-text: #c6b2f6;
+  --kb-line: #6f62b8;
+  --placeholder: #726d88;
+
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.5), 0 8px 24px rgba(0, 0, 0, 0.38);
+}
+
 * { box-sizing: border-box; }
 
-html, body, #root { height: 100%; }
+html, body { height: 100%; }
+
+/* Колонка на всю высоту окна: содержимое растягивается, футер прижат к низу
+   даже на короткой странице (ошибка, пустой архив). */
+#root {
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+.site-main { flex: 1 0 auto; }
 
 body {
   margin: 0;
@@ -40,7 +126,7 @@ body {
 a { color: var(--accent); text-decoration: none; }
 a:hover { text-decoration: underline; }
 
-h1, h2, h3, h4 { margin: 0; font-weight: 650; letter-spacing: -0.01em; line-height: 1.25; }
+h1, h2, h3, h4 { margin: 0; font-weight: 650; letter-spacing: -0.015em; line-height: 1.22; }
 
 .page { max-width: 1220px; margin: 0 auto; padding: 0 28px 72px; }
 .page--narrow { max-width: 940px; }
@@ -53,6 +139,14 @@ h1, h2, h3, h4 { margin: 0; font-weight: 650; letter-spacing: -0.01em; line-heig
   position: sticky;
   top: 0;
   z-index: 20;
+}
+/* Фирменная полоса над шапкой — единственное место, где градиент заказчика
+   идёт сплошной заливкой. Три пикселя: отметка, а не оформление. */
+.nav::before {
+  content: '';
+  display: block;
+  height: 3px;
+  background: var(--grad);
 }
 .nav__inner {
   max-width: 1220px;
@@ -79,28 +173,50 @@ h1, h2, h3, h4 { margin: 0; font-weight: 650; letter-spacing: -0.01em; line-heig
 .nav__link--active { color: var(--accent); background: var(--accent-soft); font-weight: 600; }
 .nav__mock {
   font-size: 11px;
-  color: var(--warn);
-  border: 1px solid #f0dfb6;
-  background: #fdf6e6;
+  color: var(--warn-text);
+  border: 1px solid var(--warn-line);
+  background: var(--warn-soft);
   border-radius: 999px;
   padding: 2px 9px;
   white-space: nowrap;
 }
 
+/* Переключатель темы: одна кнопка на два состояния (луна / солнце). */
+.theme-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  margin-left: 6px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--bg);
+  color: var(--text-2);
+  cursor: pointer;
+}
+.theme-toggle:hover { background: var(--bg-soft); color: var(--accent); border-color: var(--accent-line); }
+
 /* ---------- Главная / форма запроса ---------- */
 
-.hero { padding: 46px 0 8px; }
-.hero h1 { font-size: 30px; margin-bottom: 10px; }
-.hero__lead { color: var(--text-2); max-width: 760px; font-size: 15.5px; margin: 0 0 26px; }
+/* Первый экран: крупный заголовок, одна фраза о том, что делает сервис, и
+   сразу поле запроса. Подробное объяснение — строкой под полем: оно нужно,
+   но не должно стоять между человеком и строкой поиска. */
+.hero { padding: 52px 0 8px; }
+.hero--tight { padding-bottom: 0; }
+.hero h1 { font-size: 34px; margin-bottom: 12px; }
+.hero__lead { color: var(--text-2); max-width: 700px; font-size: 17px; line-height: 1.5; margin: 0 0 24px; }
+.hero__note { color: var(--muted); max-width: 860px; font-size: 13.5px; line-height: 1.5; margin: 14px 0 0; }
 
 .search-box {
   border: 1px solid var(--line-2);
-  border-radius: var(--radius);
+  border-radius: 10px;
   background: var(--bg);
   box-shadow: var(--shadow);
   padding: 14px 16px 12px;
 }
-.search-box:focus-within { border-color: var(--accent); }
+.search-box:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft), var(--shadow); }
 .search-box textarea {
   width: 100%;
   border: 0;
@@ -113,7 +229,7 @@ h1, h2, h3, h4 { margin: 0; font-weight: 650; letter-spacing: -0.01em; line-heig
   background: transparent;
   min-height: 58px;
 }
-.search-box textarea::placeholder { color: #a8b3c2; }
+.search-box textarea::placeholder { color: var(--placeholder); }
 .search-box__row {
   display: flex;
   align-items: center;
@@ -129,19 +245,40 @@ h1, h2, h3, h4 { margin: 0; font-weight: 650; letter-spacing: -0.01em; line-heig
   font-family: inherit;
   font-size: 14.5px;
   font-weight: 600;
-  border-radius: 6px;
-  border: 1px solid var(--accent);
-  background: var(--accent);
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background-color: var(--brand-1);
+  background-image: var(--btn-grad);
   color: #fff;
   padding: 9px 18px;
   cursor: pointer;
   white-space: nowrap;
 }
-.btn:hover:not(:disabled) { background: var(--accent-dark); border-color: var(--accent-dark); }
+.btn:hover:not(:disabled) { background-image: var(--btn-grad-hover); }
 .btn:disabled { opacity: 0.5; cursor: default; }
-.btn--ghost { background: transparent; color: var(--text-2); border-color: var(--line-2); }
+.btn--ghost {
+  background-color: transparent;
+  background-image: none;
+  color: var(--text-2);
+  border-color: var(--line-2);
+}
 .btn--ghost:hover:not(:disabled) { background: var(--bg-soft); color: var(--text); border-color: var(--line-2); }
 .btn--sm { padding: 5px 11px; font-size: 13px; font-weight: 500; }
+
+/* Однострочное поле ввода (поиск по архиву). */
+.field {
+  font-family: inherit;
+  font-size: 14px;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--line-2);
+  border-radius: 7px;
+  padding: 8px 12px;
+  min-width: 290px;
+  outline: none;
+}
+.field:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.field::placeholder { color: var(--placeholder); }
 
 .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px; align-items: center; }
 .chips__label { font-size: 12.5px; color: var(--muted); margin-right: 2px; }
@@ -155,8 +292,8 @@ h1, h2, h3, h4 { margin: 0; font-weight: 650; letter-spacing: -0.01em; line-heig
   padding: 5px 13px;
   cursor: pointer;
 }
-.chip:hover { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
-.chip--free { background: #fff; border-style: dashed; }
+.chip:hover { border-color: var(--accent-line); color: var(--accent); background: var(--accent-soft); }
+.chip--free { background: var(--bg); border-style: dashed; }
 
 /* ---------- Прогресс ---------- */
 
@@ -185,29 +322,29 @@ h1, h2, h3, h4 { margin: 0; font-weight: 650; letter-spacing: -0.01em; line-heig
 
 .error-box {
   margin-top: 24px;
-  border: 1px solid #edc9c5;
+  border: 1px solid var(--neg-line);
   background: var(--neg-soft);
   border-radius: var(--radius);
   padding: 14px 16px;
-  color: #7e2a22;
+  color: var(--neg-text);
 }
 .error-box b { display: block; margin-bottom: 4px; }
 .error-box code { font-family: var(--mono); font-size: 12.5px; word-break: break-word; }
 /* Выход из ошибки: номер задания и ссылка на его отчёт. Без этого блока
    единственный сбой опроса оставлял жюри наедине с текстом «502 Bad Gateway». */
 .error-box__rescue { margin: 10px 0 0; font-size: 13px; line-height: 1.5; }
-.error-box__rescue code { background: rgba(0, 0, 0, 0.05); padding: 1px 5px; border-radius: 4px; }
+.error-box__rescue code { background: var(--bg-sunken); padding: 1px 5px; border-radius: 4px; }
 
 /* Пояснения под полосой прогресса: ожидание фонового расчёта и повтор опроса. */
-.progress__note--wait { color: var(--text-1); font-weight: 600; }
-.progress__note--retry { color: #8a5a12; }
+.progress__note--wait { color: var(--text); font-weight: 600; }
+.progress__note--retry { color: var(--warn-text); }
 
 /* ---------- Тонкая строка о бюджетах источников ---------- */
 
 .stand-notice {
-  border-bottom: 1px solid #edd9a8;
-  background: #fdf6e6;
-  color: #6b4f12;
+  border-bottom: 1px solid var(--warn-line);
+  background: var(--warn-soft);
+  color: var(--warn-text);
   font-size: 12.5px;
   line-height: 1.5;
   padding: 6px 20px;
@@ -286,9 +423,9 @@ table.grid tr.doc-main td { border-bottom: 0; }
 .summary-ru { font-size: 13px; color: var(--text-2); max-width: 900px; }
 .tag-auto {
   font-size: 10.5px;
-  color: var(--warn);
-  border: 1px solid #f0dfb6;
-  background: #fdf6e6;
+  color: var(--warn-text);
+  border: 1px solid var(--warn-line);
+  background: var(--warn-soft);
   border-radius: 3px;
   padding: 0 5px;
   margin-right: 6px;
@@ -308,10 +445,10 @@ table.grid tr.doc-main td { border-bottom: 0; }
   white-space: nowrap;
 }
 .trust b { font-weight: 700; }
-.trust--1 { color: #14523a; background: #e8f5ef; border-color: #c2e2d3; }
-.trust--2 { color: #163eab; background: var(--accent-soft); border-color: #c6d6fa; }
-.trust--3 { color: #6b4a06; background: #fdf6e6; border-color: #f0dfb6; }
-.trust--4 { color: #6a5c5a; background: #f2efee; border-color: #ddd5d3; }
+.trust--1 { color: var(--ok-text); background: var(--ok-soft); border-color: var(--ok-line); }
+.trust--2 { color: var(--accent-dark); background: var(--accent-soft); border-color: var(--accent-line); }
+.trust--3 { color: var(--warn-text); background: var(--warn-soft); border-color: var(--warn-line); }
+.trust--4 { color: var(--neutral-text); background: var(--neutral-soft); border-color: var(--neutral-line); }
 
 .pill {
   display: inline-block;
@@ -322,6 +459,10 @@ table.grid tr.doc-main td { border-bottom: 0; }
   padding: 1px 7px;
   white-space: nowrap;
 }
+/* Пометки статуса задания в архиве: готов / идёт / упал. */
+.pill--ok { color: var(--ok-text); background: var(--ok-soft); }
+.pill--run { color: var(--accent-dark); background: var(--accent-soft); }
+.pill--bad { color: var(--neg-text); background: var(--neg-soft); }
 
 /* ---------- Карточка тренда ---------- */
 
@@ -407,7 +548,7 @@ table.grid tr.doc-main td { border-bottom: 0; }
 .excluded__head span { color: var(--muted); font-size: 13px; }
 .excluded__head .card__chevron { margin-left: auto; }
 .excluded__body { padding: 4px 16px 14px; border-top: 1px solid var(--line); }
-.reason { color: #8a3229; }
+.reason { color: var(--neg); }
 
 /* ---------- Также признаны сигналами (позиции ниже ТОП) ---------- */
 
@@ -573,11 +714,11 @@ table.grid.grid--top td { vertical-align: middle; }
 
 .warn-box {
   margin-top: 20px;
-  border: 1px solid #f0dfb6;
-  background: #fdf6e6;
+  border: 1px solid var(--warn-line);
+  background: var(--warn-soft);
   border-radius: var(--radius);
   padding: 12px 16px;
-  color: #6d4a06;
+  color: var(--warn-text);
   font-size: 13.5px;
 }
 .warn-box b { display: block; margin-bottom: 4px; }
@@ -605,18 +746,18 @@ table.grid.facts code { font-family: var(--mono); font-size: 12.5px; word-break:
   border: 1px solid;
 }
 .tag-ok, .tag-bad { text-transform: none; letter-spacing: 0; }
-.tag-ok { color: var(--ok); background: #e8f5ef; border-color: #c2e2d3; }
-.tag-bad { color: var(--neg); background: var(--neg-soft); border-color: #edc9c5; }
+.tag-ok { color: var(--ok-text); background: var(--ok-soft); border-color: var(--ok-line); }
+.tag-bad { color: var(--neg-text); background: var(--neg-soft); border-color: var(--neg-line); }
 
-.pill--warn { color: #6d4a06; background: #fdf6e6; }
+.pill--warn { color: var(--warn-text); background: var(--warn-soft); }
 
 /* --- база знаний методологов: пометка происхождения, паспорт, флажок ------- */
 /* Пометка стоит рядом с названием — и в карточке, и в таблицах, и в отчёте:
    позиция «сигнал методологов, подтверждённый сегодня» должна читаться иначе,
    чем «находка алгоритма», где бы она ни встретилась. */
-.pill--kb { color: #4a2c8a; background: #efe9fb; margin-left: 8px; vertical-align: 2px; font-weight: 500; }
+.pill--kb { color: var(--kb-text); background: var(--kb-soft); margin-left: 8px; vertical-align: 2px; font-weight: 500; }
 h2 .pill--kb { font-size: 12px; font-weight: 500; }
-.kb-block { border-left: 3px solid #8a83d1; padding-left: 12px; }
+.kb-block { border-left: 3px solid var(--kb-line); padding-left: 12px; }
 .kb-block__grid { display: grid; grid-template-columns: max-content 1fr; gap: 6px 14px; font-size: 13.5px; margin-top: 6px; }
 .kb-block__k { color: var(--muted); white-space: nowrap; }
 .kb-block__note { color: var(--muted); font-size: 12.5px; margin: 10px 0 0; line-height: 1.45; }
@@ -624,8 +765,8 @@ h2 .pill--kb { font-size: 12px; font-weight: 500; }
 .kb-toggle input { margin-top: 4px; }
 .kb-toggle span { font-size: 14px; }
 .kb-toggle small { display: block; color: var(--muted); font-size: 12px; line-height: 1.35; margin-top: 1px; }
-.doc-reference { font-size: 11.5px; color: #4a2c8a; margin-top: 2px; }
-.report__kb { border-left: 3px solid #8a83d1; padding-left: 12px; }
+.doc-reference { font-size: 11.5px; color: var(--kb-text); margin-top: 2px; }
+.report__kb { border-left: 3px solid var(--kb-line); padding-left: 12px; }
 @media (max-width: 760px) {
   .kb-block__grid { grid-template-columns: 1fr; gap: 2px 0; }
   .kb-block__k { margin-top: 6px; }
@@ -638,6 +779,40 @@ h2 .pill--kb { font-size: 12px; font-weight: 500; }
 .details summary { cursor: pointer; font-size: 13.5px; color: var(--accent); }
 
 .excluded__legend { font-size: 12.5px; color: var(--muted); margin: 10px 0 6px; }
+
+/* ---------- Архив отчётов ---------- */
+
+.archive__tools { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-top: 20px; }
+.archive__count { font-size: 13px; }
+.archive__when { white-space: nowrap; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.archive__query { font-weight: 600; }
+.archive__error { display: block; color: var(--neg); font-size: 12px; margin-top: 2px; }
+.archive__foot { display: flex; align-items: center; gap: 12px; margin-top: 16px; font-size: 13px; }
+table.grid--archive { margin-top: 14px; }
+table.grid--archive td { vertical-align: middle; }
+table.grid--archive tr:hover td { background: var(--bg-soft); }
+
+/* ---------- Футер сервиса ---------- */
+
+.site-footer {
+  flex: none;
+  margin-top: 56px;
+  border-top: 1px solid var(--line);
+  background: var(--bg-soft);
+}
+.site-footer__inner {
+  max-width: 1220px;
+  margin: 0 auto;
+  padding: 18px 28px 22px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 24px;
+  align-items: baseline;
+  justify-content: space-between;
+}
+.site-footer__line { margin: 0; max-width: 780px; font-size: 12.5px; color: var(--muted); line-height: 1.5; }
+.site-footer__links { display: flex; gap: 8px; align-items: baseline; font-size: 12.5px; white-space: nowrap; }
+.site-footer__sep { color: var(--line-2); }
 
 /* ---------- Печать страницы-отчёта (сохранение в PDF) ----------
 
@@ -660,12 +835,55 @@ h2 .pill--kb { font-size: 12px; font-weight: 500; }
   .disclosure,
   .progress,
   .chips,
-  .search-box {
+  .search-box,
+  .site-footer,
+  .archive__tools,
+  .archive__foot {
     display: none !important;
   }
 
+  /* 1а. Печать всегда светлая — при любой выбранной теме. Переменные тут
+     переопределены целиком, поэтому правилам ниже про тему знать не нужно:
+     тёмный лист не печатают, а белый текст на белой бумаге не читают. */
+  :root,
+  :root[data-theme='dark'] {
+    --bg: #ffffff;
+    --bg-soft: #ffffff;
+    --bg-sunken: #ffffff;
+    --text: #000000;
+    --text-2: #333333;
+    --muted: #4a4a4a;
+    --line: #cccccc;
+    --line-2: #999999;
+    --accent: #2b0f4a;
+    --accent-dark: #2b0f4a;
+    --accent-soft: #ffffff;
+    --accent-line: #999999;
+    --neg: #8a2f26;
+    --neg-soft: #ffffff;
+    --neg-line: #999999;
+    --neg-text: #8a2f26;
+    --ok: #14523a;
+    --ok-soft: #ffffff;
+    --ok-line: #999999;
+    --ok-text: #14523a;
+    --warn: #6d4a06;
+    --warn-soft: #ffffff;
+    --warn-line: #999999;
+    --warn-text: #6d4a06;
+    --neutral-soft: #ffffff;
+    --neutral-line: #999999;
+    --neutral-text: #333333;
+    --kb-soft: #ffffff;
+    --kb-text: #2b0f4a;
+    --kb-line: #666666;
+    --placeholder: #777777;
+    --shadow: none;
+  }
+
   /* 2. Читаемая типографика документа. */
-  html, body, #root { height: auto; }
+  html, body { height: auto; }
+  #root { display: block; min-height: 0; }
   body {
     background: #fff;
     color: #000;
@@ -812,13 +1030,13 @@ h2 .pill--kb { font-size: 12px; font-weight: 500; }
   .print-footer__right { white-space: nowrap; }
 }
 
-/* Плашка «не все источники ответили».
+/* Плашка «часть источников отвечала с ошибками».
    Предупреждающий, но не тревожный тон: отказ источника — не авария выдачи,
    а обстоятельство, о котором жюри должно знать (см. SourceNotice.tsx). */
 .source-notice {
-  border: 1px solid #e7d9b5;
+  border: 1px solid var(--warn-line);
   border-left: 3px solid var(--warn);
-  background: #fdf8ec;
+  background: var(--warn-soft);
   border-radius: var(--radius);
   padding: 12px 16px;
   margin: 16px 0;
@@ -830,8 +1048,21 @@ h2 .pill--kb { font-size: 12px; font-weight: 500; }
 .source-notice li { margin: 2px 0; }
 .source-notice p { margin: 8px 0 0; }
 
+/* Та же плашка в спокойном виде: штатные пометки (бюджет обращений, ответ из
+   кэша) — это не отказ, и жёлтым их помечать нельзя, иначе жёлтое загорается
+   почти на каждом запросе и перестаёт что-либо значить. */
+.source-notice--info {
+  border-color: var(--line);
+  border-left-color: var(--line-2);
+  background: var(--bg-soft);
+  font-size: 13px;
+}
+.source-notice--info b { color: var(--text); font-size: 13.5px; }
+.source-notice--info p { color: var(--muted); }
+
 @media print {
-  /* В печатном отчёте плашка обязана остаться: это часть честности выдачи. */
+  /* В печатном отчёте обе плашки обязаны остаться: это часть честности выдачи. */
   .source-notice { background: #fff; border-color: #bbb; border-left-color: #666; }
   .source-notice b { color: #000; }
+  .source-notice--info { border-left-color: #bbb; }
 }

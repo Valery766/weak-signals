@@ -18,6 +18,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -127,3 +128,70 @@ def test_плашка_переживает_печать():
 def test_плашка_объясняет_последствия(notice: str):
     """Жюри должно понять, что выдача не сломана, а собрана по остальным."""
     assert "по остальным источникам" in notice
+
+
+# --- штатное отдельно от отказов ------------------------------------------
+
+def routine_rx(notice: str) -> re.Pattern[str]:
+    """Правило, по которому интерфейс отделяет штатные пометки от отказов."""
+    m = re.search(r"const ROUTINE = /(.+?)/;", notice)
+    assert m, "в SourceNotice.tsx не найдено правило отбора штатных пометок"
+    return re.compile(m.group(1))
+
+
+def test_штатное_не_красится_в_жёлтое(notice: str):
+    """Выбранный бюджет обращений — не отказ, и тревожной плашки он не заслуживает.
+
+    Бюджет Google News на пользовательский запрос выбирается почти всегда:
+    он затем и задан, чтобы один вопрос жюри не закрыл адрес стенда до конца
+    экспертизы. Пока эта строка шла жёлтым вместе с настоящими отказами,
+    плашка «не все источники ответили» горела на каждом запросе и читалась
+    как поломка сервиса. Слова берём те же, что пишет `health.warnings()`.
+    """
+    health.reset()
+    try:
+        window = health.Window()
+        h = health.tracker("gnews", "Google News")
+        h.ok()
+        h.limited("бюджет запроса")
+        h.stale()
+
+        warnings = window.warnings()
+        assert warnings, "штатная пометка должна попадать в предупреждения прогона"
+        rx = routine_rx(notice)
+        assert all(rx.search(w) for w in warnings), (
+            f"интерфейс не признал штатными строки: {warnings}"
+        )
+    finally:
+        health.reset()
+
+
+def test_настоящий_отказ_остаётся_жёлтым(notice: str):
+    """А вот молчащий источник обязан быть виден тревожной плашкой."""
+    health.reset()
+    try:
+        window = health.Window()
+        h = health.tracker("crossref", "Crossref")
+        for _ in range(health.FAIL_THRESHOLD):
+            h.fail("HTTP 503")
+
+        warnings = window.warnings()
+        rx = routine_rx(notice)
+        assert warnings and not any(rx.search(w) for w in warnings), (
+            f"отказ источника принят за штатную работу: {warnings}"
+        )
+    finally:
+        health.reset()
+
+
+def test_заголовки_обеих_плашек_на_месте(notice: str):
+    """Жёлтая говорит об ошибках, серая — просто сведения; обе с пояснением."""
+    assert "Часть источников отвечала с ошибками" in notice
+    assert "Сведения об источниках" in notice
+    assert "source-notice--info" in notice, "у спокойной плашки должен быть свой вид"
+
+
+def test_спокойная_плашка_не_жёлтая():
+    """Серый вид — это отдельное правило в стилях, а не оттенок жёлтого."""
+    css = read(WEB / "styles.css")
+    assert ".source-notice--info" in css

@@ -1,5 +1,6 @@
 import { Link, NavLink } from 'react-router-dom';
 import { MOCK } from '../api';
+import { ThemeToggle } from './ThemeToggle';
 
 const linkClass = ({ isActive }: { isActive: boolean }) =>
   'nav__link' + (isActive ? ' nav__link--active' : '');
@@ -23,12 +24,16 @@ export function Nav({ reportJobId }: { reportJobId?: string | null }) {
               Отчёт по запросу
             </NavLink>
           )}
+          <NavLink to="/reports" className={linkClass}>
+            Архив
+          </NavLink>
           <NavLink to="/model" className={linkClass}>
             Модель
           </NavLink>
           <NavLink to="/sources" className={linkClass}>
             Источники
           </NavLink>
+          <ThemeToggle />
         </div>
       </div>
     </nav>

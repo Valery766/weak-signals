@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" role="img" aria-label="Слабые сигналы">
+  <!-- Знак сервиса: три точки нарастающей амплитуды — сигнал, который сначала
+       едва различим, а замечен до того, как стал трендом. Без текста и мелких
+       деталей: три круга читаются и в 16 px. -->
+  <defs>
+    <linearGradient id="ws" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#4B1E7A"/>
+      <stop offset="1" stop-color="#2B0F4A"/>
+    </linearGradient>
+  </defs>
+  <rect width="32" height="32" rx="7" fill="url(#ws)"/>
+  <g fill="#ffffff">
+    <circle cx="8.5" cy="22.5" r="2" opacity="0.59"/>
+    <circle cx="16" cy="17.5" r="2.9" opacity="0.8"/>
+    <circle cx="23.5" cy="11" r="4"/>
+  </g>
+</svg>

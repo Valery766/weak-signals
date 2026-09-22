@@ -111,6 +111,53 @@ def test_публичный_список_просит_не_больше_двад
     assert просили == [25], f"эндпоинт попросил у базы {просили} строк"
 
 
+def test_архив_листает_список_смещением(monkeypatch):
+    """Архив отчётов листает тот же эндпоинт: `offset` пропускает показанное.
+
+    Пропуск считается ПОСЛЕ сортировки, поэтому у базы просят страницу вместе
+    с пропуском — иначе вторая страница начиналась бы с той же строки, что и
+    первая, и «показать ещё» дублировало бы прогоны.
+    """
+    import app as appmod
+
+    просили: list[int] = []
+    строки = [{"job_id": f"з{i}", "query": f"запрос {i}", "status": "done", "trends": 15,
+               "seconds": 1.0, "created_at": f"2026-09-{22 - i:02d}T10:00:00+00:00",
+               "finished_at": None, "error": None}
+              for i in range(6)]
+    monkeypatch.setattr(appmod.db, "recent_jobs",
+                        lambda f, limit: (просили.append(limit), строки[:limit])[1])
+    monkeypatch.setattr(appmod, "db_factory", lambda: "фабрика")
+    monkeypatch.setattr(appmod, "JOBS", {})
+
+    первая = appmod.jobs(limit=2)["items"]
+    вторая = appmod.jobs(limit=2, offset=2)["items"]
+    assert просили == [2, 4], f"со смещением у базы попросили {просили} строк"
+    assert [r["job_id"] for r in первая] == ["з0", "з1"]
+    assert [r["job_id"] for r in вторая] == ["з2", "з3"]
+    # Мусор в параметре не должен ломать выборку — ссылку правит кто угодно.
+    assert appmod.jobs(limit=2, offset=-5)["items"] == первая
+
+
+def test_архив_видит_область_запроса(monkeypatch):
+    """В архиве есть колонка «область» — она берётся из разбора запроса."""
+    import app as appmod
+
+    monkeypatch.setattr(appmod.db, "recent_jobs", lambda f, limit: [])
+    monkeypatch.setattr(appmod, "db_factory", lambda: "фабрика")
+    monkeypatch.setattr(appmod, "JOBS", {
+        "з1": {"job_id": "з1", "kind": "query", "query": "перспективные решения в финтехе",
+               "status": "done", "created_ts": 1.0, "created_at": "2026-09-22T10:00:00+00:00",
+               "result": {"parsed": {"area": "Финтех"}, "trends": [{}, {}]}},
+        "з2": {"job_id": "з2", "kind": "query", "query": "ещё не досчитан", "status": "running",
+               "created_ts": 2.0, "created_at": "2026-09-21T10:00:00+00:00", "result": None},
+    })
+    строки = {r["job_id"]: r for r in appmod.jobs(limit=5)["items"]}
+    assert строки["з1"]["area"] == "Финтех"
+    assert строки["з2"]["area"] is None, "у незавершённого задания области ещё нет"
+    assert строки["з2"]["status"] == "running", "незавершённые тоже видны в архиве"
+
+
 # --- длины колонок ----------------------------------------------------------
 
 def test_защитное_усечение_под_длины_колонок(factory):

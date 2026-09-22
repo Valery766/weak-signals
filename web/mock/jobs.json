@@ -1,0 +1,93 @@
+{
+  "_": "Образец ответа GET /api/jobs для разработки интерфейса без стенда: по нему верстаются «недавние запросы» на главной и архив отчётов. Строки взяты из прогонов 20–22.09.2026.",
+  "items": [
+    {
+      "job_id": "mock0af54fec",
+      "query": "перспективные решения в финтехе",
+      "status": "done",
+      "trends": 15,
+      "seconds": 143.2,
+      "created_at": "2026-09-22T09:14:02+00:00",
+      "finished_at": "2026-09-22T09:16:25+00:00",
+      "error": null,
+      "area": "Финтех"
+    },
+    {
+      "job_id": "mock1b37c210",
+      "query": "что нового в защите моделей машинного обучения от атак",
+      "status": "done",
+      "trends": 15,
+      "seconds": 212.7,
+      "created_at": "2026-09-22T08:41:10+00:00",
+      "finished_at": "2026-09-22T08:44:43+00:00",
+      "error": null,
+      "area": "Защита ИИ"
+    },
+    {
+      "job_id": "mock2c9d4471",
+      "query": "Периферийные вычисления (Edge)",
+      "status": "running",
+      "trends": 0,
+      "seconds": null,
+      "created_at": "2026-09-22T08:12:55+00:00",
+      "finished_at": null,
+      "error": null,
+      "area": null
+    },
+    {
+      "job_id": "mock3e6a8802",
+      "query": "Инфраструктура ИИ",
+      "status": "done",
+      "trends": 15,
+      "seconds": 188.4,
+      "created_at": "2026-09-21T19:03:31+00:00",
+      "finished_at": "2026-09-21T19:06:40+00:00",
+      "error": null,
+      "area": "Инфраструктура ИИ"
+    },
+    {
+      "job_id": "mock4f1b5530",
+      "query": "Роботы",
+      "status": "error",
+      "trends": 0,
+      "seconds": 601.0,
+      "created_at": "2026-09-21T17:22:08+00:00",
+      "finished_at": "2026-09-21T17:32:09+00:00",
+      "error": "превышено время выполнения запроса",
+      "area": null
+    },
+    {
+      "job_id": "mock5d20e97a",
+      "query": "Индустриальный ИИ",
+      "status": "done",
+      "trends": 15,
+      "seconds": 167.9,
+      "created_at": "2026-09-21T11:47:19+00:00",
+      "finished_at": "2026-09-21T11:50:07+00:00",
+      "error": null,
+      "area": "Индустриальный ИИ"
+    },
+    {
+      "job_id": "mock6a884d13",
+      "query": "Защита ИИ",
+      "status": "done",
+      "trends": 14,
+      "seconds": 155.3,
+      "created_at": "2026-09-20T21:09:44+00:00",
+      "finished_at": "2026-09-20T21:12:19+00:00",
+      "error": null,
+      "area": "Защита ИИ"
+    },
+    {
+      "job_id": "mock7c05be26",
+      "query": "рынок промышленных роботов и новые приводы",
+      "status": "done",
+      "trends": 13,
+      "seconds": 229.6,
+      "created_at": "2026-09-20T15:31:02+00:00",
+      "finished_at": "2026-09-20T15:34:52+00:00",
+      "error": null,
+      "area": "Роботы"
+    }
+  ]
+}

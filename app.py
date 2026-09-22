@@ -1164,29 +1164,47 @@ def job(job_id: str) -> dict:
         return _job_public(JOBS[job_id], None)
 
 
-@app.get("/api/jobs")
-def jobs(limit: int = 20) -> dict:
-    """Последние запросы — для списка «недавние запросы» в интерфейсе.
+def _job_area(job: dict) -> str | None:
+    """Область запроса так, как её разобрала модель (`result.parsed.area`).
 
-    Потолок опущен со ста до двадцати пяти: эндпоинт публичный и без лимита
-    частоты, а интерфейсу больше восьми строк не нужно (`SearchPage` просит
-    восемь на каждую смену статуса).
+    Нужна архиву отчётов: по области видно, к какой из шести тем ТЗ относится
+    прогон и какие запросы были свободными формулировками. Задание, поднятое
+    из базы без результата, области не знает — тогда здесь None, а интерфейс
+    ставит прочерк.
+    """
+    parsed = (job.get("result") or {}).get("parsed") or {}
+    area = parsed.get("area")
+    return area if isinstance(area, str) and area.strip() else None
+
+
+@app.get("/api/jobs")
+def jobs(limit: int = 20, offset: int = 0) -> dict:
+    """Последние запросы — «недавние» на главной и архив отчётов.
+
+    Потолок `limit` опущен со ста до двадцати пяти: эндпоинт публичный и без
+    лимита частоты, а странице хватает одной порции (`SearchPage` просит
+    восемь на каждую смену статуса). Архив листает тем же эндпоинтом:
+    `offset` пропускает уже показанные строки, считая от новых к старым.
+    Чтобы пропуск считался по тому же порядку, что и выдача, у базы просим
+    страницу вместе с пропуском и режем список уже после сортировки.
     """
     limit = max(1, min(int(limit or 20), 25))
+    offset = max(0, min(int(offset or 0), 75))
+    need = limit + offset
     items: dict[str, dict] = {}
     try:
-        for row in db.recent_jobs(db_factory(), limit):
+        for row in db.recent_jobs(db_factory(), need):
             items[row["job_id"]] = {
                 "job_id": row["job_id"], "query": row["query"], "status": row["status"],
                 "trends": row["trends"], "seconds": row["seconds"],
                 "created_at": row["created_at"], "finished_at": row["finished_at"],
-                "error": row["error"],
+                "error": row["error"], "area": None,
             }
     except Exception as exc:  # noqa: BLE001
         log.warning("event=jobs_db_failed error=%s", exc)
     with LOCK:
         live = sorted(JOBS.values(), key=lambda j: j.get("created_ts", 0.0), reverse=True)
-        for j in live[:limit]:
+        for j in live[:need]:
             if j.get("kind") != "query":
                 continue
             items[j["job_id"]] = {
@@ -1194,9 +1212,10 @@ def jobs(limit: int = 20) -> dict:
                 "trends": len(((j.get("result") or {}).get("trends") or [])),
                 "seconds": j.get("seconds"), "created_at": j.get("created_at"),
                 "finished_at": j.get("finished_at"), "error": j.get("error"),
+                "area": _job_area(j),
             }
     out = sorted(items.values(), key=lambda r: r.get("created_at") or "", reverse=True)
-    return {"items": out[:limit]}
+    return {"items": out[offset:offset + limit]}
 
 
 # ---------------------------------------------------------------------------

@@ -124,10 +124,19 @@ export async function getJob(jobId: string, fallbackQuery = ''): Promise<Job> {
   return (await r.json()) as Job;
 }
 
-/** GET /api/jobs — последние запросы для блока «недавние». */
-export async function getRecentJobs(limit = 8): Promise<JobSummary[]> {
-  if (MOCK) return [];
-  const r = await fetch(`/api/jobs?limit=${limit}`);
+/**
+ * GET /api/jobs — последние запросы: блок «недавние» на главной и архив
+ * отчётов. `offset` пропускает уже показанные строки, считая от новых к
+ * старым; им архив листает страницами («показать ещё»).
+ */
+export async function getRecentJobs(limit = 8, offset = 0): Promise<JobSummary[]> {
+  if (MOCK) {
+    const mod = await import('../mock/jobs.json');
+    const items = ((mod.default ?? mod) as unknown as { items: JobSummary[] }).items ?? [];
+    await delay(200);
+    return items.slice(offset, offset + limit);
+  }
+  const r = await fetch(`/api/jobs?limit=${limit}&offset=${offset}`);
   if (!r.ok) throw await asError(r);
   const data = (await r.json()) as { items: JobSummary[] };
   return data.items ?? [];

@@ -316,16 +316,22 @@ export interface Job {
   'продолжается_в_фоне'?: boolean;
 }
 
-/** Сводка задания для списка «недавние запросы» (GET /api/jobs). */
+/**
+ * Сводка задания для списка «недавние запросы» и архива отчётов
+ * (GET /api/jobs). Всё, кроме номера задания, может не прийти: архив листает
+ * и старые прогоны, и незавершённые задания.
+ */
 export interface JobSummary {
   job_id: string;
-  query: string;
-  status: JobStatus;
-  trends: number;
+  query?: string;
+  status?: JobStatus;
+  trends?: number;
   seconds?: number | null;
   created_at?: string | null;
   finished_at?: string | null;
   error?: string | null;
+  /** Область из разбора запроса; null у заданий, поднятых из базы без результата. */
+  area?: string | null;
 }
 
 export interface Coefficient {
