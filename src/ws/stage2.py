@@ -340,7 +340,7 @@ CANDIDATE_STRONG = 0.55
 # заказчика, проигравшие по 0,02–0,10 приоритета. Сто (предел 140) закрывает
 # почти весь список кандидатов полного пула; цена — ещё ~330 кредитов OpenAlex
 # и до минуты на холодном кэше.
-MAX_CANDIDATES_WIDE = int(os.getenv("WS_MAX_CANDIDATES_WIDE", "100"))
+MAX_CANDIDATES_WIDE = int(os.getenv("WS_MAX_CANDIDATES_WIDE", "120"))
 CAND_POOL_BASE = int(os.getenv("WS_CAND_POOL_BASE", "300"))
 CAND_POOL_WIDE = int(os.getenv("WS_CAND_POOL_WIDE", "600"))
 # Сколько независимых редакций за документами происхождения делает кандидата
