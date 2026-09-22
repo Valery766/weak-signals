@@ -37,6 +37,7 @@ from collections import Counter
 from html.parser import HTMLParser
 from pathlib import Path
 
+from . import health
 from ._cache import SafeCache
 from ._http import BROWSER_UA, USER_AGENT, get
 from .base import REPORT, SourceDoc
@@ -405,6 +406,12 @@ class Reports:
                  ttl_hours: float = 24 * 30):
         self.catalog_path = Path(catalog) if catalog else CATALOG
         self.cache = SafeCache("reports", ttl_hours)
+        # Счётчик состояния источника: отчёты — единственный источник уровня
+        # доверия 1 среди подтверждений, и пока индекс строится, `search()`
+        # честно возвращает пусто. Снаружи это неотличимо от «в отчётах не
+        # упоминается», а после перезапуска контейнера (сторож стенда их
+        # перезапускает) так проходят первые минуты.
+        self.health = health.tracker("reports", self.name)
         self._lock = threading.Lock()
         # Когда два документа лежат на одном хосте (два PDF Банка России),
         # очередь из запросов подряд ловит 403 — держим паузу между ними.
@@ -583,8 +590,14 @@ class Reports:
         q = Query(term)
         if not q.keys:
             return []
+        # `_index()` заодно запускает фоновую сборку, если она ещё не шла, —
+        # поэтому зовём её до проверки готовности, а не вместо неё.
+        chunks = self._index()
+        if not self._ready.is_set():
+            self.health.limited("индекс отчётов ещё строится")
+            return []
         best: dict[str, tuple[float, dict]] = {}
-        for c in self._index():
+        for c in chunks:
             s = q.score(c["norm"])
             if s <= 0:
                 continue
@@ -597,6 +610,7 @@ class Reports:
             year = str(self._docs.get(rid, {}).get("published") or "")[:4]
             return (-s, -(int(year) if year.isdigit() else 0))
 
+        self.health.ok()
         docs: list[SourceDoc] = []
         for rid, (score, chunk) in sorted(best.items(), key=order)[:limit]:
             rec = self._docs.get(rid, {})

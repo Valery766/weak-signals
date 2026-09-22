@@ -272,16 +272,52 @@ def test_reset_opens_the_budget_for_the_next_query(source, calls):
 
 
 def test_budget_window_reopens_on_its_own(source, calls, monkeypatch):
-    """Коннектор живёт в сервисе одним экземпляром: окно бюджета истекает само."""
+    """Коннектор живёт в сервисе одним экземпляром: окно бюджета истекает само.
+
+    Окно — предохранитель для того, кто `reset` не зовёт вовсе: прогрев кэша
+    и офлайновые скрипты ходят в источник мимо разбора запроса, и без окна он
+    замолчал бы у них навсегда. Поэтому проверяем именно такой поток — без
+    прогона.
+    """
+    import ws.sources.runctx as runctx
     import ws.sources.yandex_search as ys
 
+    runctx.reset_all()               # чистые счётчики процесса
+    runctx.adopt(None)               # поток без прогона: так ходят скрипты
+    # Без прогона потолок держит процессный счётчик, а он считает по общему
+    # `MAX_REQUESTS`, а не по подбюджету экземпляра.
+    monkeypatch.setattr(ys, "MAX_REQUESTS", 1)
     source.max_requests = 1
-    source.search("первый термин")
+    assert source.search("первый термин")
     assert source.search("второй термин") == []
 
     monkeypatch.setattr(ys, "BUDGET_WINDOW_S", 0.0)
 
     assert source.search("третий термин"), "после окна бюджет открывается заново"
+
+
+def test_window_does_not_give_a_second_budget_to_one_query(source, calls, monkeypatch):
+    """Запрос длиннее окна не получает второй потолок.
+
+    Холодный прогон шести областей 21.09.2026 занял 1 088 секунд при окне в
+    900: на 901-й секунде прокрутка окна обнуляла и счётчик прогона, то есть
+    один пользовательский запрос забирал сорок оплаченных обращений дважды.
+    Счётчик прогона обнуляет теперь только `reset`, то есть начало
+    следующего запроса.
+    """
+    import ws.sources.runctx as runctx
+    import ws.sources.yandex_search as ys
+
+    source.max_requests = 1
+    source.reset()                   # новый пользовательский запрос
+    assert source.search("первый термин")
+    assert source.search("второй термин") == []
+
+    monkeypatch.setattr(ys, "BUDGET_WINDOW_S", 0.0)   # окно вышло посреди запроса
+
+    assert source.search("третий термин") == [], "окно выдало прогону второй потолок"
+    assert len(calls) == 1
+    runctx.adopt(None)               # не оставляем прогон соседним тестам
 
 
 # --------------------------------------------------------------------------

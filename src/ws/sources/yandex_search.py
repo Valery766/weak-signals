@@ -48,7 +48,7 @@ from datetime import datetime
 
 import httpx
 
-from . import health, runctx
+from . import _http, health, runctx
 from ._http import PAUSE, RETRIES, RETRY_CODES, TIMEOUT, USER_AGENT
 from .base import (BLOG, CODE, ENCYCLOPEDIA, NEWS, PREPRINT, PUBLICATION, SOCIAL,
                    DiskCache, SourceDoc, clean_term)
@@ -67,6 +67,14 @@ MAX_REQUESTS = int(os.getenv("WS_YANDEX_SEARCH_MAX") or 40)
 # (`app.runtime`), и без окна источник замолчал бы после первого же запроса
 # пользователя. Явный `reset()` делает то же самое сразу.
 BUDGET_WINDOW_S = float(os.getenv("WS_YANDEX_SEARCH_WINDOW_S") or 900)
+# Суточный потолок обращений на процесс — предохранитель от зацикленного
+# клиента. Потолок «на запрос» ограничивает 19,6 ₽ на вопрос жюри, но при двух
+# воркерах и медиане 400 с стенд успевает 432 вопроса в сутки, то есть 8 500 ₽
+# — весь остаток гранта за неполный рабочий день. 1 200 обращений (≈588 ₽) —
+# это полуторный запас к наблюдаемому дню экспертизы (около 800 обращений при
+# двадцати запросах), то есть штатной работе потолок не мешает. Ноль снимает
+# его совсем (офлайновые скрипты и замеры).
+DAY_MAX = int(os.getenv("WS_YANDEX_DAY_MAX") or 1200)
 # Групп на странице (одна группа = один домен, один документ в группе).
 GROUPS = int(os.getenv("WS_YANDEX_SEARCH_GROUPS") or 8)
 
@@ -271,6 +279,18 @@ class YandexSearch:
 
     def _take_slot(self, term: str) -> int:
         """Занять оплачиваемое обращение: 1, если можно, или 0, если бюджет исчерпан."""
+        # Суточный предохранитель — до потолка на запрос: он защищает не от
+        # длинного запроса, а от потока запросов. Потолок на запрос
+        # ограничивает 19,6 ₽ на вопрос жюри, а стенд успевает 432 вопроса в
+        # сутки — это 8 500 ₽ и весь остаток гранта за неполный день.
+        if not runctx.day_take(BUDGET_KEY, 1, DAY_MAX):
+            if runctx.mark_logged(f"сутки:{BUDGET_KEY}"):
+                log.warning("Яндекс.Поиск: суточный потолок %d обращений выбран "
+                            "(%.2f ₽) — дальше отвечаем из кэша", DAY_MAX,
+                            DAY_MAX * PRICE_RUB)
+            self.health.limited(f"выбран суточный потолок {DAY_MAX} обращений "
+                                f"({DAY_MAX * PRICE_RUB:.0f} ₽)")
+            return 0
         if runctx.take(BUDGET_KEY, 1, run_limit=self.max_requests, cap=MAX_REQUESTS,
                        window_s=BUDGET_WINDOW_S):
             return 1
@@ -284,14 +304,31 @@ class YandexSearch:
 
     # --- сеть ------------------------------------------------------------
     def _post(self, body: dict) -> dict | None:
-        """POST с повторами по правилам `_http`: таймаут, до трёх попыток."""
+        """POST с повторами по правилам `_http`: таймаут, до трёх попыток.
+
+        Клиент общий на процесс (`_http.client()`), а не модульный
+        `httpx.post`: тот на каждый из сорока вызовов за запрос ставил
+        соединение и делал рукопожатие TLS заново — ровно то, что уже
+        починено у Google News и у остального слоя источников.
+
+        Повтор — это ВТОРОЕ оплаченное обращение, поэтому слот занимается
+        перед каждой попыткой. Обращение, обработанное сервером и потерянное
+        по таймауту чтения, оплачено и будет повторено — раньше такой повтор
+        шёл мимо бюджета.
+        """
         last = ""
+        # Фраза нужна только для лога исчерпанного бюджета — берём её из тела
+        # запроса, чтобы у метода остался прежний интерфейс.
+        term = str(((body or {}).get("query") or {}).get("queryText") or "")
         for attempt in range(RETRIES):
+            if attempt and not self._take_slot(term):
+                break
             try:
-                r = httpx.post(ENDPOINT, json=body, timeout=self.timeout,
-                               headers={"Authorization": f"Api-Key {self.api_key}",
-                                        "User-Agent": USER_AGENT,
-                                        "Content-Type": "application/json"})
+                r = _http.client().post(
+                    ENDPOINT, json=body, timeout=self.timeout,
+                    headers={"Authorization": f"Api-Key {self.api_key}",
+                             "User-Agent": USER_AGENT,
+                             "Content-Type": "application/json"})
                 if r.status_code == 200:
                     return r.json()
                 last = f"HTTP {r.status_code}: {r.text[:200]}"
@@ -323,18 +360,26 @@ class YandexSearch:
                 "responseFormat": "FORMAT_XML",
                 "groupSpec": {"groupMode": "GROUP_MODE_DEEP",
                               "groupsOnPage": str(self.groups), "docsInGroup": "1"}}
+        # Отметки в реестре здоровья. Раньше их не было вовсе: обращение
+        # оплачено, ответ не разобран — и нигде ни следа, ни в `/api/health`,
+        # ни в `stats["источники"]` прогона.
         data = self._post(body)
+        if data is None:
+            self.health.fail("источник не ответил")
+            return []
         raw = (data or {}).get("rawData")
         if not raw:
-            if data is not None:
-                log.warning("Яндекс.Поиск: в ответе нет rawData («%s»)", term)
+            self.health.fail("в ответе нет rawData")
+            log.warning("Яндекс.Поиск: в ответе нет rawData («%s»)", term)
             return []
         try:
             xml = base64.b64decode(raw).decode("utf-8", "replace")
         except Exception as e:  # noqa: BLE001
+            self.health.fail(f"rawData не раскодирован: {e}")
             log.warning("Яндекс.Поиск: rawData не раскодирован («%s»): %s", term, e)
             return []
         items = parse_xml(xml)
+        self.health.ok()
         log.info("Яндекс.Поиск «%s»: %d документов, обращение %d из %d, %.2f ₽ (всего %.2f ₽)",
                  term, len(items), slot, self.max_requests, PRICE_RUB, self.spent_rub)
         # Обращение уже оплачено — отказ диска не имеет права стоить нам

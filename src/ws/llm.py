@@ -40,6 +40,7 @@ from pathlib import Path
 
 import httpx
 
+from .sources import runctx
 from .sources.base import DATA, REPORT, has_phrase, normalize, phrase_forms
 
 log = logging.getLogger(__name__)
@@ -77,6 +78,66 @@ RETRIES = int(os.getenv("WS_LLM_RETRIES") or 2)
 # потоков одного запроса уже у края, поэтому число вынесено в переменную
 # окружения, а не зашито.
 EXTRACT_WORKERS = int(os.getenv("WS_EXTRACT_WORKERS") or 8)
+
+
+# --- общий HTTP-клиент на процесс ------------------------------------------
+# Раньше `complete` открывал `httpx.Client` на КАЖДЫЙ вызов модели. На холодном
+# запросе вызовов 65–80 (разбор 1, термины 1, широкий список 2, пресс 1,
+# извлечение ~45 пакетов, канонизация 1, карточки 15–30), и каждый платил новым
+# TLS-рукопожатием к llm.api.cloud.yandex.net: при 150–300 мс на соединение это
+# 10–25 секунд ответа жюри на ровном месте. Клиент `httpx` потокобезопасен и
+# держит пул соединений, поэтому он здесь один на процесс — так же, как в
+# `ws.classifier`, где это уже сделано.
+#
+# Клиент пересоздаётся сам в двух случаях: его закрыли (`reset_client`) и
+# подменили сам транспорт (`httpx.Client`) — вторым пользуются замеры и тесты,
+# которым нужен свой двойник вместо сети.
+_CLIENT: httpx.Client | None = None
+_CLIENT_MADE_BY = None
+_CLIENT_LOCK = threading.Lock()
+
+
+def client() -> httpx.Client:
+    """Общий клиент к API моделей; создаётся лениво, живёт до `reset_client`."""
+    global _CLIENT, _CLIENT_MADE_BY
+    with _CLIENT_LOCK:
+        c = _CLIENT
+        if c is None or _CLIENT_MADE_BY is not httpx.Client or getattr(c, "is_closed", False):
+            c = httpx.Client(timeout=TIMEOUT_S)
+            _CLIENT, _CLIENT_MADE_BY = c, httpx.Client
+        return c
+
+
+def reset_client(reason: str = "") -> None:
+    """Выбросить клиент: соединения могли протухнуть, следующий вызов поднимет свои.
+
+    Зовётся на ошибках транспорта (обрыв, таймаут чтения, закрытый пул): без
+    этого одно сломанное соединение из пула повторяло бы ту же ошибку до конца
+    жизни процесса.
+    """
+    global _CLIENT, _CLIENT_MADE_BY
+    with _CLIENT_LOCK:
+        c, _CLIENT, _CLIENT_MADE_BY = _CLIENT, None, None
+    if c is not None:
+        if reason:
+            log.warning("клиент модели переустанавливается: %s", reason)
+        try:
+            c.close()
+        except Exception:      # noqa: BLE001 — закрытие клиента не важнее ответа
+            pass
+
+
+def as_list(value) -> list:
+    """Список из того, что прислала модель; всё остальное — пустой список.
+
+    Промпт просит массив, но модель вправе вернуть объект («{"technologies":
+    [...]}»), число или строку, и это не ошибка сети, а обычная жизнь: на пути
+    деления пакета такой ответ складывался с соседним (`dict + dict`), а
+    скалярное поле `docs` разбиралось как итерируемое — оба случая роняли не
+    пакет, а весь запрос жюри. Нормализуем на входе: непонятный ответ стоит
+    ровно одного пустого пакета, а не всей выдачи.
+    """
+    return value if isinstance(value, list) else []
 
 AREAS = ["Edge", "Защита ИИ", "Индустриальный ИИ", "Инфраструктура ИИ", "Роботы", "Финтех"]
 
@@ -1533,8 +1594,14 @@ def verify_terms(terms: list[str], probe=None, workers: int = 8) -> list[dict]:
                 "indexes": sorted(k for k, v in hits.items() if int(v) > 0)}
 
     from concurrent.futures import ThreadPoolExecutor
+    # Привязка к прогону обязательна. `index_hits` ходит в OpenAlex, Google News
+    # и ПЛАТНЫЙ Яндекс.Поиск, а `contextvars` в потоки пула не наследуются, и
+    # без `bind` расход проверки фраз списывался с процессного счётчика: в
+    # бюджет запроса он не попадал, потолки его не видели, а в `stats["расход"]`,
+    # который читает жюри, стояло «Яндекс.Поиск: 0 обращений» при фактических
+    # десяти (≈4,9 ₽ за запрос).
     with ThreadPoolExecutor(max_workers=max(1, min(workers, len(terms)))) as ex:
-        return list(ex.map(one, terms))
+        return list(ex.map(runctx.bind(one), terms))
 
 
 @dataclass
@@ -1564,6 +1631,16 @@ class LLM:
     step_models: dict[str, str] = field(default_factory=dict)
     fallback: str = ""
     model_versions: dict[str, str] = field(default_factory=dict)
+    # Время (`time.time()`), после которого новых вызовов модели не делаем.
+    # Это кооперативная отмена шага: `Future.cancel()` не останавливает уже
+    # запущенный поток, и брошенные после бюджета карточки продолжали ходить
+    # в модель — по коду `complete` до ~490 с на карточку в шесть потоков.
+    # Цена этого не в токенах, а в квоте каталога (10 одновременных сессий
+    # генерации): шесть брошенных потоков на минуты закрывали её СЛЕДУЮЩЕМУ
+    # запросу жюри, и тот получал 429 на всех шагах. Отметка снимается не
+    # концом шага, а концом запроса: брошенный поток обязан увидеть её и
+    # после того, как ответ уже отдан.
+    cancel_after: float | None = None
 
     def __post_init__(self) -> None:
         # Счётчик провалов шага извлечения: сколько пакетов документов модель
@@ -1685,10 +1762,15 @@ class LLM:
                             step, model_id(model), str(last)[:120], model_id(current))
             url, body = self._request(current, system, user, max_tokens, temperature)
             for attempt in range(RETRIES):
+                # Проверка стоит перед КАЖДЫМ обращением, а не один раз на
+                # вызов: отменённый шаг не должен ни повторять попытку, ни
+                # переходить на запасную модель. Кэш при этом читается и после
+                # отмены (он выше и стоит миллисекунды, а не сессию каталога).
+                if self.cancel_after is not None and time.time() >= self.cancel_after:
+                    raise RuntimeError(f"шаг «{step}» отменён: бюджет времени шага исчерпан")
                 try:
-                    with httpx.Client(timeout=TIMEOUT_S) as c:
-                        r = c.post(url, json=body,
-                                   headers={"Authorization": f"Api-Key {self.api_key}"})
+                    r = client().post(url, json=body,
+                                      headers={"Authorization": f"Api-Key {self.api_key}"})
                     r.raise_for_status()
                     text, tin, tout, version = read_answer(transport_of(current), r.json())
                     if version:
@@ -1717,6 +1799,12 @@ class LLM:
                     last = e
                     log.warning("LLM «%s» (%s), попытка %d: %s",
                                 step, model_id(current), attempt + 1, e)
+                    # Ошибка транспорта — это, как правило, протухшее соединение
+                    # из общего пула: клиент переустанавливаем, чтобы повтор шёл
+                    # по новому соединению, а не повторял ту же ошибку. Ответ
+                    # сервиса (429, 5xx) клиента не портит и его не трогает.
+                    if isinstance(e, (httpx.TransportError, RuntimeError)):
+                        reset_client(str(e)[:80])
                     if attempt + 1 < RETRIES:
                         time.sleep(RETRY_SLEEP_S * (attempt + 1))
         if junk:
@@ -2236,22 +2324,40 @@ infrastructure, market, industry, innovation, trends, management, tools);
                 kind = d.get("source_type") or ""
                 lines.append(f"{i}. [{kind}] {d.get('title', '')[:200]}\n   {snippet}")
             try:
-                return self.complete_json("извлечение технологий",
-                                          self.EXTRACT_SYSTEM.format(topic=topic),
-                                          "\n".join(lines), max_tokens=3000)
+                answer = self.complete_json("извлечение технологий",
+                                            self.EXTRACT_SYSTEM.format(topic=topic),
+                                            "\n".join(lines), max_tokens=3000)
             except Exception as e:
                 if len(chunk) > 3:
                     half = len(chunk) // 2
                     log.warning("извлечение технологий, пакет с %d (%d док.): %s — делю пополам",
                                 start + 1, len(chunk), str(e)[:80])
-                    return (extract(start, half) or []) + (extract(start + half, len(chunk) - half) or [])
+                    # Половины нормализуем ДО сложения: на этот путь мы попадаем
+                    # ровно тогда, когда что-то уже пошло не так (429, отказ,
+                    # обрыв), и объект вместо массива в ответе одной из половин
+                    # давал `dict + dict` — TypeError наружу, мимо всех
+                    # обработчиков, вместо выдачи жюри.
+                    return as_list(extract(start, half)) + as_list(extract(start + half, len(chunk) - half))
                 log.warning("извлечение технологий, документы %d–%d: %s", start + 1, start + len(chunk), e)
                 with lost_lock:
                     lost.extend(range(start, start + len(chunk)))
                 return []
+            if not isinstance(answer, list):
+                log.warning("извлечение технологий, пакет с %d: модель вернула %s вместо массива",
+                            start + 1, type(answer).__name__)
+            return as_list(answer)
 
         def one(start: int):
-            return extract(start, batch)
+            # Пакеты независимы, и отказ одного из них не повод терять весь
+            # запрос: `ex.map` пробрасывает первое же исключение наружу, то есть
+            # мимо `run_query`, у которого вокруг извлечения обработчика нет.
+            try:
+                return extract(start, batch)
+            except Exception as e:      # noqa: BLE001 — пакет не важнее ответа
+                log.warning("извлечение технологий, пакет с %d: %s", start + 1, e)
+                with lost_lock:
+                    lost.extend(range(start, min(start + batch, len(docs))))
+                return []
 
         from concurrent.futures import ThreadPoolExecutor
         with ThreadPoolExecutor(max_workers=max(1, int(workers))) as ex:
@@ -2272,7 +2378,11 @@ infrastructure, market, industry, innovation, trends, management, tools);
                     continue
                 # «co-packaged optics» и «co packaged optics» — одна технология.
                 key = re.sub(r"[\s\-–_/]+", " ", str(item["name_en"]).strip().lower()).strip()
-                idx = [int(n) - 1 for n in item.get("docs", []) if str(n).isdigit()]
+                # `"docs": 3` вместо `"docs": [3]` — обычная вольность модели, и
+                # разбор скаляра как списка ронял весь запрос («'int' object is
+                # not iterable»). Скаляр не угадываем: номер документа без
+                # списка — не данные, а недоразумение.
+                idx = [int(n) - 1 for n in as_list(item.get("docs")) if str(n).isdigit()]
                 idx = [i for i in idx if 0 <= i < len(docs)]
                 cur = found.setdefault(key, {"name_en": key, "name_ru": str(item.get("name_ru", "")).strip(),
                                              "docs": [], "aliases": [], "companies": []})
@@ -2280,7 +2390,9 @@ infrastructure, market, industry, innovation, trends, management, tools);
                 if not cur["name_ru"] and item.get("name_ru"):
                     cur["name_ru"] = str(item["name_ru"]).strip()
                 for fld in ("aliases", "companies"):
-                    vals = [str(v).strip() for v in (item.get(fld) or []) if str(v).strip()]
+                    # Строка вместо списка разбиралась по буквам («foo» → ['f',
+                    # 'o']) и уходила в поиск синонимов как три отдельные фразы.
+                    vals = [str(v).strip() for v in as_list(item.get(fld)) if str(v).strip()]
                     cur[fld] = list(dict.fromkeys(cur[fld] + vals))[:4]
         return list(found.values())
 

@@ -19,6 +19,8 @@
 
 from __future__ import annotations
 
+import types
+
 import pytest
 
 import app as appmod
@@ -57,10 +59,21 @@ def rt(monkeypatch):
     return r
 
 
-def _classify(rt, monkeypatch, names, route="auto", feats=None):
+class FakeRequest:
+    """Минимальный Request: из него берётся только адрес клиента (лимит частоты)."""
+
+    def __init__(self, ip: str = "203.0.113.11") -> None:
+        self.headers = {"x-forwarded-for": ip}
+        self.client = types.SimpleNamespace(host=ip)
+
+
+def _classify(rt, monkeypatch, names, route="auto", feats=None, ip="203.0.113.11"):
     ex = FakeExtractor(feats if feats is not None else {n: FEATS for n in names})
     monkeypatch.setitem(rt, "extractor", ex)
-    return appmod.classify(appmod.ClassifyRequest(names=names, route=route)), ex
+    # Счётчик обращений общий на процесс: чистим, чтобы порядок тестов в файле
+    # не решал, дойдёт ли вызов до модели.
+    appmod.RATE.pop(f"классификация|{ip}", None)
+    return appmod.classify(appmod.ClassifyRequest(names=names, route=route), FakeRequest(ip)), ex
 
 
 def test_classify_scores_with_the_same_model_as_stage2(rt, monkeypatch):

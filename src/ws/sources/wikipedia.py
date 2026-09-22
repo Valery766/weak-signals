@@ -47,7 +47,7 @@ import re
 from datetime import date
 from urllib.parse import quote
 
-from . import _http
+from . import _http, health
 from ._cache import SafeCache
 from .base import ENCYCLOPEDIA, SourceDoc, clean_term, normalize, phrase_forms
 
@@ -247,12 +247,16 @@ class WikipediaSource:
 
     def __init__(self, ttl_hours: float = 24 * 7):
         self.cache = SafeCache("wikipedia", ttl_hours)
+        # Счётчик состояния источника: без него отказы Википедии не видны
+        # ни в /api/health, ни в отчёте о прогоне — `health.snapshot()`
+        # пропускает источник, который ни разу не отметился.
+        self.health = health.tracker("wikipedia", self.name)
 
     # --- низкий уровень -------------------------------------------------
 
     def _api(self, lang: str, params: dict) -> dict | None:
         p = {"format": "json", "formatversion": "2", **params}
-        r = _http.get(API.format(lang=lang), p, log=log)
+        r = _http.get(API.format(lang=lang), p, health=self.health, log=log)
         if r is None:
             return None
         try:
@@ -369,7 +373,7 @@ class WikipediaSource:
         end = f"{cur // 12:04d}{cur % 12 + 1:02d}0100"
         url = PAGEVIEWS.format(lang=lang, title=quote(title.replace(" ", "_"), safe=""),
                                start=start, end=end)
-        r = _http.get(url, log=log)
+        r = _http.get(url, health=self.health, log=log)
         if r is None:
             return 0, {}
         try:

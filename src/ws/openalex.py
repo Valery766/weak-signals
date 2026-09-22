@@ -121,6 +121,9 @@ ANON_PAUSE_S = float(os.getenv("OPENALEX_ANON_PAUSE_S", "0.15"))
 # кредитов (help.openalex.org/access/example-costs).
 SEARCH_COST = int(os.getenv("WS_OPENALEX_SEARCH_COST") or 10)
 SERIES_COST = int(os.getenv("WS_OPENALEX_SERIES_COST") or 1)
+# Проверка готовности (`OpenAlex.remaining`) — это `/works?per_page=1` БЕЗ
+# полнотекстового фильтра, то есть цена такая же, как у ряда: один кредит.
+PROBE_COST = int(os.getenv("WS_OPENALEX_PROBE_COST") or SERIES_COST)
 CREDIT_USD = 1.0 / 10_000
 
 # Потолок расхода на один пользовательский запрос. 1 500 кредитов = 0,15 $:
@@ -134,11 +137,26 @@ MAX_CREDITS = int(os.getenv("WS_OPENALEX_MAX") or 1500)
 # терминности — 12; 400 покрывает их все с запасом, и даже выбрав весь
 # остаток на поиск документов, конвейер досчитает признаки до конца.
 SERIES_RESERVE = int(os.getenv("WS_OPENALEX_SERIES_RESERVE") or 400)
+# Суточный потолок кредитов на процесс — предохранитель от потока запросов, а
+# не от длинного запроса. Замер по кэшу стенда: холодный запрос стоит 1 400–
+# 1 500 кредитов, день экспертизы из двадцати запросов — около 30 000. 45 000
+# (4,5 $) — полуторный запас к этому дню: штатной работе потолок не мешает, а
+# зацикленному клиенту не даёт сжечь предоплату за час. Ноль снимает его
+# совсем — так ходят офлайновые пересчёты датасета.
+DAY_CREDITS = int(os.getenv("WS_OPENALEX_DAY_MAX") or 45000)
 # Бюджет открывается заново через столько секунд после первого обращения
 # окна: коннекторы живут одним экземпляром на весь процесс (`app.runtime`),
 # и без окна источник замолчал бы навсегда после первого запроса жюри.
 # Явный `reset_budget()` в разборе запроса делает то же самое сразу.
 BUDGET_WINDOW_S = float(os.getenv("WS_OPENALEX_WINDOW_S") or 900)
+# Через сколько секунд пробуем источник снова после «Insufficient budget».
+# Отметка о недоступности жила до конца ПРОЦЕССА, а контейнер `api` живёт
+# неделями: один ответ «денег нет» выключал OpenAlex (а вместе с ним и arXiv,
+# который ходит тем же индексом) до перезапуска — и после полуночи UTC, когда
+# дневной бюджет уже восстановился, источник всё равно молчал. Пауза длиннее
+# самого прогона, поэтому внутри одного запроса поведение прежнее: кончился
+# бюджет — дальше отвечаем из кэша, а не долбимся в 429.
+UNAVAILABLE_TTL_S = float(os.getenv("WS_OPENALEX_DOWN_TTL_S") or 900)
 
 # Ключ счётчика в контексте прогона. Счётчик больше НЕ модульный глобал:
 # при `WS_QUERY_WORKERS=2` разбор запроса соседа обнулял счётчик живого
@@ -157,6 +175,11 @@ def reset_budget() -> None:
     """
     runctx.reset(BUDGET_KEY, MAX_CREDITS, BUDGET_WINDOW_S, name="запрос")
     health.tracker("openalex", "OpenAlex").unlimit()
+    # Отметка «ключ исчерпан» общая на процесс и снималась только вручную:
+    # после паузы её надо забыть, иначе `credentials()` перестаёт прикладывать
+    # ключ даже тогда, когда его дневной бюджет давно восстановился.
+    if _KEY_STATE.get("до") and time.time() >= float(_KEY_STATE["до"]):
+        reset_key_state()
 
 
 def spent_credits() -> int:
@@ -194,8 +217,23 @@ def take(cost: int, what: str) -> bool:
     """
     cost = max(int(cost), 0)
     if MAX_CREDITS <= 0:
+        # Потолки сняты целиком — так ходят офлайновые пересчёты датасета
+        # (`scripts/compute_features.py`), где терминов десятки тысяч.
         note_spent(cost)
         return True
+    # Суточный предохранитель — до потолка на запрос и независимо от него.
+    # Потолок на запрос ограничивает 0,15 $ на вопрос жюри, а поток вопросов
+    # не ограничивает ничто: 432 запроса в сутки — это около 100 $, то есть
+    # предоплата ключа кончается в первый же день, и дальше источник живёт на
+    # дневном лимите, а потом не живёт вовсе.
+    if not runctx.day_take(BUDGET_KEY, cost, DAY_CREDITS):
+        if runctx.mark_logged(f"сутки:{BUDGET_KEY}"):
+            log.warning("OpenAlex: суточный потолок %d кредитов (%.2f $) выбран — "
+                        "дальше отвечаем из кэша", DAY_CREDITS, DAY_CREDITS * CREDIT_USD)
+        health.tracker("openalex", "OpenAlex").limited(
+            f"выбран суточный потолок {DAY_CREDITS} кредитов "
+            f"({DAY_CREDITS * CREDIT_USD:.2f} $)")
+        return False
     # Дешёвому вызову доступен весь потолок, дорогому — потолок без
     # заповедника: ряды признаков важнее широкого поиска документов.
     limit = MAX_CREDITS if cost <= SERIES_COST else max(MAX_CREDITS - SERIES_RESERVE, 0)
@@ -236,9 +274,16 @@ def key_exhausted() -> str:
 
 
 def note_key_exhausted(reason: str) -> None:
-    """Отметить исчерпание ключа для всех, кто ходит в OpenAlex в этом процессе."""
+    """Отметить исчерпание ключа для всех, кто ходит в OpenAlex в этом процессе.
+
+    Отметка не вечная: рядом кладётся время, после которого её снимет
+    `reset_budget()` в начале очередного запроса. Бюджет ключа восстанавливается
+    в полночь UTC, а контейнер живёт неделями, — вечная отметка означала бы, что
+    один неудачный час стоит недели работы с ключом.
+    """
     if not _KEY_STATE.get("причина"):
         _KEY_STATE["причина"] = reason
+        _KEY_STATE["до"] = str(time.time() + UNAVAILABLE_TTL_S)
 
 
 def reset_key_state() -> None:
@@ -334,6 +379,8 @@ class OpenAlex:
         # Пусто — источник рабочий; иначе здесь причина недоступности на
         # русском, и она же уходит в лог, в предупреждение прогона и в CSV.
         self.unavailable = ""
+        # До какого момента держится отметка о недоступности (`time.time()`).
+        self._down_until = 0.0
         # Пусто — работаем штатно; иначе причина перехода на анонимный пул.
         # Ключ при этом НЕ стирается: он понадобится в следующем прогоне,
         # после полуночи UTC, и по нему видно, что откат был именно с ключа.
@@ -361,29 +408,55 @@ class OpenAlex:
         log.warning("OpenAlex: %s", reason)
 
     def _mark_unavailable(self, reason: str) -> None:
-        """Пометить источник недоступным до конца прогона и сказать об этом вслух."""
+        """Пометить источник недоступным НА ПАУЗУ и сказать об этом вслух.
+
+        Пауза, а не «навсегда»: отметка снимается сама через
+        `UNAVAILABLE_TTL_S`. Клиент собирается один раз на процесс
+        (`app.runtime`), контейнер живёт неделями, а дневной бюджет OpenAlex
+        восстанавливается в полночь UTC — вечная отметка означала, что один
+        ответ «Insufficient budget» выключает два самых сильных положительных
+        предиктора модели (OpenAlex и работающий через него arXiv) до
+        перезапуска контейнера.
+        """
         if not self.unavailable:
-            self.unavailable = reason
-            log.warning("OpenAlex недоступен: %s", reason)
+            log.warning("OpenAlex недоступен на %d с: %s", int(UNAVAILABLE_TTL_S), reason)
+        self.unavailable = reason
+        self._down_until = time.time() + UNAVAILABLE_TTL_S
+
+    def _revive_if_due(self) -> None:
+        """Пауза после исчерпания бюджета вышла — пробуем снова."""
+        if self.unavailable and time.time() >= self._down_until:
+            self.unavailable = ""
+            self.degraded = ""
+            self._anon_mode = False
+            self._down_until = 0.0
+            reset_key_state()
+            log.info("OpenAlex: пауза после исчерпания бюджета вышла, пробуем снова")
 
     def _get(self, path: str, params: dict, retries: int = 4) -> dict:
-        # Бюджет кончился один раз — кончился для всего прогона. Без этого
+        # Бюджет кончился один раз — кончился до конца паузы. Без этого
         # 100 терминов × десяток запросов упираются в один и тот же 429 с
         # паузами, а результат всё равно один: источника нет.
+        self._revive_if_due()
         if self.unavailable:
             raise OpenAlexUnavailable(f"OpenAlex {path} не ответил: {self.unavailable}")
-        # Потолок расхода на запрос. Проверяется ПОСЛЕ кэша коннектора и ДО
-        # сети: повторный вопрос кредитов не стоит и бюджета стоить не должен.
-        if not take(call_cost(params), params.get("filter") or params.get("search") or path):
-            raise OpenAlexBudgetSpent(
-                f"OpenAlex {path}: потолок {MAX_CREDITS} кредитов на запрос исчерпан "
-                f"(израсходовано {spent_credits()})")
         last = None
         # Счётчик попыток ведём вручную: смена режима на анонимный пул —
         # это не неудачная попытка, а другой способ задать тот же вопрос,
         # и тратить на неё одну из четырёх попыток нельзя.
         attempt = 0
         while attempt < retries:
+            # Потолок расхода проверяется ПЕРЕД КАЖДЫМ обращением, а не один
+            # раз на вызов. OpenAlex тарифицирует каждый запрос, а цикл делает
+            # до четырёх (плюс повтор без ключа при переходе на анонимный пул),
+            # то есть фактический расход мог вчетверо превышать учтённый — и
+            # потолок «на запрос» переставал что-либо ограничивать ровно тогда,
+            # когда источник отвечает плохо. Проверка идёт ПОСЛЕ кэша
+            # коннектора: повторный вопрос кредитов не стоит.
+            if not take(call_cost(params), params.get("filter") or params.get("search") or path):
+                raise OpenAlexBudgetSpent(
+                    f"OpenAlex {path}: потолок {MAX_CREDITS} кредитов на запрос исчерпан "
+                    f"(израсходовано {spent_credits()})")
             try:
                 r = self.client.get(BASE + path, params=self._params(params))
                 self.calls += 1
@@ -447,8 +520,10 @@ class OpenAlex:
         """
         # Проверка готовности идёт мимо потолка (`note_spent`, а не `take`):
         # отказать здесь — значит оставить оператора стенда без ответа про
-        # остаток именно тогда, когда остаток и интересен.
-        note_spent(SEARCH_COST)
+        # остаток именно тогда, когда остаток и интересен. Цена — один кредит,
+        # а не десять: десять стоит ПОЛНОТЕКСТОВЫЙ фильтр, а здесь его нет
+        # (`/works?per_page=1`). Учтённая десятка искажала сводку расхода.
+        note_spent(PROBE_COST)
         r = self.client.get(BASE + "/works", params=self._params({"per_page": 1}))
         self.calls += 1
         if r.status_code == 429 and _no_budget(r) and not self._anon_mode \
@@ -458,6 +533,8 @@ class OpenAlex:
                 f" (сброс через {r.headers.get('x-ratelimit-reset', '?')} с)"
                 " — продолжаю через анонимный пул: у него свой дневной бюджет,"
                 " вдесятеро меньше ($0.10 против $1.00)")
+            # Второй вызов тоже оплачен сервисом — значит, тоже учтён.
+            note_spent(PROBE_COST)
             r = self.client.get(BASE + "/works", params=self._params({"per_page": 1}))
             self.calls += 1
         h = r.headers

@@ -1,9 +1,26 @@
-"""34 проверенные RSS-ленты (research/04, §А.1).
+"""RSS-ленты новостного хранилища: 34 проверенные плюс 15 добавленных 22.09.2026.
 
-Все 34 отдали 200, валидный XML (`bozo=False`) и 100 % распарсенных дат.
-Один полный опрос — около 2 400 записей, из них примерно 1 800 русских.
-Уровень доверия по шкале base.py: 2 — деловые и профильные СМИ,
-3 — блоги, техсообщества и агрегаторы вроде Habr.
+Первые 34 проверены живьём (research/04, §А.1): все отдали 200, валидный XML
+(`bozo=False`) и 100 % распарсенных дат. Один полный опрос — около 2 400
+записей, из них примерно 1 800 русских. Уровень доверия по шкале base.py:
+2 — деловые и профильные СМИ, 3 — блоги, техсообщества и агрегаторы.
+
+Пятнадцать лент, добавленных 22.09.2026, закрывают области ТЗ, у которых
+собственных лент не было (робототехника, защита ИИ, периферийные вычисления,
+финтех, платежи). Их адреса канонические для этих изданий, но живьём НЕ
+проверены — сети при добавлении не было. Проверка одной командой:
+
+    .venv/bin/python scripts/worker.py --once
+
+и посмотреть `по_лентам`: у живой ленты «ошибка» пустая и «записей» > 0.
+Неживая лента пайплайн не ломает — `_parse_feed` отдаёт её ошибку в отчёт
+опроса, — но и пользы не приносит, поэтому её надо либо починить, либо
+перенести в `BROKEN` с причиной.
+
+Важно для замеров: `news` входит в `features.COUNT_SOURCES`, то есть ряд
+новостей — вход модели. Новые ленты меняют этот ряд, поэтому контрольный
+замер попадания надо делать ПОСЛЕ того, как ленты отработали хотя бы сутки,
+а не между замером и сдачей.
 """
 
 from __future__ import annotations
@@ -86,6 +103,50 @@ FEEDS: list[dict] = [
      "name": "Ars Technica", "language": "en", "trust_level": 2, "category": "технологии"},
     {"url": "https://www.theregister.com/headlines.atom",
      "name": "The Register", "language": "en", "trust_level": 2, "category": "ИТ-индустрия"},
+
+    # --- Добавлено 22.09.2026: покрытие областей ТЗ, которые лентами закрыты
+    # хуже всего. Робототехника, защита ИИ, периферийные вычисления и финтех
+    # держались на Google News и TechCrunch, а лента бесплатна, опрашивается
+    # воркером раз в час и копится в базу — это самый дешёвый рычаг покрытия.
+    # Адреса — канонические для этих изданий (WordPress `/feed/` там, где
+    # издание на WordPress); живость проверяется выкладкой, см. docs/SOURCES.md.
+    # Уровень доверия согласован с картой доменов Яндекс.Поиска и со списком
+    # TRUSTED у Google News, чтобы один и тот же издатель не получал разный
+    # уровень в зависимости от того, каким путём документ пришёл.
+    {"url": "https://siliconangle.com/feed/",
+     "name": "SiliconANGLE", "language": "en", "trust_level": 2, "category": "инфраструктура ИИ"},
+    {"url": "https://www.therobotreport.com/feed/",
+     "name": "The Robot Report", "language": "en", "trust_level": 2, "category": "робототехника"},
+    {"url": "https://www.darkreading.com/rss.xml",
+     "name": "Dark Reading", "language": "en", "trust_level": 2, "category": "защита ИИ/ИБ"},
+    {"url": "https://www.eetimes.com/feed/",
+     "name": "EE Times", "language": "en", "trust_level": 2, "category": "периферийные вычисления"},
+    {"url": "https://sifted.eu/feed",
+     "name": "Sifted", "language": "en", "trust_level": 2, "category": "венчур ЕС"},
+    {"url": "https://www.fintechfutures.com/feed/",
+     "name": "FinTech Futures", "language": "en", "trust_level": 2, "category": "финтех"},
+    {"url": "https://www.hpcwire.com/feed/",
+     "name": "HPCwire", "language": "en", "trust_level": 2, "category": "инфраструктура ИИ"},
+    {"url": "https://www.nextplatform.com/feed/",
+     "name": "The Next Platform", "language": "en", "trust_level": 2, "category": "инфраструктура ИИ"},
+
+    # --- Россия: домены уже есть в карте доверия Яндекс.Поиска ---
+    {"url": "https://www.vedomosti.ru/rss/news",
+     "name": "Ведомости", "language": "ru", "trust_level": 2, "category": "деловые новости"},
+    {"url": "https://iz.ru/xml/rss/all.xml",
+     "name": "Известия", "language": "ru", "trust_level": 2, "category": "новости"},
+    {"url": "https://plusworld.ru/feed/",
+     "name": "PLUSworld", "language": "ru", "trust_level": 2, "category": "платежи РФ"},
+    {"url": "https://frankmedia.ru/feed",
+     "name": "Frank Media", "language": "ru", "trust_level": 2, "category": "банки РФ"},
+    {"url": "https://www.securitylab.ru/informer/rss.php",
+     "name": "SecurityLab", "language": "ru", "trust_level": 3, "category": "защита ИИ/ИБ"},
+    # Хабы Хабра: адрес строится тем же шаблоном, что у уже работающих
+    # хабов «artificial_intelligence» и «machine_learning».
+    {"url": "https://habr.com/ru/rss/hubs/finance/articles/?fl=ru",
+     "name": "Habr: финансы в ИТ", "language": "ru", "trust_level": 3, "category": "финтех"},
+    {"url": "https://habr.com/ru/rss/hubs/robotics/articles/?fl=ru",
+     "name": "Habr: робототехника", "language": "ru", "trust_level": 3, "category": "робототехника"},
 ]
 
 # Ленты, которые проверены и НЕ работают (research/04, §А.2) — чтобы их

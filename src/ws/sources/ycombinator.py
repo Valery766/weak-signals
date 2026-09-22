@@ -19,7 +19,7 @@ import time
 from collections import Counter
 
 from . import health
-from .base import COMPANY, DiskCache, SourceDoc, has_phrase, phrase_forms
+from .base import COMPANY, DiskCache, SourceDoc, normalize, phrase_forms
 from .http import cache_set, get_json
 
 log = logging.getLogger("ws.sources.yc")
@@ -67,6 +67,9 @@ class YCombinator:
     def __init__(self, ttl_hours: float = 24 * 30):
         self.cache = DiskCache("ycombinator", ttl_hours)
         self._companies: list[dict] | None = None
+        # Нормализованный текст каталога: (каталог, список строк). Считается
+        # один раз на загрузку — см. `_blobs`.
+        self._blob_cache: tuple[list[dict], list[str]] | None = None
         self._failed_at = 0.0
         self._lock = threading.Lock()
         self.health = health.tracker("yc", self.name)
@@ -132,15 +135,33 @@ class YCombinator:
         каталог = self.companies()
         if каталог is None:
             return None
-        hits = []
+        # Нормализованный текст каталога считается ОДИН раз на загрузку, а не
+        # на каждую фразу. Раньше на каждый вызов пересобиралась строка по
+        # всем ~5 000 компаниям и прогонялась через `normalize()` с
+        # регулярным выражением; вызовов за прогон — шесть десятков фраз
+        # сбора плюс кандидаты с синонимами, то есть десятки секунд чистого
+        # CPU под GIL, тормозящие и соседние потоки. Результат не меняется:
+        # `has_phrase` всё равно нормализует текст перед поиском.
+        blobs = self._blobs(каталог)
+        return [c for c, blob in zip(каталог, blobs)
+                if any(f in blob for f in forms)]
+
+    def _blobs(self, каталог: list[dict]) -> list[str]:
+        """Нормализованный текст каждой компании; считается один раз на каталог."""
+        with self._lock:
+            готово = self._blob_cache
+            if готово is not None and готово[0] is каталог:
+                return готово[1]
+        blobs = []
         for c in каталог:
-            blob = " ".join(str(c.get(k) or "") for k in
+            text = " ".join(str(c.get(k) or "") for k in
                             ("name", "one_liner", "long_description"))
-            blob += " " + " ".join(
+            text += " " + " ".join(
                 str(x) for x in (c.get("tags") or []) + (c.get("industries") or []))
-            if has_phrase(blob, forms):
-                hits.append(c)
-        return hits
+            blobs.append(normalize(text))
+        with self._lock:
+            self._blob_cache = (каталог, blobs)
+        return blobs
 
     def year_counts(self, term: str, years: list[int]) -> dict[int, int] | None:
         """Сколько компаний по теме вышло из YC в каждый год (по батчу).

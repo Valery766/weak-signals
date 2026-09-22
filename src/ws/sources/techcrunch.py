@@ -23,6 +23,7 @@
 
 from __future__ import annotations
 
+import html
 import logging
 import threading
 
@@ -211,6 +212,7 @@ class TechCrunch:
         """
         out = {y: 0 for y in years}
         got = 0
+        отказов = 0
         for y in years:
             # В кэш ложится только посчитанное число: сотня статей на каждый
             # год каждого термина раздула бы каталог кэша до сотен мегабайт.
@@ -222,13 +224,19 @@ class TechCrunch:
                 continue
             n = self._year_phrase_count(t, y, forms)
             if n is None:
-                continue                      # источник не ответил — год пропускаем
+                отказов += 1                  # источник не ответил на этом годе
+                continue
             out[y] = n
             got += 1
             cache_set(self.cache, key, n)
-        # Ни одного года выяснить не вышло — это не пустой ряд, а отсутствие
-        # ряда: нулями его подменять нельзя (ревизия 1, п. 4).
-        return out if got else None
+        # Частичный ряд — это не ряд. Раньше отказ на отдельном годе оставлял
+        # в ряду ноль, и при любом успешном годе ряд отдавался как полный —
+        # а отказывают обычно СВЕЖИЕ годы (их ещё нет в погодовом кэше), то
+        # есть модель читала «технология мертва»: рост ноль, доля свежего
+        # ноль, возраст первого упоминания максимальный. Хуже того, такой ряд
+        # ложился в кэш на семь суток (`year_counts`). Пусть лучше источник
+        # честно скажет «не знаю»: отличать это признаки умеют.
+        return out if got and not отказов else None
 
     def year_counts(self, term: str, years: list[int]) -> dict[int, int] | None:
         """Ряд по годам: статьи с точной фразой в заголовке или лиде. None — не выяснили.
@@ -282,7 +290,7 @@ class TechCrunch:
         cache_set(self.cache, win_key, {str(y): n for y, n in counts.items()})
         return counts
 
-    def bag_total(self, term: str, years: list[int]) -> int:
+    def bag_total(self, term: str, years: list[int]) -> int | None:
         """Контекстный объём: статьи по мешку слов за переданные годы, один запрос.
 
         Тот самый счётчик, который раньше служил рядом по годам. Как ряд он
@@ -293,12 +301,17 @@ class TechCrunch:
         Экстрактор зовёт метод дважды — на всё окно и на последние два года, —
         но объём ВСЕГО окна уже знает `year_counts`: он кладёт его в кэш под
         этим же ключом. Так из двух запросов остаётся один.
+
+        `None` — источник не ответил. Ноль означал бы «прессы вокруг слов
+        названия нет», а это сильное утверждение: на нём стоит `phrase_share`,
+        то есть ответ на вопрос «фразы нет, потому что о предмете не пишут,
+        или потому что пишут другими словами».
         """
         t = clean_term(term)
         if not t:
             return 0
         data = self._get(self._bag_params(t, years))
-        return int(data.get("total") or 0) if data else 0
+        return int(data.get("total") or 0) if data else None
 
     def search(self, term: str, limit: int = 20) -> list[SourceDoc]:
         """Свежие статьи по термину; оставляем только те, где есть все слова."""
@@ -343,7 +356,17 @@ def _blob(post: dict) -> str:
 
 
 def _strip_html(text: str) -> str:
-    """Убираем разметку и HTML-сущности, которые WordPress отдаёт в rendered."""
+    """Убираем разметку и HTML-сущности, которые WordPress отдаёт в rendered.
+
+    Сущности снимает `html.unescape`, а не список из восьми штук: в кэше
+    стенда 2 724 заголовка TechCrunch из 11 331 (24 %) содержали сущности,
+    и `&#039;`, `&#038;`, `&#8230;` в прежний список не входили — они уходили
+    в карточку сигнала как есть («The 18 most interesting startups from
+    YC&#8217;s Demo Day»).
+
+    Порядок важен: сначала снимаем теги, потом сущности. Наоборот
+    `&lt;script&gt;` превратился бы в тег и был бы вырезан.
+    """
     out, tag = [], False
     for ch in text or "":
         if ch == "<":
@@ -352,9 +375,4 @@ def _strip_html(text: str) -> str:
             tag = False
         elif not tag:
             out.append(ch)
-    s = "".join(out)
-    for a, b in (("&#8217;", "’"), ("&#8216;", "‘"), ("&#8220;", "“"),
-                 ("&#8221;", "”"), ("&amp;", "&"), ("&nbsp;", " "),
-                 ("&#8211;", "–"), ("&#8212;", "—")):
-        s = s.replace(a, b)
-    return " ".join(s.split())
+    return " ".join(html.unescape("".join(out)).split())

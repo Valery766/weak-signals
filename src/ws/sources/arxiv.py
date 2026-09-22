@@ -47,7 +47,7 @@ import time
 import xml.etree.ElementTree as ET
 
 from .. import openalex as openalex_api
-from . import _http
+from . import _http, health
 from ._cache import SafeCache
 from .base import PREPRINT, SourceDoc, clean_term
 
@@ -74,6 +74,10 @@ class ArxivSource:
 
     def __init__(self, ttl_hours: float = 24 * 7, science=None):
         self.cache = SafeCache("arxiv", ttl_hours)
+        # Счётчик состояния источника: без него отказы arXiv не были видны
+        # ни в /api/health, ни в отчёте о прогоне — `snapshot()` пропускает
+        # источник, который ни разу не отметился.
+        self.health = health.tracker("arxiv", self.name)
         self._last_call = 0.0
         # Прямой API arXiv отдаёт 429 с наших адресов, а каждая попытка стоит
         # ~16 с × число потоков. По умолчанию идём сразу через индекс OpenAlex
@@ -135,7 +139,7 @@ class ArxivSource:
         r = _http.get(API, params, retries=3, pause=5.0,
                       user_agents=(_http.USER_AGENT, _http.BROWSER_UA,
                                    _http.BROWSER_UA),
-                      log=log)
+                      health=self.health, log=log)
         self._last_call = time.monotonic()
         if r is None:
             # Каждая неудачная попытка стоит ~16 с: дальше в этом прогоне
@@ -162,11 +166,11 @@ class ArxivSource:
         if not openalex_api.take(openalex_api.call_cost(params), params.get("filter") or "arXiv"):
             return None
         p = openalex_api.credentials(params)
-        r = _http.get(OPENALEX, p, log=log)
+        r = _http.get(OPENALEX, p, health=self.health, log=log)
         if r is not None or "api_key" not in p:
             return r
         bare = {k: v for k, v in p.items() if k != "api_key"}
-        r = _http.get(OPENALEX, bare, retries=1, log=log)
+        r = _http.get(OPENALEX, bare, retries=1, health=self.health, log=log)
         if r is not None:
             openalex_api.note_key_exhausted(
                 "индекс OpenAlex ответил без ключа и отказал с ключом —"

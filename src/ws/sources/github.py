@@ -158,10 +158,19 @@ class GitHub:
         t = clean_term(term)
         y0, yn = years[0], years[-1]
         base = f'"{t}" in:name,description'
+        # Готовый ряд из кэша: восемь чисел вместо ответа на сотню
+        # репозиториев. Раньше под ряд кэшировался весь ответ поиска (~60 КБ
+        # на термин, `store=True`), и каталог `sources/github` рос на 73 МБ в
+        # сутки — 1,0 ГБ за две недели экспертизы и 87 % всего роста кэша.
+        years_key = f"{SERIES_VERSION}|years|{t}|{y0}-{yn}"
+        готовое = self.cache.get(years_key)
+        if isinstance(готовое, dict):
+            return {y: int(готовое.get(str(y), 0)) for y in years}
         # Сортировка по дате создания у поиска репозиториев не поддерживается
         # (GitHub молча отдаёт «по релевантности»); параметры оставлены ради
         # совместимости ключей дискового кэша.
-        data = self._search(f"{base} created:{y0}-01-01..{yn}-12-31", per_page=100, sort="created", order="asc")
+        data = self._search(f"{base} created:{y0}-01-01..{yn}-12-31", per_page=100,
+                            sort="created", order="asc", store=False)
         out = {y: 0 for y in years}
         if not data:
             # Источник не ответил (или очередь дороже бюджета запроса). Нули
@@ -176,6 +185,7 @@ class GitHub:
                 y = int((it.get("created_at") or "0000")[:4] or 0)
                 if y in out:
                     out[y] += 1
+            cache_set(self.cache, years_key, {str(y): n for y, n in out.items()})
             return out
         # Больше сотни — зрелая для GitHub тема. Два дозапроса дают точные
         # суммы за последние два года и за два года до них (именно они
@@ -185,7 +195,13 @@ class GitHub:
         counted = 0
         for a, b in bins:
             d = self._search(f"{base} created:{a}-01-01..{b}-12-31")
-            n = int(d.get("total_count", 0)) if d else 0
+            if not d:
+                # Дозапрос не прошёл — ряда нет. Раньше здесь ставился ноль, и
+                # весь остаток репозиториев уезжал в старые годы: ряд вида
+                # «2019-2022 по тысяче, 2023-2026 нули» модель читает как
+                # «технология мертва», хотя на деле мы просто не досчитали.
+                return None
+            n = int(d.get("total_count", 0))
             out[a] += n // 2
             out[b] += n - n // 2
             counted += n
@@ -194,24 +210,28 @@ class GitHub:
         for y in span:
             out[y] += rest // len(span)
         out[span[0]] += rest - (rest // len(span)) * len(span)
+        cache_set(self.cache, years_key, {str(y): n for y, n in out.items()})
         return out
 
-    def bag_total(self, term: str, years: list[int]) -> int:
+    def bag_total(self, term: str, years: list[int]) -> int | None:
         """Контекстный объём: репозитории по всем словам названия (без кавычек).
 
         Не ряд технологии, а масштаб темы вокруг слов названия: «agentic
         payments» без кавычек — 6 452 репозитория против 901 по фразе.
         Нужен, чтобы отличить «фразы нет, потому что тема никому не интересна»
         от «фразы нет, потому что у зрелой темы другое название».
+
+        `None` — источник не ответил: ноль здесь означал бы «репозиториев по
+        этим словам нет вовсе», а это другое утверждение.
         """
         t = clean_term(term)
         if not t:
             return 0
         q = f"{t} in:name,description created:{years[0]}-01-01..{years[-1]}-12-31"
         data = self._search(q, per_page=1)
-        return int(data.get("total_count", 0)) if data else 0
+        return int(data.get("total_count", 0)) if data else None
 
-    def bag_totals(self, term: str, years: list[int]) -> tuple[int, int]:
+    def bag_totals(self, term: str, years: list[int]) -> tuple[int, int] | None:
         """И-объём сразу за всё окно и за последние два года.
 
         Экстрактор просит оба числа (`features.bag`), и раньше это стоило два
@@ -252,11 +272,15 @@ class GitHub:
         if isinstance(известно, dict) and int(известно.get("total_count", 0)) > 100:
             total = int(известно["total_count"])
             n = self.bag_total(term, years[-2:])
+            if n is None:
+                return None
             cache_set(self.cache, key, [total, n])
             return total, n
         data = self._search(q, per_page=100, store=False)
         if not data:
-            return 0, 0
+            # Отказ, а не «репозиториев нет»: пара нулей ушла бы в модель как
+            # данные и утянула бы за собой `phrase_share_github`.
+            return None
         total = int(data.get("total_count", 0))
         items = data.get("items", [])
         if total <= len(items):
@@ -265,6 +289,8 @@ class GitHub:
                     if int((it.get("created_at") or "0000")[:4] or 0) in last)
         else:
             n = self.bag_total(term, years[-2:])
+            if n is None:
+                return None
         cache_set(self.cache, key, [total, n])
         return total, n
 

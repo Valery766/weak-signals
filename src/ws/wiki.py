@@ -19,6 +19,9 @@ landscape»: обе — грамотные именные группы. Но у 
 from __future__ import annotations
 
 import json
+import os
+import threading
+import uuid
 from pathlib import Path
 
 import httpx
@@ -32,6 +35,36 @@ BAD_TYPES = ("disambiguation",)
 MAX_TITLES = 50
 # Сколько форм проверяем на один термин: имя, ядро и их формы числа.
 MAX_FORMS = 5
+
+# Замок на слияние кэша: внутри процесса он делает «перечитать — наложить —
+# записать» неделимым, а запись через временный файл защищает от соседнего
+# процесса.
+_CACHE_LOCK = threading.Lock()
+
+
+def _read_cache(path: Path) -> dict[str, dict]:
+    """Кэш с диска; битый или чужой формат — пустой кэш, а не падение."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:              # noqa: BLE001 — нет файла, обрывок, не JSON
+        return {}
+    return {str(k): (v if isinstance(v, dict) else {}) for k, v in data.items()} \
+        if isinstance(data, dict) else {}
+
+
+def _merge_cache(path: Path, свои: dict[str, dict]) -> None:
+    """Дописать свои записи в общий файл: под замком, через временный файл."""
+    with _CACHE_LOCK:
+        merged = _read_cache(path)
+        merged.update(свои)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}."
+                             f"{uuid.uuid4().hex[:8]}.tmp")
+        try:
+            tmp.write_text(json.dumps(merged, ensure_ascii=False), encoding="utf-8")
+            os.replace(tmp, path)
+        finally:
+            tmp.unlink(missing_ok=True)
 
 
 def check_batch(titles: list[str], client: httpx.Client) -> dict[str, dict]:
@@ -98,14 +131,22 @@ def variants(term: str) -> list[str]:
 
 def annotate(terms: list[str], cache_file: Path,
              batch: int = 50, progress=None) -> dict[str, dict]:
-    """Проверяет список терминов, кэшируя результат на диск."""
+    """Проверяет список терминов, кэшируя результат на диск.
+
+    Два правила, без которых кэш вредит больше, чем помогает.
+
+    1. **Отказ пакета не кэшируется.** Раньше при обрыве сети всем терминам
+       пакета писалось `{}` — «статьи в Википедии нет», — и лежало это
+       вечно: TTL у файла нет. Один сетевой сбой навсегда делал термин
+       «незнакомым Википедии», а `wiki_exists_*` — вход модели.
+    2. **Запись атомарна и под замком.** Файл читается целиком в начале и
+       пишется целиком в конце; при шести потоках из тридцати записанных
+       терминов в файле оставалось пять. Теперь файл перечитывается под
+       замком, свои записи накладываются поверх чужих, и запись идёт через
+       временный файл с `os.replace` — как в `base.DiskCache.set`.
+    """
     cache_file.parent.mkdir(parents=True, exist_ok=True)
-    cache: dict[str, dict] = {}
-    if cache_file.exists():
-        try:
-            cache = json.loads(cache_file.read_text())
-        except Exception:
-            cache = {}
+    cache = _read_cache(cache_file)
 
     todo = [t for t in terms if t not in cache]
     if todo:
@@ -121,6 +162,7 @@ def annotate(terms: list[str], cache_file: Path,
                     back[v] = t
         step = max(1, min(batch, MAX_TITLES))
         found: dict[str, dict] = {}
+        сорвалось: set[str] = set()          # термины пакетов, которые не прошли
         with httpx.Client(headers={"User-Agent": "weak-signals/0.1 (https://digital-projects.tech; valeracerevko766@gmail.com)"}) as c:
             for i in range(0, len(probe), step):
                 chunk = probe[i:i + step]
@@ -129,15 +171,20 @@ def annotate(terms: list[str], cache_file: Path,
                 except Exception as exc:
                     if progress:
                         progress(f"    Википедия: ошибка пакета — {exc}")
-                    found_raw = {}
+                    # Термины этого пакета не выяснены. Записать им «статьи
+                    # нет» — значит закрепить отказ сети навсегда.
+                    сорвалось.update(back[v] for v in chunk)
+                    continue
                 for v in chunk:                     # порядок форм = приоритет
                     if v in found_raw:
                         found.setdefault(back[v], found_raw[v])
                 if progress:
                     progress(f"    Википедия: проверено {min(i + step, len(probe))}/"
                              f"{len(probe)} заголовков")
-        for t in todo:
-            cache[t] = found.get(t) or {}
-        cache_file.write_text(json.dumps(cache, ensure_ascii=False))
+        свои = {t: (found.get(t) or {}) for t in todo
+                if t in found or t not in сорвалось}
+        cache.update(свои)
+        if свои:
+            _merge_cache(cache_file, свои)
 
     return {t: cache.get(t) or {} for t in terms}

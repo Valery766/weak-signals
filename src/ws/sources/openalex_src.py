@@ -128,7 +128,7 @@ class OpenAlexSource:
             self.health.ok()
         return {y: int(got.get(str(y), 0)) for y in years}
 
-    def bag_total(self, term: str, years: list[int]) -> int:
+    def bag_total(self, term: str, years: list[int]) -> int | None:
         """Контекстный объём: сколько работ находит И-поиск (мешок слов).
 
         Это НЕ ряд технологии — это масштаб темы, к которой относятся слова
@@ -137,6 +137,11 @@ class OpenAlexSource:
         другое устоявшееся название». В признаки идёт только суммарный объём
         и его отношение к фразовому — динамику по-прежнему берём из фразового
         ряда (см. docs/methodology.md, раздел 3).
+
+        `None` — источник не ответил, и это ровно тот случай, ради которого
+        признак и заведён: ноль здесь означал бы «по словам названия нет
+        вообще ничего», то есть самое сильное из возможных утверждений,
+        сделанное по факту отказа сети.
         """
         term = clean_term(term)
         if not term:
@@ -148,7 +153,7 @@ class OpenAlexSource:
                 got = {str(y): n for y, n in self.client.year_counts(term).items()}
             except Exception as e:
                 self._failed("И-объём", term, e)
-                return 0
+                return None
             cache_set(self.cache, key, got)
             self.health.ok()
         return sum(int(got.get(str(y), 0)) for y in years)

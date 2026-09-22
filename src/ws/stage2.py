@@ -121,6 +121,7 @@ import os
 import re
 import threading
 import time
+import uuid
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from concurrent.futures import TimeoutError as FuturesTimeout
@@ -267,6 +268,21 @@ CARD_WORKERS = int(os.getenv("WS_CARD_WORKERS") or 6)
 # общие на процесс, поэтому дробление почти ничего не стоит, а проверка
 # бюджета становится частой.
 FEATURE_WORKERS = int(os.getenv("WS_FEATURE_WORKERS") or 6)
+# Потоков в ОБЩЕМ пуле шага подтверждений. Столько же, сколько получал пул
+# одного кандидата раньше (8), но пул теперь один на весь шаг, а не один на
+# кандидата: до правки за прогон создавалось до 98 пулов, а живых потоков к
+# источникам было до 32 (внешний пул на 4 × по 8 внутри). Верхняя граница
+# прежняя, потому что реальные ограничители держат сами коннекторы.
+EVIDENCE_WORKERS = int(os.getenv("WS_EVIDENCE_WORKERS") or 8)
+# Потоков на сборе документов. Восемь — как было зашито в коде; вынесено в
+# переменную, чтобы потолок можно было менять на стенде без правки кода.
+# Поднимать без замера нельзя: больше параллелизма к чужим редакциям — это
+# риск бана адреса стенда у Google News и TechCrunch на всю экспертизу.
+HARVEST_WORKERS = int(os.getenv("WS_HARVEST_WORKERS") or 8)
+# Потолок времени шага сбора. Предохранитель от аварии, а не рабочий режим:
+# штатный сбор по журналу стенда укладывается в ~100 с, поэтому 420 с
+# срабатывают только тогда, когда источник завис. Ноль снимает потолок.
+HARVEST_BUDGET_S = float(os.getenv("WS_HARVEST_BUDGET_S") or 420)
 
 MAX_CANDIDATES = int(os.getenv("WS_MAX_CANDIDATES", "40"))
 # Бюджет кандидатов, которым считаются признаки. 25 было мало: после проверки
@@ -1354,7 +1370,20 @@ STANDARD_RX = re.compile(r"\b(iso|iec|ieee|rfc|etsi|3gpp|itu|gost|гост|pci d
 
 
 def _recent(doc: SourceDoc, min_year: int) -> bool:
-    return not doc.published or doc.published[:4] >= str(min_year)
+    """Документ не старше `min_year` и не из будущего.
+
+    Верхней границы раньше не было вовсе, а дата из будущего — рабочий
+    сценарий: опечатка издателя («2027» вместо «2017»), сбитые часы ленты,
+    дата планируемой публикации патента. Такой документ проходил фильтр и
+    становился САМЫМ СВЕЖИМ в пуле: он выигрывал сортировки по дате, поднимал
+    свежесть подтверждений в ранге и попадал в карточку первым. Верхняя
+    граница — следующий год: годовые даты («2027» у декабрьского релиза)
+    отбрасывать нельзя, а всё, что дальше, — точно ошибка.
+    """
+    if not doc.published:
+        return True
+    year = doc.published[:4]
+    return str(min_year) <= year <= str(date.today().year + 1)
 
 
 def _title_key(doc: SourceDoc) -> str:
@@ -1509,7 +1538,13 @@ def name_evidence(name: str, docs: list[SourceDoc] | None = None,
     for key, title, snippet, pub in idx:
         if key and key in seen:
             continue
-        if not _contains_phrase(title + snippet, phrase):
+        # Заголовок и аннотация проверяются ПОРОЗНЬ. Сложение списков токенов
+        # склеивало их в один текст, и документ с заголовком «…unveils agentic»
+        # и аннотацией «payments for banks…» считался содержащим точную фразу
+        # «agentic payments». Числа `doc_n`/`doc_pub` кормят ранг (`pool_trace`),
+        # приоритет кандидата, оба правила проверки названия и исключение из
+        # правил `select_top` — завышение здесь тихо двигает и отбор, и порядок.
+        if not (_contains_phrase(title, phrase) or _contains_phrase(snippet, phrase)):
             continue
         seen.add(key)
         pubs.add(pub)
@@ -1963,13 +1998,22 @@ class EvidenceCache:
         return data if isinstance(data, list) else None
 
     def set(self, key: str, value: list[dict]) -> None:
+        path = self._path(key)
+        # Имя временного файла уникально (процесс, поток, случайный хвост).
+        # С именем по одному ключу два потока `evidence_for` на одном кандидате
+        # писали в один и тот же `.tmp` и рвали его друг другу: читатель ловил
+        # обрывок, `get` возвращал промах, и шесть-десять сетевых вызовов
+        # делались заново. Ровно та же защита стоит в `base.DiskCache.set`.
+        tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}."
+                             f"{uuid.uuid4().hex[:8]}.tmp")
         try:
             self.dir.mkdir(parents=True, exist_ok=True)
-            tmp = self._path(key).with_suffix(".tmp")
             tmp.write_text(json.dumps(value, ensure_ascii=False))
-            tmp.replace(self._path(key))
+            os.replace(tmp, path)
         except OSError as e:
             log.warning("кэш подтверждений не записан: %s", e)
+        finally:
+            tmp.unlink(missing_ok=True)
 
 
 EVIDENCE_CACHE = EvidenceCache()
@@ -2171,7 +2215,8 @@ def gnews_plan(terms: list[str], topic: str, limit: int = 0) -> list[str]:
 
 def harvest(sources: dict, terms: list[str], min_year: int, progress=None,
             terms_ru: list[str] | None = None, topic: str = "",
-            terms_wide: list[str] | None = None) -> list[SourceDoc]:
+            terms_wide: list[str] | None = None,
+            deadline: float | None = None) -> list[SourceDoc]:
     """Параллельный сбор документов по всем терминам и источникам, без дублей.
 
     `terms` — узкий список проверенных фраз: он идёт в источники, где фраза
@@ -2190,6 +2235,16 @@ def harvest(sources: dict, terms: list[str], min_year: int, progress=None,
     нему задаются венчурные запросы уровня направления (`TOPIC_VENTURE`):
     они не зависят от того, угадали ли мы подобласти, и приносят поток новых
     компаний направления целиком.
+
+    `deadline` — время (`time.time()`), после которого НОВЫЕ задания сбора не
+    начинаются. Аварийный предохранитель, а не рабочий инструмент: общий
+    дедлайн прогона до этой правки начинал действовать только с шага
+    признаков, а сбор — это 400+ заданий на восемь потоков, и худший случай
+    одного задания по коду коннекторов доходит до 240 секунд (три попытки с
+    ожиданием у источника, отвечающего 429). При штатном сборе (по журналу
+    стенда — около 100 секунд) потолок не срабатывает вовсе и на состав пула
+    не влияет; при аварии жюри получает частичный ответ вместо ошибки по
+    таймауту стенда.
     """
     # Импорт здесь, а не наверху модуля: `ru_form` — это кэш шага «поисковые
     # термины», и сбор обращается к нему только в момент вызова.
@@ -2247,16 +2302,23 @@ def harvest(sources: dict, terms: list[str], min_year: int, progress=None,
                 seen.add(tk)
                 out.append((key, d))
 
+    # Сколько заданий не начато из-за дедлайна: число уходит в лог прогона,
+    # чтобы урезанный сбор не выглядел как «источники ничего не нашли».
+    skipped = [0]
+
     def run(batch: list[tuple[str, str]], depth: dict[str, int]) -> None:
         def one(job):
             key, term = job
+            if deadline is not None and time.time() >= deadline:
+                skipped[0] += 1
+                return key, []
             try:
                 return key, sources[key].search(term, depth[key])
             except Exception as e:
                 log.warning("сбор %s «%s»: %s", key, term, e)
                 return key, []
 
-        with ThreadPoolExecutor(max_workers=8) as ex:
+        with ThreadPoolExecutor(max_workers=HARVEST_WORKERS) as ex:
             for key, docs in ex.map(runctx.bind(one), batch):
                 add(key, docs)
 
@@ -2325,33 +2387,26 @@ def harvest(sources: dict, terms: list[str], min_year: int, progress=None,
     out.sort(key=lambda kd: (order.get(kd[0], 99), kd[1].url, kd[1].title))
     kept = limit_pool(out)
     docs = [d for _, d in kept]
+    if skipped[0]:
+        log.warning("сбор документов: истёк бюджет шага, не начато %d заданий", skipped[0])
     if progress:
         cut = len(out) - len(kept)
         tail = f"; сверх бюджета пула отброшено {cut}" if cut else ""
+        if skipped[0]:
+            tail += (f"; истёк бюджет шага сбора — не начато {skipped[0]} заданий "
+                     f"из {len(jobs) + len(wave2)}")
         progress(f"собрано документов: {len(docs)} из {len(jobs) + len(wave2)} "
                  f"запросов к источникам{tail}")
     return docs
-
-
-def _source_key(doc: SourceDoc) -> str:
-    name = doc.source_name.lower()
-    if name.startswith("google news"):
-        return "gnews"
-    if name.startswith("techcrunch"):
-        return "techcrunch"
-    if name.startswith("openalex"):
-        return "openalex"
-    for k in ("arxiv", "github", "hugging", "y combinator", "epo"):
-        if name.startswith(k):
-            return {"hugging": "huggingface", "y combinator": "yc"}.get(k, k)
-    return "news"
 
 
 def search_evidence(sources: dict, name: str, limit: int = 4,
                     aliases: list[str] | None = None,
                     companies: list[str] | None = None,
                     ru_terms: list[str] | None = None,
-                    wide: bool = False) -> list[SourceDoc]:
+                    wide: bool = False,
+                    failures: list[str] | None = None,
+                    pool: ThreadPoolExecutor | None = None) -> list[SourceDoc]:
     """Прямой поиск подтверждений по названию, синонимам и компаниям.
 
     Ищем не только по названию, но и по синонимам и по компаниям из документов —
@@ -2366,12 +2421,24 @@ def search_evidence(sources: dict, name: str, limit: int = 4,
     индексам, патентам и отчётам — по-прежнему название и одна фраза: их
     обращения дороги, а формулировки прессы им не помогают. `ru_terms` —
     русские фразы для русскоязычных источников (`HARVEST_RU`).
+
+    `failures` — список, куда складываются задания, на которых источник бросил
+    исключение. Нужен вызывающему (`evidence_for`), чтобы отличить «источники
+    ответили, подтверждений нет» от «источники молчали»: первое кэшируется на
+    сутки, второе кэшировать нельзя.
+
+    `pool` — общий пул потоков шага подтверждений. Раньше пул создавался НА
+    КАЖДОГО кандидата (до 98 пулов по 8 потоков за прогон, поверх внешнего
+    пула на 4 потока — до 32 живых потоков к источникам); тот же дефект для
+    признаков разобран и починен в `ws.features`. Состав и порядок результата
+    от этого не меняются: `map` сохраняет порядок заданий.
     """
     # Пустой или односложный запрос вернул бы просто «самое свежее» из источника.
     n_terms, n_firms = (6, 4) if wide else (3, 2)
     terms = [q.strip() for q in [name] + (aliases or [])[:n_terms - 1] if len(q.strip()) >= 4]
     firms = [q.strip() for q in (companies or [])[:n_firms] if len(q.strip()) >= 4]
     russian = [q.strip() for q in (ru_terms or [])[:2] if len(q.strip()) >= 4] if wide else []
+    fail_lock = threading.Lock()
 
     def one(job):
         key, q, is_firm = job
@@ -2379,6 +2446,9 @@ def search_evidence(sources: dict, name: str, limit: int = 4,
             return [(q, is_firm, d) for d in sources[key].search(q, limit)]
         except Exception as e:
             log.warning("подтверждения %s «%s»: %s", key, q, e)
+            if failures is not None:
+                with fail_lock:
+                    failures.append(f"{key}: {str(e)[:120]}")
             return []
 
     # Названия компаний ищем только в новостях и среди стартапов: в патентах
@@ -2397,7 +2467,9 @@ def search_evidence(sources: dict, name: str, limit: int = 4,
     jobs += [(k, q, True) for k in NEWSY if k in sources for q in dict.fromkeys(firms)]
     seen: set[str] = set()
     found: list[SourceDoc] = []
-    with ThreadPoolExecutor(max_workers=min(len(jobs), 8) or 1) as ex:
+    own = None if pool is not None else ThreadPoolExecutor(max_workers=min(len(jobs), 8) or 1)
+    ex = pool if pool is not None else own
+    try:
         for triples in ex.map(runctx.bind(one), jobs):
             for q, is_firm, d in triples:
                 tk = _title_key(d)
@@ -2408,6 +2480,9 @@ def search_evidence(sources: dict, name: str, limit: int = 4,
                     seen.add(d.url)
                     seen.add(tk)
                     found.append(d)
+    finally:
+        if own is not None:
+            own.shutdown()
     # Надёжные и свежие — вперёд.
     found.sort(key=lambda d: (d.trust_level, -(int((d.published or "0000")[:4]) if d.published else 0)))
     return found
@@ -2417,13 +2492,22 @@ def evidence_for(sources: dict, name: str, base: list[SourceDoc], limit: int = 4
                  aliases: list[str] | None = None, companies: list[str] | None = None,
                  use_cache: bool = True, progress=None,
                  search: bool = True, ru_terms: list[str] | None = None,
-                 wide: bool = False) -> list[SourceDoc]:
+                 wide: bool = False, pool: ThreadPoolExecutor | None = None) -> list[SourceDoc]:
     """Документы-подтверждения кандидата: из общей выборки плюс прямой поиск.
 
     Результат прямого поиска кэшируется на сутки по ключу «название +
     синонимы + компании»: при повторе того же запроса подтверждения берутся
     с диска, а не из десяти сетевых вызовов. Документы-первоисточники (base)
     в кэш не попадают — они зависят от текущей выборки.
+
+    В кэш идёт только ЧЕСТНЫЙ ответ. «Источники ответили, подтверждений нет» —
+    это данные, их кэшировать можно; «источники молчали» — не данные, и
+    класть их на сутки нельзя: пятиминутный обрыв сети или часовой провал
+    Google News (на стенде такой наблюдался — 1130 отказов за час) фиксировал
+    бы на сутки причины «недостаточно подтверждений» и «нет первичного
+    подтверждения» для всех кандидатов, посчитанных в это время. Тот же класс
+    защиты уже стоит в `llm.complete` (негодный ответ не кэшируется) и в
+    `scripts/compute_features.py` (не кэшируем при предупреждении источника).
 
     `search=False` — прямой поиск не делать: отдать только первоисточники
     кандидата (и то, что уже лежит в кэше). Так шаг ведёт себя после
@@ -2457,13 +2541,26 @@ def evidence_for(sources: dict, name: str, base: list[SourceDoc], limit: int = 4
                 found = None
     if found is None and not search:
         found = []
+    отказ = ""
     if found is None:
+        # Окно реестра здоровья вокруг поиска плюс собственный список заданий,
+        # на которых источник бросил исключение: первое ловит отказ, о котором
+        # коннектор сообщил сам, второе — отказ, дошедший до нас исключением.
+        window = health.Window()
+        сорвано: list[str] = []
         found = search_evidence(sources, name, limit, aliases, companies,
-                                ru_terms=ru_terms, wide=wide)
-        if use_cache:
+                                ru_terms=ru_terms, wide=wide,
+                                failures=сорвано, pool=pool)
+        отказ = "; ".join(dict.fromkeys(сорвано)) or window.refused()
+        if use_cache and not отказ:
             EVIDENCE_CACHE.set(key, [d.to_dict() for d in found])
+        elif отказ:
+            log.warning("подтверждения «%s»: в кэш не кладу — %s", name, отказ[:200])
     if progress:
-        пометка = " (из кэша)" if from_cache else ("" if search else " — прямой поиск пропущен")
+        пометка = (" (из кэша)" if from_cache
+                   else ("" if search else " — прямой поиск пропущен"))
+        if отказ:
+            пометка += " — часть источников не ответила, в кэш не кладу"
         progress(f"«{name}»: найдено {len(found)}{пометка}")
 
     # Документы, из которых кандидат извлечён, идут первыми — это его
@@ -3347,7 +3444,15 @@ def rank_included(included: list[dict], name_stats: dict[str, dict],
         # Имя, вырезанное из шапки единственного документа (правило C проверки
         # названия): исключать рано — на полном пуле оно ещё может набрать
         # подтверждения, но и головы списка занимать не должно.
-        if not из_базы and name_check(r["name_en"], stats, feats)[1]:
+        # Подтверждения и компании передаём явно. Без них правило A внутри
+        # `name_check` видит `docs=None`, `venture_evidence` возвращает None,
+        # правило срабатывает и функция выходит досрочно — до правила C,
+        # которое и назначает этот штраф. Итог был обратный задуманному:
+        # штраф не получала ровно та популяция, ради которой он и заведён —
+        # имя из шапки единственной свежей заметки о раунде (правило A её
+        # пропускает по венчурному свидетельству), — зато получали имена с
+        # индексным следом.
+        if not из_базы and name_check(r["name_en"], stats, feats, docs, r.get("companies"))[1]:
             penalty *= NAME_SOLO_RANK
             notes.append("имя встречается только в шапке одного документа")
         # Требование банковского жюри: позиция ТОП не может опираться только на
@@ -3787,6 +3892,10 @@ CANON_ASK_MAX = 40
 # остаться читаемым, но подтверждения двойника обязаны в него попасть.
 CANON_DOCS_MAX = 12
 CANON_CACHE = DATA / "canon_cache.json"
+# Замок на слияние кэша канонизации: внутри процесса он делает «перечитать —
+# наложить — записать» неделимым, а атомарная запись через временный файл
+# защищает от соседнего процесса (второй воркер стенда).
+_CANON_CACHE_LOCK = threading.Lock()
 
 
 def canon_text(text: str) -> str:
@@ -4111,6 +4220,47 @@ CANON_SYSTEM = """Ты эксперт по технологическому ск
 [{"i": 0, "same": true}, {"i": 1, "same": false}]"""
 
 
+def _canon_cache_read(path: Path) -> dict[str, bool]:
+    """Вердикты канонизации с диска; битый или чужой формат — пустой кэш.
+
+    Читатель обязан пережить половину файла: пока запись шла не через
+    временный файл, соседний прогон ловил обрывок и получал `except`.
+    Сейчас запись атомарна, но защита остаётся — файл на диске переживает
+    и версии сервиса, и падения посреди записи.
+    """
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:              # noqa: BLE001 — нет файла, обрывок, не JSON
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {str(k): bool(v) for k, v in data.items()}
+
+
+def _canon_cache_merge(path: Path, verdicts: dict[str, bool]) -> None:
+    """Дописать свои вердикты в общий файл: под замком, атомарно.
+
+    Кэш читается целиком в начале и пишется целиком в конце, поэтому при двух
+    воркерах стенда (`WS_QUERY_WORKERS=2`) запрос B затирал вердикты, которые
+    запрос A записал между чтением и записью B, — оплаченные токены на выброс.
+    Поэтому под общим замком файл перечитывается, свои вердикты накладываются
+    поверх чужих, и запись идёт через временный файл с `os.replace` — ровно
+    так же, как в `EvidenceCache.set` и в `ws.classifier._merge_cache`.
+    Имя временного файла уникально: два процесса не должны писать в один.
+    """
+    with _CANON_CACHE_LOCK:
+        merged = _canon_cache_read(path)
+        merged.update(verdicts)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}."
+                             f"{uuid.uuid4().hex[:8]}.tmp")
+        try:
+            tmp.write_text(json.dumps(merged, ensure_ascii=False), encoding="utf-8")
+            os.replace(tmp, path)
+        finally:
+            tmp.unlink(missing_ok=True)
+
+
 def ask_same_technology(llm, pairs: list[tuple[str, str]],
                         cache_file: Path | None = None) -> dict[tuple[str, str], bool]:
     """Один вызов модели по спорным парам; вердикты кэшируются на диске.
@@ -4124,12 +4274,7 @@ def ask_same_technology(llm, pairs: list[tuple[str, str]],
     именам, просто спорные пары останутся разными позициями.
     """
     path = CANON_CACHE if cache_file is None else cache_file
-    cache: dict[str, bool] = {}
-    if path and path.exists():
-        try:
-            cache = {k: bool(v) for k, v in json.loads(path.read_text()).items()}
-        except Exception:
-            cache = {}
+    cache = _canon_cache_read(path) if path else {}
     model = str(getattr(llm, "model", "") or "")
     key = lambda p: f"{model}|{p[0]}|{p[1]}"          # noqa: E731
     todo = [p for p in pairs if key(p) not in cache]
@@ -4153,13 +4298,11 @@ def ask_same_technology(llm, pairs: list[tuple[str, str]],
             if 0 <= i < len(todo):
                 got[i] = bool(item.get("same"))
         if got:
-            for i, pair in enumerate(todo):
-                if i in got:
-                    cache[key(pair)] = got[i]
+            свои = {key(pair): got[i] for i, pair in enumerate(todo) if i in got}
+            cache.update(свои)
             try:
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text(json.dumps(cache, ensure_ascii=False))
-            except Exception as exc:
+                _canon_cache_merge(path, свои)
+            except Exception as exc:                   # noqa: BLE001 — кэш не важнее ответа
                 log.warning("канонизация названий: кэш не записан — %s", exc)
     return {p: cache[key(p)] for p in pairs if key(p) in cache}
 
@@ -4594,7 +4737,22 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
     # таймауту» от стенда (`WS_QUERY_TIMEOUT_S`).
     deadline = t0 + PIPELINE_BUDGET_S if PIPELINE_BUDGET_S > 0 else float("inf")
 
+    # Отметка отмены шага карточек могла остаться от прошлого прогона этого же
+    # объекта (офлайновые замеры гоняют один `LLM` по нескольким запросам):
+    # снимаем её, иначе новый запрос не сделал бы ни одного вызова модели.
+    llm.cancel_after = None
+
     timings: dict[str, float] = {}
+    # Окно состояния источников: что молчало или отвечало через раз именно
+    # в этом прогоне. В /api/health счётчики копятся с запуска контейнера —
+    # для отчёта о запросе нужна разница за прогон.
+    #
+    # Открывается ДО разбора запроса, а не после него: разбор уже ходит в сеть —
+    # проверка поисковых фраз (`llm.index_hits`) спрашивает OpenAlex, Google News
+    # и Яндекс.Поиск. Открытое позже окно этих обращений не видело, и отказ
+    # источника на первом же шаге не попадал ни в `stats["источники"]`, ни в
+    # плашку «Не все источники ответили», хотя выдача собиралась уже без него.
+    sources_window = health.Window()
     say("Разбираю запрос")
     q = llm.parse_query(text)
     timings["разбор запроса"] = round(time.time() - t0, 1)
@@ -4603,18 +4761,20 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
     say(f"Область: {q['area']}; термины: {', '.join(terms)}")
 
     say("Собираю свежие документы из источников")
-    # Окно состояния источников: что молчало или отвечало через раз именно
-    # в этом прогоне. В /api/health счётчики копятся с запуска контейнера —
-    # для отчёта о запросе нужна разница за прогон.
-    sources_window = health.Window()
     # Русские формулировки передаём готовыми, а не даём сбору вывести их
     # самому: иначе он берёт их из общего на процесс кэша `ws.llm.ru_form`,
     # который соседний запрос может вытеснить (см. `ws.llm.remember_ru`), и
     # русские источники молча получают английские фразы. Заодно отчёт о
     # прогоне показывает ровно тот список, по которому ходили.
+    # Собственный потолок времени у сбора. Общий дедлайн прогона до этого
+    # начинал действовать только с шага признаков, а сбор — это четыре с
+    # лишним сотни заданий на восемь потоков и ни одной проверки времени:
+    # один зависший источник уводил ответ жюри за таймаут стенда.
+    harvest_deadline = min(deadline, time.time() + HARVEST_BUDGET_S) if HARVEST_BUDGET_S > 0 else deadline
     docs = harvest(sources, terms, end_year - 1, say, topic=q.get("topic_en") or "",
                    terms_ru=list(q.get("terms_ru_wide") or []) or None,
-                   terms_wide=list(q.get("terms_wide") or []))
+                   terms_wide=list(q.get("terms_wide") or []),
+                   deadline=harvest_deadline if harvest_deadline != float("inf") else None)
     timings["сбор документов"] = round(time.time() - t0 - sum(timings.values()), 1)
     if not docs:
         return {"query": text, "parsed": q, "trends": [], "also_included": [], "excluded": [],
@@ -4710,7 +4870,9 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
         # Слова направления — только из тега и самого запроса, не из всех поисковых
         # терминов: иначе «open banking» или «biometric authentication» становятся
         # «пустыми» именами, а зрелые они или нет — решает модель, не фильтр.
-        area_words = set(re.findall(r"[a-z0-9]+", (q.get("topic_en", "") + " " + q.get("area", "") + " " + text).lower()))
+        # Считаются они выше, до склейки двойников (`area_words_early`), тем же
+        # выражением — второй раз не пересчитываем.
+        area_words = area_words_early
         topic_words = set(re.findall(r"[a-z0-9]+", (q.get("topic_en", "") or "").lower()))
         kept = []
         for c in cands:
@@ -4821,6 +4983,15 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
             n = ev_done
         say(f"подтверждения: {n}/{len(cands)} — {message}")
 
+    # Один пул потоков на весь шаг подтверждений вместо пула на каждого
+    # кандидата. Раньше `search_evidence` создавал свой `ThreadPoolExecutor`
+    # на каждый вызов: до 98 пулов по 8 потоков за прогон поверх внешнего пула
+    # на 4 потока, то есть до 32 живых потоков к источникам и столько же
+    # созданий пула. Тот же дефект для признаков уже разобран и починен
+    # (`ws.features.FeatureExtractor.pool`). Состав и порядок подтверждений от
+    # этого не меняются: `map` сохраняет порядок заданий.
+    ev_pool = ThreadPoolExecutor(max_workers=EVIDENCE_WORKERS)
+
     def ev(c):
         base = candidate_docs(c, docs)
         # Общий бюджет исчерпан — в сеть больше не идём, но первоисточники
@@ -4840,27 +5011,31 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
         return c["name_en"], evidence_for(sources, c["name_en"], base,
                                           aliases=c.get("aliases"), companies=c.get("companies"),
                                           progress=ev_say, search=живой,
-                                          ru_terms=c.get("aliases_ru"), wide=bool(kb_pass))
+                                          ru_terms=c.get("aliases_ru"), wide=bool(kb_pass),
+                                          pool=ev_pool)
 
     # Признаки и подтверждения — независимые сетевые задачи; считаем их
     # одновременно, а не друг за другом.
     evidence: dict[str, list[SourceDoc]] = {}
-    with ThreadPoolExecutor(max_workers=1) as bg:
-        def all_evidence():
-            with ThreadPoolExecutor(max_workers=4) as pool:
-                return dict(pool.map(runctx.bind(ev), cands))
+    try:
+        with ThreadPoolExecutor(max_workers=1) as bg:
+            def all_evidence():
+                with ThreadPoolExecutor(max_workers=4) as pool:
+                    return dict(pool.map(runctx.bind(ev), cands))
 
-        # Оба пула привязаны к прогону: иначе подтверждения (это больше
-        # половины обращений к источникам за запрос) списывались бы с
-        # общего процессного бюджета, а не со счёта своего запроса.
-        ev_future = bg.submit(runctx.bind(all_evidence))
-        # Шесть потоков вместо четырёх: лимиты держат сами коннекторы
-        # (GitHub — общий замок на 30 запросов/мин с токеном), а на тёплом
-        # кэше потоки почти не ходят в сеть.
-        feats_all, over_budget = features_within(
-            extractor, [n for n in names if n not in kb_feats], say, deadline)
-        feats_all.update(kb_feats)
-        evidence = ev_future.result()
+            # Оба пула привязаны к прогону: иначе подтверждения (это больше
+            # половины обращений к источникам за запрос) списывались бы с
+            # общего процессного бюджета, а не со счёта своего запроса.
+            ev_future = bg.submit(runctx.bind(all_evidence))
+            # Шесть потоков вместо четырёх: лимиты держат сами коннекторы
+            # (GitHub — общий замок на 30 запросов/мин с токеном), а на тёплом
+            # кэше потоки почти не ходят в сеть.
+            feats_all, over_budget = features_within(
+                extractor, [n for n in names if n not in kb_feats], say, deadline)
+            feats_all.update(kb_feats)
+            evidence = ev_future.result()
+    finally:
+        ev_pool.shutdown()
 
     timings["признаки и подтверждения"] = round(time.time() - t0 - sum(timings.values()), 1)
     if over_budget:
@@ -4982,6 +5157,14 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
                              tokens_in=0, tokens_out=0,
                              latency_ms=int((time.time() - t_clf) * 1000)))
 
+    # Модель и правила — свой бакет. Раньше всё, что происходило между
+    # проверкой терминности и концом карточек, попадало в бакет «карточки»:
+    # предсказания модели по всем кандидатам, правила исключения,
+    # `inherit_maturity`, канонизация (а в ней ещё один вызов модели), два
+    # прохода ранга и отбор ТОП. Жюри читает разбивку времени и делает по ней
+    # вывод, где узкое место, — врать ей нельзя.
+    timings["модель и правила"] = round(time.time() - t0 - sum(timings.values()), 1)
+
     included = [r for r in rows if not r["exclusion_reason"]]
     excluded = [r for r in rows if r["exclusion_reason"]] + noise
     # Канонизация: свести к одной позиции имена одной и той же технологии,
@@ -5031,6 +5214,11 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
             f"{len(cands)}, снято с причиной {len(rows) - len(included)}, "
             f"отсеяно до признаков {len(noise)}")
 
+    # Канонизация и ранг — отдельно от карточек: у канонизации есть свой вызов
+    # модели (`ask_same_technology`), и её секунды не имеют отношения к тому,
+    # сколько стоит написать пятнадцать карточек.
+    timings["канонизация и ранг"] = round(time.time() - t0 - sum(timings.values()), 1)
+
     say(f"Пишу карточки для {len(top_rows)} сигналов")
     def card(r):
         try:
@@ -5051,6 +5239,14 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
     # сверху: что не успело — честная заглушка, а не молчание и не пустые поля.
     cards: dict[str, dict] = {}
     late: list[str] = []
+    # Кооперативная отмена. `Future.cancel()` снимает только незапущенные
+    # задачи, а уже работающий поток продолжал ходить в модель после того, как
+    # ответ жюри отдан: по коду `llm.complete` это до ~490 с на карточку (два
+    # вызова × цепочка моделей × повторы), и шесть таких потоков занимали
+    # квоту каталога на одновременные сессии генерации у СЛЕДУЮЩЕГО запроса.
+    # Отметка обрывает их перед очередным обращением к модели: то, что успело
+    # написаться, остаётся, остальное честно помечено как ненаписанное.
+    llm.cancel_after = time.time() + CARD_BUDGET_S
     ex = ThreadPoolExecutor(max_workers=CARD_WORKERS)
     try:
         futures = {ex.submit(card, r): r["name_en"] for r in top_rows}
@@ -5149,10 +5345,21 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
         })
         say(f"База знаний: подтверждено живым поиском {kb_stats['confirmed']} из "
             f"{kb_stats['signals']} (в ТОП {kb_stats['in_top']}, ниже ТОП {kb_stats['below_top']})")
+    # Какие источники дали документы этой выдаче. Считаем по объединению пула
+    # сбора и подтверждений всех показанных позиций, а не по одному пулу:
+    # аналитические отчёты стоят в `EVIDENCE`, но не в `HARVEST`, то есть абзац
+    # McKinsey или Банка России мог стоять в карточке сигнала, а в шапке
+    # «Источники: …» его не было никогда. То же и с любым подтверждением,
+    # найденным прямым поиском там, где сбор ничего не принёс.
+    used = {d.source_name.split(" · ")[0] for d in docs}
+    for r in top_rows + also_rows:
+        for d in r.get("documents") or []:
+            used.add(str(_doc_get(d, "source_name", "")).split(" · ")[0])
+
     stats = {
         "timings": timings,
         "documents": len(docs),
-        "sources_used": sorted({d.source_name.split(" · ")[0] for d in docs}),
+        "sources_used": sorted(x for x in used if x),
         "candidates": len(cands) + len(noise),
         # Признано слабыми сигналами и ПОКАЗАНО таковыми: ТОП плюс раздел ниже ТОП.
         # Строки ниже порога модели, не попавшие в ТОП, сюда не входят — они уже

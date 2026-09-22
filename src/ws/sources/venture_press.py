@@ -49,6 +49,7 @@ WordPress REST решает обе задачи сразу. У площадок 
 
 from __future__ import annotations
 
+import html
 import logging
 import os
 import re
@@ -360,7 +361,13 @@ def reset_client() -> None:
 
 
 def _strip_html(text: str) -> str:
-    """Убрать разметку и сущности, которые WordPress отдаёт в `rendered`."""
+    """Убрать разметку и сущности, которые WordPress отдаёт в `rendered`.
+
+    Сущности снимает `html.unescape`, а не список из десяти штук: коротким
+    списком нельзя закрыть числовые ссылки вида `&#8230;`, а они попадают в
+    заголовок карточки сигнала. Порядок важен: сначала теги, потом сущности,
+    иначе `&lt;script&gt;` станет тегом и будет вырезан.
+    """
     out, tag = [], False
     for ch in text or "":
         if ch == "<":
@@ -369,12 +376,7 @@ def _strip_html(text: str) -> str:
             tag = False
         elif not tag:
             out.append(ch)
-    return (" ".join("".join(out).split())
-            .replace("&#8217;", "’").replace("&#8216;", "‘")
-            .replace("&#8220;", "«").replace("&#8221;", "»")
-            .replace("&#8211;", "–").replace("&#8212;", "—")
-            .replace("&amp;", "&").replace("&nbsp;", " ")
-            .replace("&quot;", '"').replace("&#039;", "'"))
+    return " ".join(html.unescape("".join(out)).split())
 
 
 class _Site:

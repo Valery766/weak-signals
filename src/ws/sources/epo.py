@@ -33,7 +33,7 @@ from __future__ import annotations
 import logging
 import re
 
-from . import _http
+from . import _http, health
 from ._cache import SafeCache
 from .base import PATENT, SourceDoc, clean_term
 
@@ -64,12 +64,16 @@ class EPOSource:
 
     def __init__(self, ttl_hours: float = 24 * 7):
         self.cache = SafeCache("epo", ttl_hours)
+        # Счётчик состояния источника: без него отказы EPO не видны
+        # ни в /api/health, ни в отчёте о прогоне — `health.snapshot()`
+        # пропускает источник, который ни разу не отметился.
+        self.health = health.tracker("epo", self.name)
 
     def _sparql(self, query: str, timeout: float = 20.0) -> list[dict] | None:
         """POST запроса (он длинный) → список биндингов или None."""
         r = _http.post(ENDPOINT, {"query": query, "format": JSON},
                        headers={"Accept": JSON}, timeout=timeout,
-                       retries=3, pause=3.0, log=log)
+                       retries=3, pause=3.0, health=self.health, log=log)
         if r is None:
             return None
         try:

@@ -216,7 +216,10 @@ def test_zero_series_is_not_written_to_cache(client, monkeypatch, tmp_path):
     # «источник ответил, публикаций нет» — иначе признаки получают нули и
     # отказ становится неотличим от пустого ряда (ревизия 1, п. 4).
     assert src.year_counts("agentic payments", YEARS) is None
-    assert src.bag_total("agentic payments", YEARS) == 0
+    # И-объём отвечает тем же: ноль означал бы «по словам названия нет вообще
+    # ничего», то есть самое сильное утверждение — по факту отказа сети. На
+    # нём стоит `phrase_share_openalex`, вход рабочей модели.
+    assert src.bag_total("agentic payments", YEARS) is None
     assert src.search("agentic payments") == []
     assert not list(tmp_path.iterdir()), "в кэш попали данные отказавшего источника"
 

@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import html
 import logging
 import os
 from concurrent.futures import ThreadPoolExecutor
@@ -23,6 +24,7 @@ from sqlalchemy import (Integer, String, Text, DateTime, create_engine, func,
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 
+from . import health
 from .base import DATA, NEWS, SourceDoc, clean_term, has_phrase, phrase_forms
 from .feeds import FEEDS
 from .http import request
@@ -31,6 +33,11 @@ log = logging.getLogger("ws.sources.news")
 
 FEED_HEADERS = {"Accept": "application/rss+xml, application/atom+xml, "
                           "application/xml;q=0.9, text/xml;q=0.9, */*;q=0.8"}
+
+# По сколько строк база отдаёт выборку. Лент 34, воркер пополняет их каждый
+# час, чистки базы нет, а поле `summary` бывает длиной в 20 000 символов —
+# «взять всё сразу» на популярном слове это десятки мегабайт на один термин.
+ROW_BATCH = int(os.getenv("WS_NEWS_ROW_BATCH") or 500)
 
 
 class Base(DeclarativeBase):
@@ -60,14 +67,26 @@ def _default_url() -> str:
 
 
 def _entry_dt(entry) -> datetime | None:
-    """Дата записи: published_parsed, иначе updated_parsed."""
+    """Дата записи: published_parsed, иначе updated_parsed.
+
+    Наивный `datetime` в UTC — именно так feedparser разбирает оба поля, и
+    так же хранится колонка `published`. Дата дальше суток вперёд
+    отбраковывается: опечатка издателя или сбитые часы ленты делали запись
+    «самой свежей» навсегда и попадали во все окна новостной скорости сразу,
+    а это вход модели.
+    """
+    предел = datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(days=1)
     for key in ("published_parsed", "updated_parsed"):
         t = entry.get(key)
         if t:
             try:
-                return datetime(*t[:6])
+                dt = datetime(*t[:6])
             except (TypeError, ValueError):
                 continue
+            if dt > предел:
+                log.warning("лента отдала дату из будущего (%s) — считаем, что даты нет", dt)
+                return None
+            return dt
     return None
 
 
@@ -199,6 +218,12 @@ class News:
 
     def __init__(self, store: NewsStore | None = None):
         self.store = store or NewsStore()
+        # Счётчик состояния источника: хранилище лент — вход модели
+        # (`features.COUNT_SOURCES`), и его отказ обязан быть виден снаружи,
+        # а не только в логе контейнера. `health.snapshot()` пропускает
+        # источник, который ни разу не отметился, — раньше это был как раз
+        # наш случай.
+        self.health = health.tracker("news", self.name)
 
     def _where(self, term: str):
         """SQL-предфильтр: все слова термина есть в заголовке или в тексте.
@@ -214,8 +239,8 @@ class News:
         if not words:
             return None
         return and_(*[
-            or_(func.lower(NewsItem.title).like(f"%{w}%"),
-                func.lower(NewsItem.summary).like(f"%{w}%"))
+            or_(func.lower(NewsItem.title).like(_like(w), escape="\\"),
+                func.lower(NewsItem.summary).like(_like(w), escape="\\"))
             for w in words
         ])
 
@@ -240,16 +265,22 @@ class News:
             return out
         try:
             with Session(self.store.engine) as s:
+                # Выборку читаем порциями (`yield_per`), а не одним списком:
+                # поле `summary` бывает до 20 000 символов, лент 34 и растут
+                # они две недели без чистки, поэтому «взять всё сразу» — это
+                # десятки мегабайт в памяти воркера на один термин.
                 rows = s.execute(
                     select(NewsItem.published, NewsItem.title, NewsItem.summary)
                     .where(cond, NewsItem.published.is_not(None))
-                ).all()
+                    .execution_options(yield_per=ROW_BATCH))
+                for dt, title, summary in rows:
+                    if dt and dt.year in out and self._hit(title, summary, forms):
+                        out[dt.year] += 1
         except SQLAlchemyError as exc:
+            self.health.fail(f"хранилище не ответило: {exc}")
             log.warning("поиск по новостям не удался: %s", exc)
             return None
-        for dt, title, summary in rows:
-            if dt and dt.year in out and self._hit(title, summary, forms):
-                out[dt.year] += 1
+        self.health.ok()
         return out
 
     def recent_counts(self, term: str, days: tuple[int, ...] = (30, 90, 365)) -> dict:
@@ -259,7 +290,11 @@ class News:
         out = {d: 0 for d in days}
         if cond is None or not forms:
             return out
-        now = datetime.now()
+        # Время в UTC и без часового пояса — ровно так, как лежит в базе
+        # (`_entry_dt`). Раньше здесь стояло локальное `datetime.now()`: на
+        # стенде (UTC) совпадало, на машине разработчика давало сдвиг в три
+        # часа, то есть окна 30/90/365 считались по другой границе.
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
         horizon = now - timedelta(days=max(days))
         try:
             with Session(self.store.engine) as s:
@@ -267,19 +302,25 @@ class News:
                     select(NewsItem.published, NewsItem.title, NewsItem.summary)
                     .where(cond, NewsItem.published.is_not(None),
                            NewsItem.published >= horizon)
-                ).all()
+                    .execution_options(yield_per=ROW_BATCH))
+                # Одна выборка на все окна: фразу проверяем в Python, счётчик
+                # SQL для этого уже не годится.
+                for dt, title, summary in rows:
+                    if not dt or not self._hit(title, summary, forms):
+                        continue
+                    # Запись из будущего (опечатка издателя или сбой часов
+                    # ленты) давала отрицательный возраст и попадала во ВСЕ
+                    # окна сразу, завышая новостную скорость — а это вход
+                    # модели. Зажимаем снизу нулём.
+                    age = max((now - dt).days, 0)
+                    for d in days:
+                        if age <= d:
+                            out[d] += 1
         except SQLAlchemyError as exc:
+            self.health.fail(f"хранилище не ответило: {exc}")
             log.warning("recent_counts не удался: %s", exc)
             return out
-        # Одна выборка на все окна: фразу проверяем в Python, счётчик SQL для
-        # этого уже не годится.
-        for dt, title, summary in rows:
-            if not dt or not self._hit(title, summary, forms):
-                continue
-            age = (now - dt).days
-            for d in days:
-                if age <= d:
-                    out[d] += 1
+        self.health.ok()
         return out
 
     def search(self, term: str, limit: int = 20) -> list[SourceDoc]:
@@ -290,10 +331,22 @@ class News:
             return []
         try:
             with Session(self.store.engine) as s:
-                rows = [r for r in s.scalars(
+                # Читаем порциями и останавливаемся, как только набрали
+                # `limit` попаданий: раньше в память тянулись ВСЕ подходящие
+                # строки целиком, включая `summary` до 20 000 символов, и
+                # только потом список резался до limit. Порядок и состав
+                # результата прежние — сортировка делается базой.
+                rows = []
+                поток = s.scalars(
                     select(NewsItem).where(cond)
                     .order_by(NewsItem.published.desc().nulls_last())
-                ).all() if self._hit(r.title, r.summary, forms)][:limit]
+                    .execution_options(yield_per=ROW_BATCH))
+                for r in поток:
+                    if self._hit(r.title, r.summary, forms):
+                        rows.append(r)
+                        if len(rows) >= limit:
+                            break
+                self.health.ok()
                 return [SourceDoc(
                     title=r.title,
                     url=r.url,
@@ -306,12 +359,31 @@ class News:
                     extra={"feed": r.source_url},
                 ) for r in rows]
         except SQLAlchemyError as exc:
+            self.health.fail(f"хранилище не ответило: {exc}")
             log.warning("поиск по новостям не удался: %s", exc)
             return []
 
 
+def _like(word: str) -> str:
+    """Шаблон LIKE со снятыми подстановочными знаками.
+
+    `%` и `_` в термине — это символы шаблона, а не буквы: запрос
+    «50% growth_rate» превращался в «любые символы» и давал ложные попадания
+    в новостном ряду, а ряд новостей — вход модели.
+    """
+    safe = word.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return f"%{safe}%"
+
+
 def _strip_html(text: str) -> str:
-    """Грубая чистка тегов: в лид карточки не должно попадать разметки."""
+    """Чистка тегов и HTML-сущностей: в лид карточки не должно попадать разметки.
+
+    До 22.09.2026 здесь не разбиралась НИ ОДНА сущность, а через этот разбор
+    идут все 34 RSS-ленты, то есть основной источник русских документов:
+    «Самолет Москва &mdash; Анталья» попадало в карточку как есть. Порядок
+    важен: сначала теги, потом `html.unescape`, иначе `&lt;script&gt;`
+    превратится в тег и будет вырезан.
+    """
     out, tag = [], False
     for ch in text or "":
         if ch == "<":
@@ -320,4 +392,4 @@ def _strip_html(text: str) -> str:
             tag = False
         elif not tag:
             out.append(ch)
-    return " ".join("".join(out).split())
+    return " ".join(html.unescape("".join(out)).split())

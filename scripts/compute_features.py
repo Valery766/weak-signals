@@ -45,7 +45,7 @@ load_dotenv(ROOT / ".env")
 # один вопрос жюри. Снимаем до импорта ws.*, где потолок читается.
 os.environ.setdefault("WS_OPENALEX_MAX", "0")
 
-from ws.features import cross_features, derived, feature_names  # noqa: E402
+from ws.features import COUNT_SOURCES, cross_features, derived, feature_names, known  # noqa: E402
 from ws.sources.base import DATA, clean_term  # noqa: E402
 from ws.sources.registry import build_extractor  # noqa: E402
 
@@ -74,11 +74,21 @@ def load_terms(path: Path) -> dict[str, str]:
 
 
 class WarningCounter(logging.Handler):
-    """Считает предупреждения источников: отказ источника не должен попасть в кэш."""
+    """Считает предупреждения источников: отказ источника не должен попасть в кэш.
+
+    Счёт ведётся ПО ПОТОКАМ. Обработчик логов один на процесс, а термины
+    считаются в несколько потоков (`--workers 3`), и общий счётчик смешивал
+    их: предупреждение потока A попадало между «до» и «после» потока B, годный
+    результат B не кэшировался и объявлялся подозрительным. Ошибка безопасная
+    (в кэш не попадает мусор), но дорогая — повторный запуск гонит термин в
+    сеть заново и жжёт кредиты OpenAlex. `n` остаётся общим числом на весь
+    прогон: по нему видно, сколько предупреждений было всего.
+    """
 
     def __init__(self) -> None:
         super().__init__(level=logging.WARNING)
         self.n = 0
+        self.per_thread: dict[int, int] = {}
         self._lock = threading.Lock()
 
     # Штатные сообщения, а не отказы: arXiv по умолчанию берёт ряд через OpenAlex.
@@ -92,6 +102,13 @@ class WarningCounter(logging.Handler):
             return
         with self._lock:
             self.n += 1
+            tid = threading.get_ident()
+            self.per_thread[tid] = self.per_thread.get(tid, 0) + 1
+
+    def mine(self) -> int:
+        """Сколько предупреждений записал ЭТОТ поток."""
+        with self._lock:
+            return self.per_thread.get(threading.get_ident(), 0)
 
 
 def main() -> None:
@@ -151,14 +168,25 @@ def main() -> None:
             feats.update(derived(feats))
             feats.update(cross_features(feats))
             return row["id"], feats
-        before = counter.n
+        # Сравниваем СВОЙ счётчик, а не общий: соседний поток считает свои
+        # термины в то же время, и его предупреждение к этому термину
+        # отношения не имеет.
+        before = counter.mine()
         feats = ex.extract(query(row))
-        if counter.n == before:
+        # Главный признак отказа — не лог, а сам вектор. Источники опрашиваются
+        # в ОБЩЕМ пуле экстрактора, то есть их предупреждения пишутся из чужих
+        # потоков, и общий счётчик приписывал отказ на термине A термину B:
+        # годный результат не кэшировался и объявлялся подозрительным, а
+        # повторный запуск гнал его в сеть заново и жёг кредиты OpenAlex.
+        # `{источник}_known = 0` же проставляется по самому термину и ровно
+        # тем источником, который не ответил.
+        отказали = [k for k in COUNT_SOURCES if k in ex.sources and not known(feats, k)]
+        if counter.mine() == before and not отказали:
             payload = {"term": clean_term(query(row)), "features": feats}
             f.write_text(json.dumps(payload, ensure_ascii=False))
         else:
-            # Источник предупредил (отказ, 403/429, пустой ответ): не кэшируем,
-            # чтобы нули отказа не стали «нулями по данным».
+            # Источник отказал (403/429, таймаут, исчерпанный бюджет): не
+            # кэшируем, чтобы нули отказа не стали «нулями по данным».
             suspect.append(row["id"])
         return row["id"], feats
 

@@ -9,6 +9,8 @@
 from __future__ import annotations
 
 import logging
+import os
+import random
 import threading
 import time
 
@@ -18,6 +20,18 @@ UA = "weak-signals/0.1 (https://digital-projects.tech; valeracerevko766@gmail.co
 
 TIMEOUT = 20.0
 RETRIES = 3
+
+# Коды, при которых повторять бессмысленно: это не «попробуй позже», а «нам
+# тут не рады» либо «такого нет». 403 сюда входит намеренно: раньше по нему
+# ждали до 60 с и повторяли трижды — 180 секунд на запрос, который не пройдёт
+# никогда, в каждом из источников, ходящих этим путём (TechCrunch, Hugging
+# Face, Y Combinator, опрос RSS-лент). А 403 с HTML-заглушкой и капчей у лент
+# — рабочий сценарий, он прямо перечислен в `feeds.BROKEN`.
+PERMANENT = (401, 403, 404, 410)
+# Потолок ожидания между попытками ВНУТРИ запроса жюри. Заголовок сервера
+# может просить и минуту, но ждать минуту внутри ответа, ограниченного
+# сверху бюджетом конвейера, бессмысленно: лучше отдать частичный результат.
+MAX_WAIT_S = float(os.getenv("WS_HTTP_MAX_WAIT_S") or 10)
 
 log = logging.getLogger("ws.sources")
 
@@ -70,8 +84,13 @@ def _retry_after(resp: httpx.Response) -> float:
 
 
 def request(url: str, params: dict | None = None, headers: dict | None = None,
-            retries: int = RETRIES) -> httpx.Response | None:
-    """GET с повторами. Возвращает ответ 2xx либо None (и пишет предупреждение)."""
+            retries: int = RETRIES, health=None) -> httpx.Response | None:
+    """GET с повторами. Возвращает ответ 2xx либо None (и пишет предупреждение).
+
+    `health` — счётчик источника из `ws.sources.health`; отмечается здесь,
+    чтобы отказ был виден в `/api/health` и в отчёте о прогоне, а не только
+    в логе контейнера.
+    """
     last = ""
     for attempt in range(retries):
         try:
@@ -81,14 +100,23 @@ def request(url: str, params: dict | None = None, headers: dict | None = None,
             time.sleep(1.5 * (attempt + 1))
             continue
         if resp.status_code < 300:
+            if health is not None:
+                health.ok()
             return resp
         last = f"HTTP {resp.status_code}"
-        if resp.status_code in (403, 429, 500, 502, 503, 504):
-            wait = _retry_after(resp)
+        if resp.status_code in PERMANENT:
+            log.warning("%s -> %s (постоянный отказ, не повторяем)", url, last)
+            break
+        if resp.status_code in (429, 500, 502, 503, 504):
+            # Джиттер: без него все потоки, поймавшие один и тот же 429,
+            # просыпаются одновременно и бьют по источнику снова разом.
+            wait = min(_retry_after(resp), MAX_WAIT_S) * (0.75 + random.random() * 0.5)
             log.warning("%s -> %s, ждём %.1f с", url, last, wait)
             time.sleep(wait)
             continue
         break
+    if health is not None:
+        health.fail(last or "источник не ответил")
     log.warning("не удалось получить %s: %s", url, last)
     return None
 
@@ -113,13 +141,16 @@ def cache_set(cache, key: str, value) -> None:
 
 
 def get_json(url: str, params: dict | None = None, headers: dict | None = None,
-             retries: int = RETRIES):
+             retries: int = RETRIES, health=None):
     """GET + разбор JSON. None при любом отказе."""
-    resp = request(url, params=params, headers=headers, retries=retries)
+    resp = request(url, params=params, headers=headers, retries=retries, health=health)
     if resp is None:
         return None
     try:
         return resp.json()
     except Exception as exc:  # noqa: BLE001
+        # Ответ пришёл, но он не данные — для потребителя это такой же отказ.
+        if health is not None:
+            health.fail(f"не разобрали ответ: {exc}")
         log.warning("не разобрали JSON из %s: %s", url, exc)
         return None

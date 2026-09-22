@@ -14,7 +14,7 @@ package "Источники рядов (идут в признаки)" {
   [OpenAlex] as oa
   [arXiv\n(индекс OpenAlex)] as ax
   [EPO patents] as epo
-  [RSS-ленты (34)] as rss
+  [RSS-ленты (49)] as rss
   [TechCrunch archive] as tc
   [GitHub] as gh
   [Hugging Face] as hf

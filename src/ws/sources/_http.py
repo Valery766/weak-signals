@@ -76,11 +76,20 @@ def get(url: str, params: dict | None = None, *,
         retries: int = RETRIES,
         pause: float = PAUSE,
         user_agents: tuple[str, ...] = (USER_AGENT,),
+        health=None,
         log: logging.Logger | None = None) -> httpx.Response | None:
     """GET с повторами. Возвращает ответ 200 либо None (с предупреждением).
 
     `user_agents` — список строк UA: первая попытка идёт с первой строкой,
     следующие перебирают остальные (нужно для arXiv).
+
+    `health` — счётчик источника из `ws.sources.health`. Отмечаем здесь, а не
+    у каждого коннектора по отдельности: половина источников (arXiv, Crossref,
+    EPO, Википедия, отчёты) в реестр не писала вовсе, поэтому их отказы не
+    были видны ни в `/api/health`, ни в `stats["источники"]` — `snapshot()`
+    пропускает источник без единого обращения. Для ТЗ это прямая потеря:
+    «как вы видите, что источник упал» по половине источников оставалось
+    без ответа.
     """
     log = log or logging.getLogger(__name__)
     last = ""
@@ -92,6 +101,8 @@ def get(url: str, params: dict | None = None, *,
         try:
             r = client().get(url, params=params, headers=h, timeout=timeout)
             if r.status_code == 200:
+                if health is not None:
+                    health.ok()
                 return r
             last = f"HTTP {r.status_code}"
             if r.status_code not in RETRY_CODES:
@@ -100,6 +111,8 @@ def get(url: str, params: dict | None = None, *,
             last = f"{type(exc).__name__}: {exc}"
         if attempt < retries - 1:
             time.sleep(pause * (attempt + 1))
+    if health is not None:
+        health.fail(last or "источник не ответил")
     log.warning("%s не ответил (%s)", url, last)
     return None
 
@@ -109,6 +122,7 @@ def post(url: str, data: dict, *,
          timeout: float = TIMEOUT,
          retries: int = RETRIES,
          pause: float = PAUSE,
+         health=None,
          log: logging.Logger | None = None) -> httpx.Response | None:
     """POST с теми же правилами (нужен для длинных SPARQL-запросов EPO)."""
     log = log or logging.getLogger(__name__)
@@ -120,6 +134,8 @@ def post(url: str, data: dict, *,
         try:
             r = client().post(url, data=data, headers=h, timeout=timeout)
             if r.status_code == 200:
+                if health is not None:
+                    health.ok()
                 return r
             last = f"HTTP {r.status_code}"
             if r.status_code not in RETRY_CODES:
@@ -128,5 +144,7 @@ def post(url: str, data: dict, *,
             last = f"{type(exc).__name__}: {exc}"
         if attempt < retries - 1:
             time.sleep(pause * (attempt + 1))
+    if health is not None:
+        health.fail(last or "источник не ответил")
     log.warning("%s не ответил (%s)", url, last)
     return None

@@ -90,6 +90,7 @@ sending automated queries» — `503` с HTML вместо ленты, один�
 from __future__ import annotations
 
 import contextlib
+import html
 import logging
 import os
 import re
@@ -355,12 +356,16 @@ def _parse(content: bytes, lang: str) -> list[dict]:
     """Разобрать ленту в наши записи (без сети — так же зовут тесты)."""
     items: list[dict] = []
     for e in feedparser.parse(content).entries:
-        title = e.get("title", "")
+        title = html.unescape(e.get("title", ""))
         outlet = ((e.get("source") or {}).get("title")) or ""
         if outlet and title.endswith(" - " + outlet):
             title = title[: -len(outlet) - 3]
+        # Сначала теги, потом сущности: иначе `&lt;script&gt;` станет тегом и
+        # будет вырезан. В кэше стенда сущности стояли в 100 % аннотаций
+        # Google News (`&nbsp;` — 194 302 раза), и они уходили в промпт
+        # карточки и в текст документа, который читает жюри.
         summary = re.sub(r"<[^>]+>", " ", e.get("summary", "") or "")
-        summary = " ".join(summary.split())
+        summary = " ".join(html.unescape(summary).split())
         if outlet and summary.endswith(outlet):
             summary = summary[: -len(outlet)].rstrip(" -–—")
         items.append({"title": title.strip(), "url": e.get("link", ""), "published": _date(e),

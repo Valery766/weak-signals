@@ -18,7 +18,7 @@ from __future__ import annotations
 import logging
 from datetime import date, timedelta
 
-from . import _http
+from . import _http, health
 from ._cache import SafeCache
 from .base import PUBLICATION, SourceDoc, clean_term
 
@@ -38,11 +38,15 @@ class CrossrefSource:
     def __init__(self, ttl_hours: float = 24 * 7, mailto: str = MAILTO):
         self.cache = SafeCache("crossref", ttl_hours)
         self.mailto = mailto
+        # Счётчик состояния источника: без него отказы Crossref не видны
+        # ни в /api/health, ни в отчёте о прогоне — `health.snapshot()`
+        # пропускает источник, который ни разу не отметился.
+        self.health = health.tracker("crossref", self.name)
 
     def _get(self, params: dict) -> dict | None:
         p = dict(params)
         p["mailto"] = self.mailto
-        r = _http.get(API, p, log=log)
+        r = _http.get(API, p, health=self.health, log=log)
         if r is None:
             return None
         try:

@@ -15,6 +15,7 @@ import logging
 import time
 from collections import Counter
 
+from . import health
 from .base import MODEL, SERIES_VERSION, DiskCache, SourceDoc, clean_term
 from .http import cache_set, get_json
 
@@ -40,6 +41,11 @@ class HuggingFace:
         self.name = "Hugging Face" if kind == "models" else "Hugging Face Datasets"
         self.cache = DiskCache(f"huggingface-{kind}", ttl_hours)
         self.max_items = max_items
+        # Счётчик состояния источника: без него отказы Hugging Face не видны
+        # ни в /api/health, ни в отчёте о прогоне — `health.snapshot()`
+        # пропускает источник, который ни разу не отметился.
+        self.health = health.tracker(f"huggingface-{kind}" if kind != "models" else "huggingface",
+                                     self.name)
 
     def _fetch(self, term: str, limit: int, full: bool = False) -> list[dict] | None:
         """Постраничная выкачка результатов поиска (сортировка по дате создания).
@@ -65,7 +71,7 @@ class HuggingFace:
             }
             if full:
                 params["full"] = "true"
-            data = get_json(self.api, params=params)
+            data = get_json(self.api, params=params, health=self.health)
             if data is None:
                 log.warning("Hugging Face: нет ответа по «%s»", term)
                 # Ни в кэш, ни в признаки. Недосчитанный ряд опаснее
@@ -114,8 +120,19 @@ class HuggingFace:
         return {y: hist.get(y, 0) for y in years}
 
     def search(self, term: str, limit: int = 20) -> list[SourceDoc]:
-        """Свежие модели/датасеты по термину, самые новые первыми."""
-        items = (self._fetch(clean_term(term), max(limit, 20)) or [])[:limit]
+        """Свежие модели/датасеты по термину, самые новые первыми.
+
+        Выкачку переиспользуем с рядом по годам: `year_counts` уже спросил
+        `_fetch(term, max_items)`, и это ДРУГОЙ ключ кэша — то есть один и тот
+        же термин уходил в Hub дважды за прогон (около 70 лишних запросов).
+        Сначала смотрим в готовую большую выборку, и только если её нет —
+        спрашиваем свою, маленькую. Порядок и состав результата не меняются:
+        выборка отсортирована по дате создания, и первые `limit` элементов
+        большой выборки — те же самые.
+        """
+        term = clean_term(term)
+        большая = self.cache.get(f"{SERIES_VERSION}|{self.kind}|{term}|{self.max_items}|0")
+        items = (большая if большая is not None else self._fetch(term, max(limit, 20)) or [])[:limit]
         base = "https://huggingface.co/" + ("" if self.kind == "models" else "datasets/")
         docs = []
         for it in items:

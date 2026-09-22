@@ -180,7 +180,10 @@ def derived(f: dict[str, float]) -> dict[str, float]:
     # только зарождающийся термин). Оба слагаемых — логарифмы, поэтому
     # разность и есть логарифм доли.
     for k in BAG_SOURCES:
-        if not known(f, k):
+        # Нужны ОБА ответа: и фразовый ряд, и И-объём. Если И-объём не получен,
+        # доля фразы в нём не считается вовсе — ноль здесь означал бы «фраза
+        # и есть то, как об этом пишут», то есть вывод, сделанный по отказу.
+        if not known(f, k) or not known(f, f"bag_{k}"):
             continue
         bag = f.get(f"bag_{k}_volume", 0.0)
         out[f"phrase_share_{k}"] = (f.get(f"{k}_total", 0.0) - bag) if bag > 0 else 0.0
@@ -575,29 +578,43 @@ class FeatureExtractor:
                 log.warning("источник %s отказал на «%s»: %s", key, term, e)
                 return key, None
 
-        def bag(key: str) -> tuple[str, tuple[int, int]]:
+        def bag(key: str) -> tuple[str, tuple[int, int] | None]:
             """Контекстный И-объём: за всё окно и за последние два года.
 
             Если коннектор умеет отвечать обоими числами сразу (`bag_totals`),
             спрашиваем так: у GitHub это экономит целый поиск на кандидата
             при общей паузе 2,1 с (ревизия 3, §6 п. 2).
+
+            `None` — источник не ответил. Раньше отказ возвращался парой нулей
+            и был неотличим от честного «по словам названия ничего нет»: замер
+            по рабочей модели показал, что расходится 10 входов модели из 71,
+            медиана сдвига вероятности −0,093, а через порог 0,38 перескакивает
+            18 % кандидатов — и `unknown_sources()` при этом молчит.
             """
             src = self.sources.get(key)
             if src is None:
-                return key, (0, 0)
+                return key, None
             both = getattr(src, "bag_totals", None)
             try:
                 if both is not None:
-                    a, b = both(term, self.years)
+                    got = both(term, self.years)
+                    if got is None:
+                        return key, None
+                    a, b = got
                     return key, (int(a or 0), int(b or 0))
                 fn = getattr(src, "bag_total", None)
                 if fn is None:
-                    return key, (0, 0)
-                return key, (int(fn(term, self.years) or 0),
-                             int(fn(term, self.years[-2:]) or 0))
+                    return key, None
+                total = fn(term, self.years)
+                if total is None:
+                    return key, None
+                last2 = fn(term, self.years[-2:])
+                if last2 is None:
+                    return key, None
+                return key, (int(total), int(last2))
             except Exception as e:
                 log.warning("И-объём %s отказал на «%s»: %s", key, term, e)
-                return key, (0, 0)
+                return key, None
 
         def wiki() -> dict:
             if self.wikipedia is None:
@@ -637,7 +654,16 @@ class FeatureExtractor:
                 continue
             f[f"{key}{KNOWN_SUFFIX}"] = 1.0
             f.update(series_features(key, series, self.years))
-        for key, (total, last2) in bags:
+        for key, got in bags:
+            # Отметка «источник И-объёма ответил» — такая же, как у рядов.
+            # В модель она не подаётся: вход остаётся 71 признак, а сами
+            # `bag_*` при отказе просто НЕ пишутся, и `to_vector` заполняет их
+            # нулём — численно как раньше, но потребитель теперь может
+            # отличить отказ от пустоты и обязан это делать.
+            f[f"bag_{key}{KNOWN_SUFFIX}"] = 0.0 if got is None else 1.0
+            if got is None:
+                continue
+            total, last2 = got
             f[f"bag_{key}_volume"] = _log1p(total)
             f[f"bag_{key}_last2"] = _log1p(last2)
             f[f"bag_{key}_recent_share"] = (last2 / total) if total else 0.0
@@ -696,12 +722,25 @@ class FeatureExtractor:
         return out
 
     def _safe_extract(self, term: str) -> dict[str, float]:
-        """Один термин так, чтобы его отказ не ронял весь шаг признаков."""
+        """Один термин так, чтобы его отказ не ронял весь шаг признаков.
+
+        Пустой словарь возвращать нельзя: `known()` при отсутствии
+        `{источник}_known` отвечает «источник ответил» (умолчание сделано ради
+        словарей из датасета, где отметок нет и все ряды получены). Поэтому
+        кандидат с полностью провалившимся расчётом выглядел как «все восемь
+        источников ответили, нигде ничего нет» — вероятность считалась по
+        нулевому вектору, правила зрелости работали по нулям, а
+        `unknown_sources()` молчал. Проставляем отметки явно: вход модели от
+        этого не меняется (`_known` в `MODEL_FEATURES` нет), а потребитель
+        видит правду.
+        """
         try:
             return self.extract(term)
         except Exception as e:      # noqa: BLE001
             log.warning("признаки «%s» не посчитаны: %s", term, e)
-            return {}
+            out = {f"{k}{KNOWN_SUFFIX}": 0.0 for k in COUNT_SOURCES}
+            out.update({f"bag_{k}{KNOWN_SUFFIX}": 0.0 for k in BAG_SOURCES})
+            return out
 
 
 def feature_names() -> list[str]:
