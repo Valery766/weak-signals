@@ -3360,6 +3360,7 @@ def cut_by_limit(ranked: list, kept: list, priority: dict,
     for c in ranked[len(kept):]:
         p = priority.get(key(c), 0.0)
         rows.append({
+            **({"knowledge_base": c["knowledge_base"]} if c.get("knowledge_base") else {}),
             "name_en": c["name_en"], "name_ru": c.get("name_ru") or c["name_en"],
             "probability": 0.0, "score": 0,
             "exclusion_reason": (f"срез по потолку кандидатов: опора в собранных документах "
@@ -5110,14 +5111,35 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
         # зрелым того, о ком мы ничего не узнали. Они — исключённые с честной
         # причиной, и их видно поимённо.
         skipped = set(over_budget)
+        # Находка живого поиска с паспортом базы знаний без признаков — не
+        # исключённая: признаки берём из поставки, вероятность — вне обучающей
+        # выборки, как у сигнала базы под своим термином. Прогон 22.09.2026 с
+        # отказавшей сетью снял так четыре сигнала методологов из шестнадцати,
+        # причём два — под именем находки, то есть без следа в счётчиках базы.
+        из_поставки = 0
+        for c in cands:
+            kb_id = (c.get("knowledge_base") or {}).get("id")
+            ready = knowledge.features(kb_id) if c["name_en"] in skipped and kb_id else None
+            if ready:
+                kb_feats[c["name_en"]] = ready
+                feats_all[c["name_en"]] = ready
+                skipped.discard(c["name_en"])
+                из_поставки += 1
+        if из_поставки:
+            say(f"Сигналы базы знаний без посчитанных признаков: {из_поставки} — "
+                "признаки взяты из поставки, вероятность вне обучающей выборки")
         noise.extend({"name_en": c["name_en"], "name_ru": c.get("name_ru") or c["name_en"],
                       "probability": 0.0, "score": 0,
-                      "exclusion_reason": OVER_BUDGET_REASON}
+                      "exclusion_reason": OVER_BUDGET_REASON,
+                      # Паспорт остаётся при строке: сигнал базы, не проверенный
+                      # по времени, считается в «не подтверждено», а не пропадает.
+                      **({"knowledge_base": c["knowledge_base"]} if c.get("knowledge_base") else {})}
                      for c in cands if c["name_en"] in skipped)
         cands = [c for c in cands if c["name_en"] not in skipped]
         names = [c["name_en"] for c in cands]
-        say(f"Признаки не посчитаны у {len(skipped)} кандидатов: истёк общий бюджет "
-            f"времени запроса ({int(PIPELINE_BUDGET_S)} с) — они названы в исключённых")
+        if skipped:
+            say(f"Признаки не посчитаны у {len(skipped)} кандидатов: истёк общий бюджет "
+                f"времени запроса ({int(PIPELINE_BUDGET_S)} с) — они названы в исключённых")
 
     # Проверка названия идёт по ВСЕМУ пулу собранных документов, а не по восьми
     # подтверждениям кандидата: вопрос «устоявшееся ли это имя» решается
@@ -5488,7 +5510,9 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
     # что именно в нём урезано, а не гадать.
     limits: dict[str, object] = {}
     if over_budget:
-        limits["признаков не посчитано"] = len(over_budget)
+        # Считаем тех, кто действительно остался без признаков: у сигналов базы
+        # знаний они взяты из поставки, и эти строки в исключённые не ушли.
+        limits["признаков не посчитано"] = len([n for n in over_budget if n not in kb_feats])
     # Кандидаты, оставшиеся с одними первоисточниками: прямой поиск
     # подтверждений по ним не делался.
     без_поиска = [n for n in no_evidence if n not in set(over_budget)]

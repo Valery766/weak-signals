@@ -19,6 +19,7 @@
 from __future__ import annotations
 
 import re
+import time
 
 import pytest
 
@@ -320,6 +321,40 @@ def test_находку_поиска_с_паспортом_базы_не_реж�
     assert any("сверх бюджета" in s for s in лог)
     # Сам потолок при этом работает: часть сильных кандидатов срезана поимённо.
     assert any("потолку" in (e.get("exclusion_reason") or "") for e in res["excluded"])
+
+
+def test_при_истёкшем_бюджете_находка_с_паспортом_базы_берёт_признаки_из_поставки(monkeypatch):
+    """Сеть отказала, признаки по имени находки не посчитаны — сигнал методологов
+    не исключается «не проверено», а получает признаки из поставки и вероятность
+    вне обучающей выборки; счётчики базы при этом сходятся.
+
+    Прогон 22.09.2026 с отказавшей сетью снял так 4 сигнала из 16, два из них —
+    под именем находки живого поиска, без следа в счётчиках базы.
+    """
+    сигналы = [knowledge.candidate(s) for s in knowledge.relevant("Финтех")]
+    находка = сигналы[0]["name_en"]                # живой поиск вынес сигнал под именем базы
+    docs = [документ(f"{находка} startup raises Series A, round {i}", i + 1) for i in range(2)]
+
+    class ЛЛМПоиска(ЛЛМ):
+        def extract_technologies(self, topic, docs_, **kw):
+            time.sleep(0.08)                        # к шагу признаков бюджет исчерпан
+            return [{**кандидат(находка), "docs": [0, 1]}]
+
+    monkeypatch.setattr(stage2, "PIPELINE_BUDGET_S", 0.03)
+    лог: list[str] = []
+    res = stage2.run_query("перспективные решения в финтехе", ЛЛМПоиска([], карточка=ХОРОШАЯ_КАРТОЧКА),
+                           {"news": Лента(docs)}, Экстрактор(), Модель(), top=15,
+                           progress=лог.append, knowledge_base=True)
+
+    kb = res["stats"]["knowledge_base"]
+    assert kb["in_top"] + kb["below_top"] + kb["not_confirmed"] == kb["signals"] == 17
+    assert "lost" not in kb
+    строки = {r["name_en"]: r for r in res["trends"] + res["also_included"] + res["excluded"]}
+    строка = строки[находка]
+    assert строка.get("knowledge_base"), "паспорт остался при строке"
+    assert (строка.get("exclusion_reason") or "") != stage2.OVER_BUDGET_REASON
+    assert any("признаки взяты из поставки" in s for s in лог)
+    assert res["stats"]["ограничение_времени"]["признаков не посчитано"] == 0
 
 
 def test_пропавший_сигнал_базы_назван_в_счётчиках_а_не_потерян_молча(monkeypatch):
