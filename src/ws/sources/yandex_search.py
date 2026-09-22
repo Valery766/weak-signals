@@ -163,11 +163,22 @@ DEFAULT_TRUST, DEFAULT_TYPE = 3, BLOG
 _JUNK_PAGE = re.compile(
     r"^https?://(?:[a-z0-9.-]*\.)?(?:yandex\.[a-z]+|ya\.ru|google\.[a-z.]+|bing\.com|duckduckgo\.com)"
     r"/(?:images|search|video|maps|pogoda|market|q|shopping)(?:[/?#]|$)", re.I)
+# Страницы, которые подтверждением технологии быть не могут: переводчик,
+# видеохостинг, каталоги товаров, вакансии, словарные глоссарии терминов.
+# Проверка «как жюри» 23.09.2026 нашла их у позиций ТОП после того, как
+# выдача поисковика была отсеяна: мусор сменил класс, а не исчез.
+_JUNK_HOST = re.compile(
+    r"^https?://(?:[a-z0-9.-]*\.)?(?:translate\.(?:yandex|google)\.[a-z]+|tr-page\.yandex\.[a-z]+|"
+    r"youtube\.com|youtu\.be|rutube\.ru|made-in-china\.com|alibaba\.com|aliexpress\.[a-z]+|"
+    r"hh\.ru|indeed\.com|linkedin\.com/jobs)(?:[/?#]|$)", re.I)
+_JUNK_PATH = re.compile(r"/(?:glossary|glossaries|slovar|vacanc\w*|vacancies|jobs|careers|career)(?:[/?#.]|$)", re.I)
 
 
 def junk_page(url: str) -> bool:
-    """Страница выдачи, картинок, видео или карт поисковика — не документ."""
-    return bool(_JUNK_PAGE.match(str(url or "")))
+    """Страница выдачи поисковика, переводчик, видео, каталог товаров, вакансия
+    или глоссарий — не документ, подтверждающий технологию."""
+    u = str(url or "")
+    return bool(_JUNK_PAGE.match(u) or _JUNK_HOST.match(u) or _JUNK_PATH.search(u.split("?")[0]))
 
 
 def domain_profile(domain: str) -> tuple[int, str]:
