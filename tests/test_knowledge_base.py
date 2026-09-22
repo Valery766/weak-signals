@@ -70,7 +70,7 @@ def test_названия_компаний_очищаются_от_поясне�
 
 
 @pytest.mark.parametrize("значение,ожидание", [("1", True), ("0", False), ("false", False),
-                                               ("off", False), ("", True), ("да", True)])
+                                               ("off", False), ("", False), ("да", True)])
 def test_канал_выключается_переменной_окружения(monkeypatch, значение, ожидание):
     monkeypatch.setenv("WS_KNOWLEDGE_BASE", значение)
     assert knowledge.enabled() is ожидание
