@@ -299,6 +299,14 @@ def test_паспорт_базы_переходит_к_позиции_живог
     assert out[0]["name_ru"] == "Идентификация ИИ-агентов (KYA)"
 
 
+def test_при_сведении_с_находкой_поиска_происхождение_становится_общим():
+    rows = [строка("know your agent", 0.9, origin="живой поиск"),
+            строка("know your agent (kya)", 0.5, "pos-7", origin="база знаний")]
+    out, merges = stage2.canonize(rows, {"fintech"})
+    assert len(out) == 1 and merges
+    assert out[0]["origin"] == knowledge.ORIGIN_BOTH
+
+
 def test_сигнал_методологов_не_уходит_в_конец_топ_как_то_же_понятие():
     rows = [строка("industrial foundation models", 0.9),
             строка("industrial time series foundation models", 0.8, "pos-3"),
@@ -369,7 +377,7 @@ def test_источник_методологов_идёт_в_подтвержд�
                          "https://example.org/dead"]
     assert [d.title for d in docs] == ["SiliconANGLE: Multiverse raises $570M"]
     d = docs[0]
-    assert d.published == "2026-07-28" and d.source_name == "siliconangle.com"
+    assert d.published == "2026-07-28" and d.source_name == "Разметка методологов · siliconangle.com"
     assert d.source_type == "новость" and d.trust_level == 2 and d.language == "en"
     assert d.extra["reference"] == "источник разметки методологов" and d.extra["reference_checked"]
 

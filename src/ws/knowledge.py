@@ -77,6 +77,8 @@ TITLE = "база знаний методологов"
 ORIGIN_KB = "база знаний"
 ORIGIN_SEARCH = "живой поиск"
 ORIGIN_BOTH = "живой поиск и база знаний"
+# Имя источника у проверенных ссылок разметки (до « · » — для счётчика источников).
+REFERENCE_SOURCE = "Разметка методологов"
 
 
 def enabled(flag: bool | None = None) -> bool:
@@ -376,8 +378,12 @@ def reference_docs(signal: dict, limit: int = 3, check=None) -> list[SourceDoc]:
         m = _DATE_IN_URL.search(url)
         published = f"{m.group(1)}-{m.group(2)}-{m.group(3)}" if m else None
         host = (urlsplit(url).hostname or "").lower().removeprefix("www.")
+        # Имя источника — «Разметка методологов · домен»: в счётчике источников
+        # ответа (`stats.sources_used`, по части до « · ») все такие документы —
+        # один источник, а в таблице документов виден и домен.
         out.append(SourceDoc(
-            title=title, url=url, published=published, source_name=host, source_type=kind,
+            title=title, url=url, published=published, source_name=f"{REFERENCE_SOURCE} · {host}",
+            source_type=kind,
             language=_language(url, title), trust_level=trust, snippet="",
             extra={"reference": "источник разметки методологов",
                    "reference_checked": date.today().isoformat(),

@@ -4417,8 +4417,10 @@ def canonize(rows: list[dict], area_words: set[str],
         if donor is not None and donor is not row:
             row["knowledge_base"] = dict(donor["knowledge_base"], found_by_search=True)
             row["name_ru"] = donor.get("name_ru") or row.get("name_ru")
+            row["origin"] = knowledge.ORIGIN_BOTH
         elif donor is row and any(not rows[k].get("knowledge_base") for k in rest):
             row["knowledge_base"] = dict(row["knowledge_base"], found_by_search=True)
+            row["origin"] = knowledge.ORIGIN_BOTH
         row["merged_names"] = [rows[k]["name_en"] for k in rest]
         row["merged_reason"] = "; ".join(
             f"«{rows[k]['name_en']}» — {reason.get(k, 'одна технология')}" for k in rest)
