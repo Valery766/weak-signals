@@ -76,6 +76,28 @@ def test_канал_выключается_переменной_окружени
     assert knowledge.enabled(True) is True and knowledge.enabled(False) is False
 
 
+def test_сигнал_узнаётся_по_своим_именам_а_не_по_фразам_прессы():
+    """Фраза прессы «neuromorphic computing» есть у аналоговых вычислений в памяти —
+    совпадение по ней отдало бы сигнал чужой находке, а второй сигнал с тем же
+    паспортом у находки пропадал бы вовсе."""
+    kb = [knowledge.candidate(s) for s in knowledge.signals() if s["id"] in ("pos-008", "pos-084")]
+    assert any("neuromorphic computing" in c["aliases"] for c in kb)
+    находка = {"name_en": "neuromorphic computing", "name_ru": "x", "aliases": [], "companies": [], "docs": [1]}
+    новые, совпало = knowledge.match([находка], kb)
+    # «neuromorphic computing» — собственное имя только у pos-008 (query_en_v1 или name_en);
+    # pos-084 остаётся отдельным кандидатом в любом случае.
+    assert [c["knowledge_base"]["id"] for c in новые] == ["pos-084"] or совпало == 0
+    assert len(новые) + совпало == 2
+
+
+def test_второй_сигнал_с_тем_же_именем_не_теряется():
+    kb = [knowledge.candidate(s) for s in knowledge.signals() if s["id"] in ("pos-019", "pos-082")]
+    assert kb[0]["name_en"] == kb[1]["name_en"] == "federated learning"
+    находка = {"name_en": "federated learning", "name_ru": "x", "aliases": [], "companies": [], "docs": [1]}
+    новые, совпало = knowledge.match([находка], kb)
+    assert совпало == 1 and [c["knowledge_base"]["id"] for c in новые] == ["pos-082"]
+
+
 def test_находка_живого_поиска_получает_паспорт_а_не_дубль():
     kb = [knowledge.candidate(s) for s in knowledge.relevant("Финтех")]
     термин = kb[0]["name_en"]

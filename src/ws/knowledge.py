@@ -186,11 +186,17 @@ def candidate(signal: dict) -> dict:
         alt = str(alt or "").strip()
         if alt and key(alt) != key(term) and all(key(alt) != key(a) for a in aliases):
             aliases.append(alt)
+    # Чем сигнал узнаётся среди находок живого поиска: только его собственные
+    # имена. Формулировки прессы для этого не годятся — они шире («neuromorphic
+    # computing» у аналоговых вычислений в памяти) и совпали бы с чужой находкой.
+    identity = [v for v in dict.fromkeys(
+        key(str(x or "")) for x in (term, signal.get("name_en"), signal.get("query_en_v1"))) if v]
     return {
         "name_en": term,
         "name_ru": str(signal.get("name") or signal.get("name_ru") or term),
         "aliases": aliases,
         "aliases_ru": list(phrases["ru"]),
+        "identity": identity,
         "companies": company_names(signal.get("companies")),
         "docs": [],
         "knowledge_base": passport(signal),
@@ -406,16 +412,20 @@ def match(cands: list[dict], kb: list[dict]) -> tuple[list[dict], int]:
     fresh: list[dict] = []
     matched = 0
     for k in kb:
-        variants = [k["name_en"]] + list(k.get("aliases") or [])
-        found = next((index[key(v)] for v in variants if key(v) in index), None)
+        variants = list(k.get("identity") or [key(k["name_en"])])
+        found = next((index[v] for v in variants if v in index), None)
+        # Находка уже несёт паспорт другого сигнала — этот идёт своим кандидатом:
+        # две строки разметки — две технологии, и терять вторую молча нельзя.
         if found is None or found.get("knowledge_base"):
-            if found is None:
-                fresh.append(k)
+            fresh.append(k)
             continue
         found["knowledge_base"] = dict(k["knowledge_base"], found_by_search=True)
         found["name_ru"] = k["name_ru"]
         found["companies"] = list(dict.fromkeys(list(found.get("companies") or [])
                                                 + list(k.get("companies") or [])))
-        found["aliases"] = list(dict.fromkeys(list(found.get("aliases") or []) + variants))
+        found["aliases"] = list(dict.fromkeys(list(found.get("aliases") or [])
+                                              + [k["name_en"]] + list(k.get("aliases") or [])))
+        found["aliases_ru"] = list(dict.fromkeys(list(found.get("aliases_ru") or [])
+                                                 + list(k.get("aliases_ru") or [])))
         matched += 1
     return fresh, matched
