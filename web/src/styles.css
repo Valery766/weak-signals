@@ -417,6 +417,7 @@ table.grid tr.doc-main td { border-bottom: 0; }
 .also { margin-top: 6px; }
 .also__note { font-size: 13px; color: var(--text-2); margin: 0 0 12px; max-width: 980px; }
 .also__why { color: var(--text-2); font-size: 12.5px; }
+.also__merged { margin-top: 2px; }
 .also__docs { margin: 0; padding: 0; list-style: none; font-size: 12.5px; }
 .also__docs li { margin-bottom: 4px; line-height: 1.35; }
 .also__docs li:last-child { margin-bottom: 0; }

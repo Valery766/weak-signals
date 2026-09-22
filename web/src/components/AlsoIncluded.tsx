@@ -41,6 +41,8 @@ export interface AlsoRow {
   sources: AlsoSource[];
   origin?: Origin;
   knowledge_base?: KnowledgePassport | null;
+  /** Те же технологии под другими названиями, сведённые в эту позицию. */
+  merged_names: string[];
 }
 
 /** Строка интерфейса о том, почему у этих позиций нет карточек (ТЗ, п. «ТОП-15»). */
@@ -101,6 +103,9 @@ export function alsoRows(items: AlsoIncluded[] | undefined | null, topCount = 0)
       sources: sourcesOf(item),
       origin: str(item.origin),
       knowledge_base: item.knowledge_base && typeof item.knowledge_base === 'object' ? item.knowledge_base : null,
+      merged_names: Array.isArray(item.merged_names)
+        ? item.merged_names.map(str).filter((n): n is string => !!n)
+        : [],
     });
   }
   // Порядок задаёт сервис рангом; при равных рангах — по названию, чтобы один
@@ -146,6 +151,11 @@ export function AlsoIncludedTable({ rows }: { rows: AlsoRow[] }) {
                 </div>
                 {r.name_en && r.name_en !== r.name_ru && (
                   <div className="card__name-en">{r.name_en}</div>
+                )}
+                {r.merged_names.length > 0 && (
+                  <div className="card__name-en also__merged">
+                    те же названия: {r.merged_names.join(', ')}
+                  </div>
                 )}
               </td>
               <td className="num">{percent(r.probability)}</td>

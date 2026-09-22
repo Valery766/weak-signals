@@ -270,6 +270,57 @@ def test_тот_же_запрос_даёт_тот_же_порядок(monkeypatc
     assert [r["name_en"] for r in первый["trends"]] == [r["name_en"] for r in второй["trends"]]
 
 
+def test_находку_поиска_с_паспортом_базы_не_режет_потолок_кандидатов(monkeypatch):
+    """Сигнал методологов, найденный живым поиском, не пропадает на срезе по потолку.
+
+    Замер 22.09.2026 по финтеху: 138 обязательных кандидатов при жёстком
+    пределе 98 — потолок резал и обязательных, а среди них была находка с
+    паспортом сигнала pos-069. Она ушла в исключённые строкой «срез по
+    потолку» без паспорта: в счётчиках базы стало 16 сигналов из 17, и
+    семнадцатый нельзя было найти ни в ТОП, ни в исключённых.
+    """
+    сигналы = [knowledge.candidate(s) for s in knowledge.relevant("Финтех")]
+    слабая = сигналы[0]["name_en"]           # живой поиск вынес её под именем базы
+    docs = [документ(f"{слабая} discussed at a conference", 1)]
+    # Имена без общих слов: склейка двойников по именам их не тронет.
+    сильные = ["quantum ledger", "voice biometrics", "graph fraud engine", "carbon credit tokens",
+               "neural underwriting", "holographic cards", "satellite remittance",
+               "biometric wallets", "swarm trading bots", "photonic settlement",
+               "mesh lending", "orbital data vaults"]
+    for имя in сильные:
+        for i in range(3):
+            docs.append(документ(f"{имя} startup raises Series A, round {i}", len(docs) + 1))
+
+    class ЛЛМПоиска(ЛЛМ):
+        def extract_technologies(self, topic, docs_, **kw):
+            return [{**кандидат(имя), "docs": [i for i, d in enumerate(docs_) if имя in d["title"]]}
+                    for имя in [слабая] + сильные]
+
+    class ЛентаПоТермину(Лента):
+        def search(self, term, limit=20):
+            if term.lower() in {"fintech", "agentic payments", "агентные платежи"}:
+                return list(self.docs)[:limit * 10]
+            return [d for d in self.docs if term.lower() in d.title.lower()][:limit]
+
+    # Бюджет 6, предел 8: двенадцать обязательных (у каждого рыночное событие)
+    # в него не помещаются, и без защиты первой под срез идёт самая слабая.
+    monkeypatch.setattr(stage2, "MAX_CANDIDATES", 6)
+    monkeypatch.setattr(stage2, "MAX_CANDIDATES_WIDE", 6)
+    лог: list[str] = []
+    res = stage2.run_query("перспективные решения в финтехе", ЛЛМПоиска([], карточка=ХОРОШАЯ_КАРТОЧКА),
+                           {"news": ЛентаПоТермину(docs)}, Экстрактор(), Модель(), top=15,
+                           progress=лог.append, knowledge_base=True)
+
+    kb = res["stats"]["knowledge_base"]
+    assert kb["in_top"] + kb["below_top"] + kb["not_confirmed"] == kb["signals"] == 17
+    строки = {r["name_en"]: r for r in res["trends"] + res["also_included"] + res["excluded"]}
+    assert слабая in строки and строки[слабая].get("knowledge_base")
+    assert "потолку" not in (строки[слабая].get("exclusion_reason") or "")
+    assert any("сверх бюджета" in s for s in лог)
+    # Сам потолок при этом работает: часть сильных кандидатов срезана поимённо.
+    assert any("потолку" in (e.get("exclusion_reason") or "") for e in res["excluded"])
+
+
 # --------------------------------------------------------------------------
 # 3. Правила, которые не должны съедать сигнал методологов
 # --------------------------------------------------------------------------

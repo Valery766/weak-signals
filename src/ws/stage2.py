@@ -4597,6 +4597,11 @@ def also_included_rows(included: list[dict], top_rows: list[dict]) -> list[dict]
             "primary_sources": r.get("primary_sources", 0),
             "origin": r.get("origin") or knowledge.ORIGIN_SEARCH,
             "knowledge_base": r.get("knowledge_base") or None,
+            # Имена, сведённые канонизацией в эту позицию, — как у ТОП: по ним
+            # ищут в выдаче знакомую технологию, и ниже ТОП они пропадать не должны.
+            **({"merged_names": list(r["merged_names"]),
+                "merged_reason": r.get("merged_reason") or ""}
+               if r.get("merged_names") else {}),
             "sources": [{
                 "title": d.get("title") or "", "url": d.get("url") or "",
                 "date": d.get("published") or "",
@@ -4949,19 +4954,31 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
     # спор за последние места бюджета остаётся только между теми, о ком
     # не известно ничего. Внутри каждой части — по убыванию приоритета,
     # при равенстве — по алфавиту: сортировка обязана быть воспроизводимой.
-    floor = {c["name_en"] for c in cands if candidate_floor(c, docs) or c.get("knowledge_base")}
+    # Находки живого поиска, совпавшие с сигналами базы знаний, за места под
+    # потолком не спорят: сигнал методологов проверяется живым поиском в любом
+    # случае (как и `kb_fresh` ниже, они идут сверх бюджета). Держать их среди
+    # обязательных недостаточно: обязательных бывает больше жёсткого предела
+    # (`CANDIDATE_CEILING`), и тогда режутся и они — в прогоне по финтеху
+    # 138 обязательных при пределе 98, и сигнал разметки ушёл в «срез по
+    # потолку» строкой без паспорта, то есть пропал из счётчиков базы.
+    kb_hits = [c for c in cands if c.get("knowledge_base")]
+    cands = [c for c in cands if not c.get("knowledge_base")]
+    floor = {c["name_en"] for c in cands if candidate_floor(c, docs)}
     cands.sort(key=lambda c: (c["name_en"] not in floor, -priority[c["name_en"]], c["name_en"]))
     ranked = cands
     budget = candidate_budget(len(docs))
-    cands, dropped = limit_candidates(cands, priority, limit=budget, floor=floor)
+    kept, dropped = limit_candidates(cands, priority, limit=budget, floor=floor)
+    cands = kb_hits + kept
     if dropped:
         # Срезанные потолком — такие же исключённые, как все остальные, и
         # называются поимённо: иначе самый массовый фильтр пайплайна остаётся
         # невидимым и в выдаче, и в счётчиках.
-        noise.extend(cut_by_limit(ranked, cands, priority))
+        noise.extend(cut_by_limit(ranked, kept, priority))
         say(f"Кандидатов: {len(cands) + dropped}, в расчёт берём {len(cands)} "
             f"(бюджет {budget} по пулу из {len(docs)} документов, из них "
-            f"{len(floor)} с событием или двумя редакциями в первоисточниках)")
+            f"{len(floor)} с событием или двумя редакциями в первоисточниках"
+            + (f", {len(kb_hits)} — сигналы базы знаний, найденные поиском, сверх бюджета"
+               if kb_hits else "") + ")")
     else:
         say(f"Кандидатов: {len(cands)}")
     # Сигналы базы знаний идут сверх бюджета кандидатов: бюджет ограничивает
@@ -4970,6 +4987,13 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
     # них — он нужен рангу и отчёту.
     if kb_fresh:
         занятые = {c["name_en"] for c in cands}
+        тёзки = [c for c in kb_fresh if c["name_en"] in занятые]
+        if тёзки:
+            # Имя сигнала уже занято кандидатом с паспортом другого сигнала:
+            # по имени ведутся признаки и подтверждения, второй такой строки
+            # быть не может. Случай редкий, но молчать о нём нельзя.
+            say("Из базы знаний не добавлены — имя уже занято другим сигналом: "
+                + ", ".join(c["name_en"] for c in тёзки))
         kb_fresh = [c for c in kb_fresh if c["name_en"] not in занятые]
         for c in kb_fresh:
             pool_stats[c["name_en"]] = name_evidence(c["name_en"], index=index)

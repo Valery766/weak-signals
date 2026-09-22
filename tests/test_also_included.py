@@ -147,6 +147,16 @@ def test_позиция_без_документов_и_без_понижений
     assert also[0]["sources"] == [] and also[0]["rank_penalty"] is None
     assert also[0]["name_ru"] == "A" and also[0]["probability"] == 0.9
     assert also[0]["stage_ru"] == "прототип" and also[0]["trend_ru"] == "растёт быстро"
+    assert "merged_names" not in also[0]
+
+
+def test_сведённые_имена_видны_и_ниже_топ():
+    """Канонизация свела два имени в одно — ниже ТОП второе имя тоже не пропадает."""
+    rows = [строка("know your agent", 0.5, merged_names=["kya framework"],
+                   merged_reason="«kya framework» — раскрытие аббревиатуры")]
+    also = stage2.also_included_rows(rows, [])
+    assert also[0]["merged_names"] == ["kya framework"]
+    assert "аббревиатуры" in also[0]["merged_reason"]
 
 
 # --------------------------------------------------------------------------

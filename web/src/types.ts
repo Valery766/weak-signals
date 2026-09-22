@@ -166,6 +166,9 @@ export interface AlsoIncluded {
   documents?: AlsoSource[];
   origin?: Origin;
   knowledge_base?: KnowledgePassport | null;
+  /** Имена, сведённые канонизацией в эту позицию (см. Trend.merged_names). */
+  merged_names?: string[];
+  merged_reason?: string;
 }
 
 export interface ExcludedItem {
