@@ -146,6 +146,10 @@ export function ReportPage() {
   const when = reportDate(finishedAt, saved?.jobId === jobId ? saved.savedAt : null);
   const whenText = ruDateTime(when);
   const models = modelsUsed(result.model_log);
+  // Модель карточек — та, что писала карточки по логу вызовов; `result.model` —
+  // базовая модель сервиса, и до 22.09.2026 отчёт называл её моделью карточек.
+  const cardModel =
+    models.find((m) => m.steps.some((s) => s.startsWith('карточк')))?.model ?? result.model ?? 'не указана';
 
   // Тело документа отдельно от обёртки: при печати оно лежит внутри листа
   // с повторяющимся колонтитулом (см. PrintSheet), на экране — просто блоки.
@@ -167,10 +171,7 @@ export function ReportPage() {
           <Meta term="Дата формирования" value={whenText} />
           <Meta term="Номер задания" value={jobId} mono />
           {result.parsed?.area && <Meta term="Область" value={result.parsed.area} />}
-          <Meta
-            term="Модель карточек"
-            value={result.model ?? 'не указана'}
-          />
+          <Meta term="Модель карточек" value={cardModel} />
           <Meta
             term="Модели в работе"
             value={models.length > 0 ? models.map((m) => m.model).join(' · ') : 'вызовов не было'}
