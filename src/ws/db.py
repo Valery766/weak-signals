@@ -344,11 +344,16 @@ def recent_jobs(session_factory, limit: int = 20) -> list[dict]:
     означал OOM посреди запроса жюри.
     """
     with session_factory() as s:
-        rows = s.execute(select(*_SUMMARY_COLS)
+        # Область запроса лежит в `queries.area`: внешнее соединение по
+        # `db_query_id`, чтобы архив отчётов показывал тему и у заданий,
+        # поднятых из базы после перезапуска, а не только у живых в памяти.
+        rows = s.execute(select(*_SUMMARY_COLS, Query.area.label("area"))
+                         .outerjoin(Query, Query.id == Job.db_query_id)
                          .order_by(Job.created_at.desc())
                          .limit(max(1, min(int(limit or 20), 100)))).all()
     return [{"job_id": r.id, "query": r.text, "norm": r.norm, "top": r.top,
              "status": r.status, "stage": r.stage or "", "error": r.error, "log": [],
              "trends": r.trends or 0, "seconds": r.seconds, "db_query_id": r.db_query_id,
+             "area": r.area or None,
              "created_at": _iso(r.created_at), "finished_at": _iso(r.finished_at)}
             for r in rows]

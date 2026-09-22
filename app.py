@@ -1198,7 +1198,7 @@ def jobs(limit: int = 20, offset: int = 0) -> dict:
                 "job_id": row["job_id"], "query": row["query"], "status": row["status"],
                 "trends": row["trends"], "seconds": row["seconds"],
                 "created_at": row["created_at"], "finished_at": row["finished_at"],
-                "error": row["error"], "area": None,
+                "error": row["error"], "area": row.get("area"),
             }
     except Exception as exc:  # noqa: BLE001
         log.warning("event=jobs_db_failed error=%s", exc)
