@@ -81,6 +81,11 @@ export interface QueryOptions {
    * живой поиск: так проверяют, что сервис находит сам по себе.
    */
   useKnowledgeBase?: boolean;
+  /**
+   * Глубокий поиск (`deep`): тот же конвейер с бюджетами побольше — до
+   * 20 минут. Обычный запрос сам берёт готовый глубокий результат, если он есть.
+   */
+  deep?: boolean;
 }
 
 /** POST /api/query → job_id */
@@ -92,6 +97,7 @@ export async function postQuery(text: string, top = 15, options: QueryOptions = 
   }
   const body: Record<string, unknown> = { text, top };
   if (options.useKnowledgeBase !== undefined) body.use_knowledge_base = options.useKnowledgeBase;
+  if (options.deep) body.deep = true;
   const r = await fetch('/api/query', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

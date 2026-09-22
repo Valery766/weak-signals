@@ -187,6 +187,7 @@ export function ReportPage() {
             }
           />
           <Meta term="Время поиска" value={seconds(stats?.seconds)} />
+          {stats?.глубокий_поиск && <Meta term="Режим поиска" value="глубокий: бюджеты ×2, все фразы в научные индексы" />}
           <Meta term="Адрес отчёта" value={`${SERVICE_HOST}/report/${jobId}`} mono />
         </dl>
       </header>

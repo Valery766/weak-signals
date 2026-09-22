@@ -253,6 +253,9 @@ export interface Stats {
   also_included?: number;
   /** База знаний методологов: сколько сигналов темы подтверждено живым поиском. */
   knowledge_base?: KnowledgeStats;
+  /** Режим поиска: «обычный» или «глубокий поиск» (бюджеты ×2, до 20 минут). */
+  режим?: string;
+  глубокий_поиск?: boolean;
 }
 
 export interface ModelLogEntry {

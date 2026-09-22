@@ -35,6 +35,9 @@ export function SearchPage() {
   const [recent, setRecent] = useState<JobSummary[]>([]);
   // База знаний методологов — второй канал кандидатов; выбор помнит браузер.
   const [useKb, setUseKb] = useKnowledgeFlag();
+  // Глубокий поиск не запоминается между сеансами: каждый раз это осознанный
+  // выбор подождать дольше ради более полного ответа.
+  const [deep, setDeep] = useState(false);
   // Задание может ждать своей очереди — кнопку в это время тоже держим закрытой.
   const running = state.status === 'running' || state.status === 'queued';
   const result = state.result;
@@ -55,12 +58,12 @@ export function SearchPage() {
   // лежит отдельно от результата с базой знаний.
   const submit = () => {
     const value = text.trim();
-    if (value && !running) void start(value, { useKnowledgeBase: useKb });
+    if (value && !running) void start(value, { useKnowledgeBase: useKb, deep });
   };
 
   const pick = (value: string) => {
     setText(value);
-    if (!running) void start(value, { useKnowledgeBase: useKb });
+    if (!running) void start(value, { useKnowledgeBase: useKb, deep });
   };
 
   return (
@@ -86,6 +89,13 @@ export function SearchPage() {
             rows={2}
             autoFocus
           />
+          <label className="kb-toggle" title="Тот же конвейер с бюджетами побольше: вдвое больше документов и кандидатов, все фразы в научные индексы. Ответ до 20 минут.">
+            <input type="checkbox" checked={deep} disabled={running} onChange={(e) => setDeep(e.target.checked)} />
+            <span>
+              Глубокий поиск
+              <small>{deep ? 'до 20 минут: вдвое больше документов и кандидатов' : 'выключен: обычный поиск, 4–9 минут'}</small>
+            </span>
+          </label>
           <KnowledgeToggle value={useKb} onChange={setUseKb} disabled={running} />
           <div className="search-box__row">
             <span className="search-box__hint">Ctrl / ⌘ + Enter — начать поиск</span>
