@@ -114,6 +114,23 @@ def test_synonymous_tail_is_one_class_of_solutions():
     assert same("agentic payments", "agent payment protocols").startswith("синонимичный хвост")
 
 
+def test_generic_head_does_not_hold_an_extra_word():
+    """«agentic payments» и «ai loan servicing agents» — не один класс решений.
+
+    Оба имени с хвостом-классом («payments», «servicing»), головы «agent» и
+    «agent loan» вложены с одним лишним словом — но общее в них только слово
+    действующего лица. На стенде 22.09.2026 по этой вложенности в «agentic
+    payments» свелись четыре имени со словом «agent». Равные головы правило
+    не трогает: «agentic payments» и «agent payment protocols» — одно.
+    """
+    assert not same("agentic payments", "ai loan servicing agents")
+    assert not same("agentic payments", "financial agentic platforms")
+    assert same("agentic payments", "agent payment protocols").startswith("синонимичный хвост")
+    # Лишнее слово держится на настоящем слове технологии — вложенность работает.
+    assert same("stablecoin infrastructure", "regulated stablecoin payments")
+    assert same("agent to agent finance", "agentic finance automation")
+
+
 def test_synonymous_wording_is_one_technology():
     """«quantum resistant» и «post quantum» — два написания одного понятия."""
     assert same("quantum resistant cryptography", "post quantum cryptography") == "одно ядро имени"

@@ -3861,6 +3861,22 @@ CANON_TAIL_WORDS = frozenset({
 })
 CANON_TAIL_STEMS = frozenset(_stem(w) for w in CANON_TAIL_WORDS)
 
+# Слова, называющие ДЕЙСТВУЮЩЕЕ ЛИЦО или модальность, а не технологию: «agent»,
+# «assistant», «model», «data». Голова из одних таких слов не может держать
+# вложенность: «agentic payments» (голова «agent») и «ai loan servicing agents»
+# (голова «agent loan») — не один класс решений, хотя «servicing» и «payments»
+# оба хвосты-классы. На стенде 22.09.2026 по этому правилу в позицию «agentic
+# payments» свелись «ai loan servicing agents» и ещё три имени со словом
+# «agent», и жюри читало бы их как «те же названия». Список общеязыковой,
+# без слов области и без чьих-либо сигналов; равные головы («agentic
+# payments» и «agent payment protocols») правило не трогает — там нет
+# лишнего слова, которое надо было бы чем-то держать.
+CANON_GENERIC_HEAD = frozenset(_stem(w) for w in {
+    "agent", "agents", "agentic", "assistant", "assistants", "copilot", "copilots",
+    "bot", "bots", "model", "models", "algorithm", "algorithms", "software", "hardware",
+    "data", "cloud", "automation", "application", "applications", "app", "apps",
+})
+
 # Синонимы: разные слова одного смысла в именах технологий. Список
 # намеренно короткий и общеязыковой — это не словарь области и тем более не
 # список чьих-то сигналов, а те случаи, где английский язык просто позволяет
@@ -4053,6 +4069,10 @@ def _nested(a: frozenset, b: frozenset, least: int, strict: bool) -> bool:
     if len(small) < least or not small:
         return False
     if strict and small == big:
+        return False
+    if small != big and not (small - CANON_GENERIC_HEAD):
+        # Лишнее слово большей головы держится только на «agent»/«model»/
+        # «data» — это не уточнение той же технологии, а другая (`CANON_GENERIC_HEAD`).
         return False
     return small <= big and len(big) - len(small) <= CANON_CORE_EXTRA
 
