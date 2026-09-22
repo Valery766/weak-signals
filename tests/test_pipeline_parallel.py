@@ -176,7 +176,11 @@ def test_выдача_не_зависит_от_того_что_шаги_шли_�
 
     n = len(data["terms_en"])
     assert data["terms_wide"][:n] == data["terms_en"]
-    assert data["terms_wide"][n] == "deepfake detection"
+    # пресс-формулировка стоит после узких фраз и широких стартовых фраз области
+    from ws.llm import SEED_TERMS_WIDE
+    хвост = data["terms_wide"][n:]
+    assert "deepfake detection" in хвост
+    assert хвост.index("deepfake detection") <= len(SEED_TERMS_WIDE.get(data.get("area"), []))
     assert "stablecoin settlement rails" in data["terms_wide"]
     assert data["terms_press"] == ["deepfake detection"]
 

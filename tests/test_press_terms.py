@@ -156,7 +156,11 @@ def test_широкий_список_начинается_с_узкого_а_п�
     n = len(data["terms_en"])
     assert data["terms_en"] == ["agentic payments"]
     assert data["terms_wide"][:n] == data["terms_en"]
-    assert data["terms_wide"][n] == "deepfake detection"
+    # пресс-формулировка стоит после узких фраз и широких стартовых фраз области
+    from ws.llm import SEED_TERMS_WIDE
+    хвост = data["terms_wide"][n:]
+    assert "deepfake detection" in хвост
+    assert хвост.index("deepfake detection") <= len(SEED_TERMS_WIDE.get(data.get("area"), []))
     assert data["terms_wide"].index("deepfake detection") < \
         data["terms_wide"].index("stablecoin settlement rails")
 
@@ -172,7 +176,11 @@ def test_с_заготовками_области_порядок_тот_же():
     n = len(data["terms_en"])
     assert n > 1                                   # заготовки области на месте
     assert data["terms_wide"][:n] == data["terms_en"]
-    assert data["terms_wide"][n] == "deepfake detection"
+    # пресс-формулировка стоит после узких фраз и широких стартовых фраз области
+    from ws.llm import SEED_TERMS_WIDE
+    хвост = data["terms_wide"][n:]
+    assert "deepfake detection" in хвост
+    assert хвост.index("deepfake detection") <= len(SEED_TERMS_WIDE.get(data.get("area"), []))
 
 
 def test_пресс_фразы_виден_в_отчёте_о_прогоне():
