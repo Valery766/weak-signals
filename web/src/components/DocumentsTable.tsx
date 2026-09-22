@@ -30,6 +30,10 @@ export function DocumentsTable({ documents }: { documents?: SourceDocument[] }) 
 
 function DocumentRows({ doc }: { doc: SourceDocument }) {
   const text = doc.summary_ru || doc.snippet;
+  // Ссылка из разметки методологов, проверенная в момент запроса: жюри должно
+  // видеть, что это их же источник, и когда он открывался в последний раз.
+  const reference = typeof doc.extra?.reference === 'string' ? doc.extra.reference : '';
+  const checked = typeof doc.extra?.reference_checked === 'string' ? doc.extra.reference_checked : '';
   return (
     <>
       <tr className={text ? 'doc-main' : undefined}>
@@ -40,6 +44,12 @@ function DocumentRows({ doc }: { doc: SourceDocument }) {
             </a>
           ) : (
             doc.title
+          )}
+          {reference && (
+            <div className="doc-reference" title={checked ? `ссылка проверена ${ruDate(checked)}` : undefined}>
+              {reference}
+              {checked ? `, проверен ${ruDate(checked)}` : ''}
+            </div>
           )}
         </td>
         <td>{ruDate(doc.published)}</td>

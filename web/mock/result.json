@@ -11,25 +11,25 @@
       "digital assets settlement"
     ]
   },
-  "model": "YandexGPT Pro 09.02.2025",
+  "model": "Qwen3.6-35B-A3B",
   "model_log": [
     {
       "step": "разбор запроса",
-      "model": "yandexgpt/rc (Pro 09.02.2025)",
+      "model": "YandexGPT 5.1 Pro",
       "tokens_in": 187,
       "tokens_out": 99,
       "latency_ms": 2571
     },
     {
       "step": "извлечение названий технологий из документов",
-      "model": "yandexgpt/rc (Pro 09.02.2025)",
+      "model": "Qwen3.6-35B-A3B",
       "tokens_in": 14820,
       "tokens_out": 640,
       "latency_ms": 9143
     },
     {
       "step": "карточки сигналов (3 вызова)",
-      "model": "yandexgpt/rc (Pro 09.02.2025)",
+      "model": "Qwen3.6-35B-A3B",
       "tokens_in": 9340,
       "tokens_out": 2118,
       "latency_ms": 17402
@@ -47,7 +47,7 @@
       "RSS-новости",
       "TechCrunch"
     ],
-    "candidates": 10,
+    "candidates": 13,
     "included": 6,
     "excluded": 7,
     "confident_75": 3,
@@ -57,12 +57,23 @@
       "file": "data/model/stage1.joblib",
       "variant": "inference_v3",
       "terms_style": "короткие английские термины, которые выписывает LLM",
-      "threshold": 0.48,
+      "threshold": 0.38,
       "fallback": false,
       "scored": 7,
       "labelled_signal": 3
     },
-    "also_included": 3
+    "also_included": 3,
+    "knowledge_base": {
+      "enabled": true,
+      "title": "база знаний методологов",
+      "area": "Финтех",
+      "signals": 17,
+      "found_by_search": 4,
+      "in_top": 2,
+      "below_top": 1,
+      "confirmed": 3,
+      "not_confirmed": 1
+    }
   },
   "trends": [
     {
@@ -208,7 +219,24 @@
       },
       "report_sources": 1,
       "evidence_kinds": 5,
-      "rank_score": 0.7825
+      "rank_score": 0.7825,
+      "origin": "живой поиск и база знаний",
+      "knowledge_base": {
+        "id": "pos-069",
+        "area": "Финтех",
+        "name": "Протоколы платежей для ИИ-агентов (agentic payments)",
+        "why": "Категория появилась в 2025 году: несколько протоколов от платёжных сетей и стартапов, покупателей пока единицы.",
+        "stage": "Раннее внедрение",
+        "trend": "Растёт быстро",
+        "sources": [
+          {
+            "title": "TechCrunch: Visa unveils agentic payments",
+            "url": "https://techcrunch.com/2026/04/30/visa-agentic/",
+            "year": 2026
+          }
+        ],
+        "found_by_search": true
+      }
     },
     {
       "rank": 2,
@@ -277,7 +305,10 @@
           "snippet": "We report a 60x speedup over CPU baselines for encrypted GBM inference.",
           "summary_ru": "Показано ускорение вывода градиентного бустинга над шифротекстами в 60 раз относительно CPU за счёт специализированного ускорителя; задержка одного решения — доли секунды, что впервые делает схему пригодной для онлайн-скоринга.",
           "auto_translated": true,
-          "extra": {}
+          "extra": {
+            "reference": "источник разметки методологов",
+            "reference_checked": "2026-09-22"
+          }
         },
         {
           "title": "System for privacy-preserving transaction scoring over encrypted features",
@@ -322,7 +353,25 @@
       "rank_score": 0.5412,
       "card_warnings": {
         "advantage": "в тексте нет номерной ссылки на документ"
-      }
+      },
+      "origin": "база знаний",
+      "knowledge_base": {
+        "id": "pos-067",
+        "area": "Финтех",
+        "name": "Машинные микроплатежи по HTTP 402",
+        "why": "Стандарт 402 существует давно, но первые продукты для оплаты API агентами появились только в 2025 году.",
+        "stage": "Прототип/PoC",
+        "trend": "Растёт",
+        "sources": [
+          {
+            "title": "Coinbase: x402 protocol",
+            "url": "https://www.coinbase.com/developer-platform/x402",
+            "year": 2025
+          }
+        ]
+      },
+      "probability_kind": "вне обучающей выборки (out-of-fold)",
+      "features_source": "поставка: data/features/stage1.jsonl"
     },
     {
       "rank": 3,
@@ -432,7 +481,8 @@
       },
       "report_sources": 0,
       "evidence_kinds": 3,
-      "rank_score": 0.619
+      "rank_score": 0.619,
+      "origin": "живой поиск"
     }
   ],
   "also_included": [
@@ -462,7 +512,13 @@
           "source_type": "новость",
           "trust": 2
         }
-      ]
+      ],
+      "origin": "база знаний",
+      "knowledge_base": {
+        "id": "pos-065",
+        "area": "Финтех",
+        "name": "Purpose-bound money"
+      }
     },
     {
       "rank": 5,
@@ -527,7 +583,8 @@
       "name_ru": "Федеративное обучение",
       "probability": 0.12,
       "score": 5,
-      "exclusion_reason": "зрелая технология: статья в Википедии 9 лет, публикаций около 14 000, доля упоминаний старше четырёх лет — 62 %"
+      "exclusion_reason": "сигнал из базы знаний методологов не подтверждён живым поиском — зрелая технология: статья в Википедии 9 лет, публикаций около 14 000, доля упоминаний старше четырёх лет — 62 %",
+      "knowledge_base": true
     },
     {
       "name_en": "open banking",

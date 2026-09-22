@@ -17,7 +17,7 @@ export const PIPELINE_STAGES: string[] = [
   'расчёт признаков по источникам',
   'классификация: логистическая регрессия, вероятность и предикторы',
   'скоринг: стадия + тренд, отсев зрелых и хайпа',
-  'карточки сигналов: YandexGPT Pro по найденным документам',
+  'карточки сигналов: Qwen3.6-35B по найденным документам',
 ];
 
 async function asError(r: Response): Promise<Error> {
@@ -73,17 +73,29 @@ function mockJobState(job: MockJob): {
 
 // --- публичные вызовы --------------------------------------------------------
 
+/** Настройки запроса, которые выбирает человек на странице поиска. */
+export interface QueryOptions {
+  /**
+   * База знаний методологов — второй канал кандидатов (`use_knowledge_base`).
+   * Не задано — как настроен сервис (по умолчанию включена); false — только
+   * живой поиск: так проверяют, что сервис находит сам по себе.
+   */
+  useKnowledgeBase?: boolean;
+}
+
 /** POST /api/query → job_id */
-export async function postQuery(text: string, top = 15): Promise<string> {
+export async function postQuery(text: string, top = 15, options: QueryOptions = {}): Promise<string> {
   if (MOCK) {
     const id = 'mock' + Math.random().toString(36).slice(2, 10);
     mockJobs.set(id, { started: Date.now(), query: text });
     return id;
   }
+  const body: Record<string, unknown> = { text, top };
+  if (options.useKnowledgeBase !== undefined) body.use_knowledge_base = options.useKnowledgeBase;
   const r = await fetch('/api/query', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ text, top }),
+    body: JSON.stringify(body),
   });
   if (!r.ok) throw await asError(r);
   const data = (await r.json()) as { job_id: string };

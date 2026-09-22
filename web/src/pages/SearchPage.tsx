@@ -5,6 +5,7 @@ import type { JobSummary } from '../types';
 import { AlsoIncludedSection } from '../components/AlsoIncluded';
 import { ExcludedSection } from '../components/ExcludedSection';
 import { ModelBar } from '../components/ModelBar';
+import { KnowledgeToggle, useKnowledgeFlag } from '../components/Origin';
 import { Progress } from '../components/Progress';
 import { SourceNotice } from '../components/SourceNotice';
 import { StatsBar } from '../components/StatsBar';
@@ -30,6 +31,8 @@ export function SearchPage() {
   const { state, start } = useJobContext();
   const [text, setText] = useState(state.query);
   const [recent, setRecent] = useState<JobSummary[]>([]);
+  // База знаний методологов — второй канал кандидатов; выбор помнит браузер.
+  const [useKb, setUseKb] = useKnowledgeFlag();
   // Задание может ждать своей очереди — кнопку в это время тоже держим закрытой.
   const running = state.status === 'running' || state.status === 'queued';
   const result = state.result;
@@ -45,14 +48,17 @@ export function SearchPage() {
     };
   }, [state.status]);
 
+  // Флажок передаём явно, а не «как настроен сервис»: выключенный флажок — это
+  // осознанная проверка «что сервис находит сам», и результат под ней в кэше
+  // лежит отдельно от результата с базой знаний.
   const submit = () => {
     const value = text.trim();
-    if (value && !running) void start(value);
+    if (value && !running) void start(value, { useKnowledgeBase: useKb });
   };
 
   const pick = (value: string) => {
     setText(value);
-    if (!running) void start(value);
+    if (!running) void start(value, { useKnowledgeBase: useKb });
   };
 
   return (
@@ -77,6 +83,7 @@ export function SearchPage() {
             rows={2}
             autoFocus
           />
+          <KnowledgeToggle value={useKb} onChange={setUseKb} disabled={running} />
           <div className="search-box__row">
             <span className="search-box__hint">Ctrl / ⌘ + Enter — начать поиск</span>
             <button className="btn" onClick={submit} disabled={running || !text.trim()}>

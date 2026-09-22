@@ -6,6 +6,7 @@ import { ALSO_NOTE, AlsoIncludedTable, alsoHeading, alsoRows } from '../componen
 import { CardBlocks, CardWarningsBlock, SignalFacts } from '../components/CardBlocks';
 import { DocumentsTable } from '../components/DocumentsTable';
 import { ExcludedTable } from '../components/ExcludedTable';
+import { KB_NOTE, KnowledgeBlock, OriginBadge, knowledgeSummary } from '../components/Origin';
 import { Predictors } from '../components/Predictors';
 import { PrintFooter, PrintSheet } from '../components/PrintFooter';
 import { ReportTopTable } from '../components/ReportTopTable';
@@ -235,6 +236,21 @@ export function ReportPage() {
           .
         </p>
 
+        {/* База знаний методологов: что из разметки темы подтвердил живой поиск. */}
+        {knowledgeSummary(stats?.knowledge_base) && (
+          <p className="report__summary report__kb">
+            <b>База знаний методологов:</b> {knowledgeSummary(stats?.knowledge_base)}
+            {stats?.knowledge_base?.in_top !== undefined && (
+              <>
+                {' '}— в ТОП <b>{stats.knowledge_base.in_top}</b>, ниже ТОП{' '}
+                <b>{stats.knowledge_base.below_top ?? 0}</b>, не подтверждено живым поиском{' '}
+                <b>{stats.knowledge_base.not_confirmed ?? 0}</b> (названы среди исключённых)
+              </>
+            )}
+            . {KB_NOTE} Позиции из базы знаний помечены в таблицах и разделах ниже.
+          </p>
+        )}
+
         <SourceNotice stats={stats} />
 
         <dl className="report__meta report__meta--wide">
@@ -265,7 +281,10 @@ export function ReportPage() {
             <div className="report-section__head">
               <span className="report-section__num">{i + 1}.</span>
               <div>
-                <h2>{t.name_ru}</h2>
+                <h2>
+                  {t.name_ru}
+                  <OriginBadge row={t} />
+                </h2>
                 <div className="report-section__en">{t.name_en}</div>
               </div>
             </div>
@@ -275,6 +294,11 @@ export function ReportPage() {
           {/* Текст карточки — тот же компонент, что и на странице поиска. */}
           <CardBlocks trend={t} />
           <CardWarningsBlock trend={t} />
+          <KnowledgeBlock
+            kb={t.knowledge_base}
+            probabilityKind={t.probability_kind}
+            featuresSource={t.features_source}
+          />
 
           <div className="block">
             <h4>Ключевые предикторы</h4>

@@ -36,6 +36,30 @@ export interface TrendCardText {
   card_warnings?: string[] | Record<string, string>;
 }
 
+/**
+ * Паспорт позиции из базы знаний методологов: строка размеченного датасета,
+ * из которой кандидат пришёл во второй канал конвейера. Всё, что здесь есть,
+ * написали аналитики заказчика; сервис лишь проверил сигнал живым поиском.
+ */
+export interface KnowledgePassport {
+  id?: string;
+  area?: string;
+  /** Формулировка методологов. */
+  name?: string;
+  /** Почему методологи считают это слабым сигналом. */
+  why?: string;
+  /** Стадия и тренд по разметке (словами). */
+  stage?: string;
+  trend?: string;
+  /** Источники разметки; проверяются в момент запроса и идут в документы позиции. */
+  sources?: Array<{ title?: string; url?: string; year?: number }>;
+  /** Живой поиск вынес ту же технологию сам — паспорт присоединён к его находке. */
+  found_by_search?: boolean;
+}
+
+/** Откуда позиция: «живой поиск», «база знаний» или «живой поиск и база знаний». */
+export type Origin = 'живой поиск' | 'база знаний' | 'живой поиск и база знаний' | string;
+
 export interface Trend {
   rank: number;
   name_en: string;
@@ -78,6 +102,17 @@ export interface Trend {
   merged_names?: string[];
   /** Почему эти имена сведены: правило по каждому имени. */
   merged_reason?: string;
+  /** Откуда позиция; нет поля — прогон старше 22.09.2026, считаем «живой поиск». */
+  origin?: Origin;
+  /** Паспорт базы знаний методологов; null или нет поля — позиция только из живого поиска. */
+  knowledge_base?: KnowledgePassport | null;
+  /**
+   * Как получена вероятность: у позиций из базы знаний — «вне обучающей выборки
+   * (out-of-fold)», потому что их признаки — обучающий пример модели.
+   */
+  probability_kind?: string;
+  /** Откуда признаки: «поставка: data/features/stage1.jsonl» у позиций из базы знаний. */
+  features_source?: string;
 }
 
 /**
@@ -129,6 +164,8 @@ export interface AlsoIncluded {
   /** До трёх первичных документов. Старая форма — `documents`. */
   sources?: AlsoSource[];
   documents?: AlsoSource[];
+  origin?: Origin;
+  knowledge_base?: KnowledgePassport | null;
 }
 
 export interface ExcludedItem {
@@ -137,6 +174,26 @@ export interface ExcludedItem {
   probability: number;
   score: number;
   exclusion_reason: string;
+  /** Сигнал базы знаний методологов, который живой поиск не подтвердил. */
+  knowledge_base?: boolean;
+}
+
+/** Счётчики второго канала кандидатов — базы знаний методологов (stats.knowledge_base). */
+export interface KnowledgeStats {
+  enabled?: boolean;
+  title?: string;
+  /** Тема датасета, по которой брались сигналы; null — запрос вне шести тем. */
+  area?: string | null;
+  /** Сколько сигналов разметки относится к теме запроса. */
+  signals?: number;
+  /** Сколько из них живой поиск нашёл и сам. */
+  found_by_search?: number;
+  /** Подтверждено живым поиском: в ТОП + ниже ТОП. */
+  confirmed?: number;
+  in_top?: number;
+  below_top?: number;
+  /** Не подтверждено: названы в исключённых с причиной. */
+  not_confirmed?: number;
 }
 
 /** Классификатор, которым считались кандидаты запроса (stats.classifier). */
@@ -187,6 +244,10 @@ export interface Stats {
    * Пусто или нет поля — все источники отработали штатно.
    */
   предупреждения_источников?: string[];
+  /** Позиции ниже ТОП, признанные слабыми сигналами (длина `also_included`). */
+  also_included?: number;
+  /** База знаний методологов: сколько сигналов темы подтверждено живым поиском. */
+  knowledge_base?: KnowledgeStats;
 }
 
 export interface ModelLogEntry {

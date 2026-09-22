@@ -1,5 +1,5 @@
 {
-  "threshold": 0.48000000000000026,
+  "threshold": 0.38,
   "coefficients": [
     {
       "feature": "n_old",
@@ -182,7 +182,7 @@
       "файл_есть": true,
       "загружена": true,
       "actual_variant": "inference_v3",
-      "threshold": 0.48,
+      "threshold": 0.38,
       "n_features": 107,
       "metrics": {
         "вариант": "inference_v3",

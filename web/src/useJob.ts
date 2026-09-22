@@ -12,7 +12,7 @@
 // ошибки — чтобы страница показала ссылку на отчёт.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { getJob, postQuery } from './api';
+import { getJob, postQuery, type QueryOptions } from './api';
 import type { Job, QueryResult } from './types';
 import { loadLast, saveLast } from './session';
 
@@ -185,13 +185,13 @@ export function useJob() {
   );
 
   const start = useCallback(
-    async (text: string) => {
+    async (text: string, options: QueryOptions = {}) => {
       stop();
       fails.current = 0;
       backgroundSince.current = null;
       setState({ ...EMPTY, query: text, status: 'running', stage: 'запуск задачи' });
       try {
-        const jobId = await postQuery(text);
+        const jobId = await postQuery(text, 15, options);
         setState((s) => ({ ...s, jobId }));
         saveLast({ jobId, query: text, savedAt: Date.now(), result: null });
         poll(jobId, text);

@@ -219,7 +219,8 @@ h1, h2, h3, h4 { margin: 0; font-weight: 650; letter-spacing: -0.01em; line-heig
 
 .stats {
   display: grid;
-  grid-template-columns: repeat(7, minmax(0, 1fr));
+  /* Ячеек семь или восемь (с базой знаний): пусть переносятся ровными рядами, а не хвостом. */
+  grid-template-columns: repeat(auto-fit, minmax(126px, 1fr));
   gap: 1px;
   background: var(--line);
   border: 1px solid var(--line);
@@ -459,7 +460,8 @@ table.grid--also td { vertical-align: top; }
    счётчиков не остаётся пустых клеток. */
 .report__counters { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 16px; }
 .report__counter {
-  flex: 1 1 128px;
+  /* Семь-восемь счётчиков в один ряд; узкий экран переносит их по два-три. */
+  flex: 1 1 96px;
   background: var(--bg);
   border: 1px solid var(--line-2);
   border-radius: 6px;
@@ -606,6 +608,27 @@ table.grid.facts code { font-family: var(--mono); font-size: 12.5px; word-break:
 .tag-bad { color: var(--neg); background: var(--neg-soft); border-color: #edc9c5; }
 
 .pill--warn { color: #6d4a06; background: #fdf6e6; }
+
+/* --- база знаний методологов: пометка происхождения, паспорт, флажок ------- */
+/* Пометка стоит рядом с названием — и в карточке, и в таблицах, и в отчёте:
+   позиция «сигнал методологов, подтверждённый сегодня» должна читаться иначе,
+   чем «находка алгоритма», где бы она ни встретилась. */
+.pill--kb { color: #4a2c8a; background: #efe9fb; margin-left: 8px; vertical-align: 2px; font-weight: 500; }
+h2 .pill--kb { font-size: 12px; font-weight: 500; }
+.kb-block { border-left: 3px solid #8a83d1; padding-left: 12px; }
+.kb-block__grid { display: grid; grid-template-columns: max-content 1fr; gap: 6px 14px; font-size: 13.5px; margin-top: 6px; }
+.kb-block__k { color: var(--muted); white-space: nowrap; }
+.kb-block__note { color: var(--muted); font-size: 12.5px; margin: 10px 0 0; line-height: 1.45; }
+.kb-toggle { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px 4px; cursor: pointer; }
+.kb-toggle input { margin-top: 4px; }
+.kb-toggle span { font-size: 14px; }
+.kb-toggle small { display: block; color: var(--muted); font-size: 12px; line-height: 1.35; margin-top: 1px; }
+.doc-reference { font-size: 11.5px; color: #4a2c8a; margin-top: 2px; }
+.report__kb { border-left: 3px solid #8a83d1; padding-left: 12px; }
+@media (max-width: 760px) {
+  .kb-block__grid { grid-template-columns: 1fr; gap: 2px 0; }
+  .kb-block__k { margin-top: 6px; }
+}
 
 .block__note { font-size: 12.5px; color: var(--muted); margin: 6px 0 0; max-width: 900px; }
 .block__note--auto { margin-top: 14px; }

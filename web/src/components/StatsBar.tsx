@@ -1,5 +1,6 @@
 import { seconds } from '../format';
 import type { Stats } from '../types';
+import { KB_NOTE } from './Origin';
 
 /** Строка счётчиков по итогам запроса. */
 export function StatsBar({ stats }: { stats?: Stats }) {
@@ -17,6 +18,18 @@ export function StatsBar({ stats }: { stats?: Stats }) {
     { value: num(stats.confident_75), label: 'сигналов с уверенностью > 75 %' },
     { value: seconds(stats.seconds), label: 'время поиска' },
   ];
+  // База знаний методологов: сколько сигналов темы подтверждено живым поиском.
+  // Счётчик есть только у запросов по темам датасета — там, где база знаний
+  // вообще имеет что сказать; на прочих темах ячейки нет.
+  const kb = stats.knowledge_base;
+  if (kb?.signals) {
+    const confirmed = kb.confirmed ?? (kb.in_top ?? 0) + (kb.below_top ?? 0);
+    cells.push({
+      value: `${confirmed} из ${kb.signals}`,
+      label: `сигналов методологов подтверждено (${kb.area ?? 'тема датасета'})`,
+      title: KB_NOTE,
+    });
+  }
   return (
     <div className="stats">
       {cells.map((c) => (

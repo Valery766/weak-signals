@@ -3,6 +3,7 @@ import { firstSentence, percent } from '../format';
 import type { Trend } from '../types';
 import { CardBlocks, SignalFacts, scoreHint } from './CardBlocks';
 import { DocumentsTable } from './DocumentsTable';
+import { KnowledgeBlock, OriginBadge } from './Origin';
 import { Predictors } from './Predictors';
 
 /** Карточка сигнала. По умолчанию свёрнута до заголовка, балла, вероятности и первой фразы. */
@@ -15,7 +16,10 @@ export function TrendCard({ trend, defaultOpen = false }: { trend: Trend; defaul
       <button className="card__head" onClick={() => setOpen(!open)} aria-expanded={open}>
         <div className="card__rank">{trend.rank}</div>
         <div className="card__names">
-          <div className="card__name-ru">{trend.name_ru}</div>
+          <div className="card__name-ru">
+            {trend.name_ru}
+            <OriginBadge row={trend} short />
+          </div>
           <div className="card__name-en">{trend.name_en}</div>
           {!open && <div className="card__teaser">{firstSentence(card.description)}</div>}
         </div>
@@ -41,6 +45,13 @@ export function TrendCard({ trend, defaultOpen = false }: { trend: Trend; defaul
 
           {/* Текст карточки — тот же компонент, что и в отчёте «Инсайт». */}
           <CardBlocks trend={trend} />
+
+          {/* Позиция из базы знаний методологов: их формулировка, основание и источники. */}
+          <KnowledgeBlock
+            kb={trend.knowledge_base}
+            probabilityKind={trend.probability_kind}
+            featuresSource={trend.features_source}
+          />
 
           <div className="block">
             <h4>Источники ({trend.documents?.length ?? 0})</h4>

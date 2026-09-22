@@ -1,4 +1,5 @@
 import { percent } from '../format';
+import { OriginBadge } from './Origin';
 import type { Trend } from '../types';
 
 /**
@@ -32,7 +33,10 @@ export function ReportTopTable({ trends }: { trends: Trend[] }) {
                 <a href={`#signal-${i + 1}`}>{i + 1}</a>
               </td>
               <td>
-                <div className="top__name">{t.name_ru}</div>
+                <div className="top__name">
+                  {t.name_ru}
+                  <OriginBadge row={t} short />
+                </div>
                 <div className="card__name-en">{t.name_en}</div>
               </td>
               <td className="num">

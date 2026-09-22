@@ -1,5 +1,6 @@
 import { percent, ruDate } from '../format';
-import type { AlsoIncluded, AlsoSource } from '../types';
+import type { AlsoIncluded, AlsoSource, KnowledgePassport, Origin } from '../types';
+import { OriginBadge } from './Origin';
 import { TrustBadge } from './TrustBadge';
 
 /**
@@ -38,6 +39,8 @@ export interface AlsoRow {
   trend_ru?: string;
   rank_penalty?: string;
   sources: AlsoSource[];
+  origin?: Origin;
+  knowledge_base?: KnowledgePassport | null;
 }
 
 /** Строка интерфейса о том, почему у этих позиций нет карточек (ТЗ, п. «ТОП-15»). */
@@ -96,6 +99,8 @@ export function alsoRows(items: AlsoIncluded[] | undefined | null, topCount = 0)
       trend_ru: str(item.trend_ru),
       rank_penalty: str(item.rank_penalty),
       sources: sourcesOf(item),
+      origin: str(item.origin),
+      knowledge_base: item.knowledge_base && typeof item.knowledge_base === 'object' ? item.knowledge_base : null,
     });
   }
   // Порядок задаёт сервис рангом; при равных рангах — по названию, чтобы один
@@ -135,7 +140,10 @@ export function AlsoIncludedTable({ rows }: { rows: AlsoRow[] }) {
             <tr key={`${r.rank}-${r.name_en || r.name_ru}`}>
               <td className="num">{r.rank}</td>
               <td>
-                <div className="top__name">{r.name_ru}</div>
+                <div className="top__name">
+                  {r.name_ru}
+                  <OriginBadge row={r} short />
+                </div>
                 {r.name_en && r.name_en !== r.name_ru && (
                   <div className="card__name-en">{r.name_en}</div>
                 )}
