@@ -11,6 +11,7 @@ import { Predictors } from '../components/Predictors';
 import { PrintFooter, PrintSheet } from '../components/PrintFooter';
 import { ReportTopTable } from '../components/ReportTopTable';
 import { modelsUsed, ScoreMethod, cardModelOf } from '../components/ScoreMethod';
+import { SearchTerms } from '../components/SearchTerms';
 import { REPORT_SIGNATURE, SERVICE_HOST, SERVICE_URL, TEAM } from '../config';
 import { ruDateTime, ruNumber, seconds } from '../format';
 import { useJobContext } from '../JobContext';
@@ -256,10 +257,12 @@ export function ReportPage() {
             <Meta term="Источники" value={stats.sources_used.join(', ')} />
           )}
           {result.parsed?.topic_ru && <Meta term="Как разобран запрос" value={result.parsed.topic_ru} />}
-          {result.parsed?.terms_en && result.parsed.terms_en.length > 0 && (
-            <Meta term="Поисковые термины" value={result.parsed.terms_en.join(' · ')} />
-          )}
         </dl>
+
+        {/* Поисковые фразы — отдельным блоком, а не строкой реквизитов: узких
+            фраз до десятка, широких бывает под сорок, и в одну строку через
+            «·» они читаются как сплошной текст. */}
+        <SearchTerms parsed={result.parsed} />
       </section>
 
       {/* ------------------------------ ТОП -------------------------------- */}

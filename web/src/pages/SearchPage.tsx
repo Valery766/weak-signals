@@ -8,6 +8,7 @@ import { ModelBar } from '../components/ModelBar';
 import { cardModelOf } from '../components/ScoreMethod';
 import { KnowledgeToggle, useKnowledgeFlag } from '../components/Origin';
 import { Progress } from '../components/Progress';
+import { SearchTerms } from '../components/SearchTerms';
 import { SourceNotice } from '../components/SourceNotice';
 import { StatsBar } from '../components/StatsBar';
 import { TrendCard } from '../components/TrendCard';
@@ -178,11 +179,8 @@ export function SearchPage() {
           <SourceNotice stats={result.stats} />
           <ModelBar model={cardModelOf(result.model_log, result.model)} log={result.model_log} classifier={result.stats?.classifier} />
 
-          {result.parsed?.terms_en && result.parsed.terms_en.length > 0 && (
-            <p className="muted" style={{ fontSize: 13, marginTop: 10 }}>
-              Поисковые термины модели: {result.parsed.terms_en.join(' · ')}
-            </p>
-          )}
+          {/* Узкие фразы — первым рядом, широкий список свёрнут: см. SearchTerms. */}
+          <SearchTerms parsed={result.parsed} label="Поисковые термины модели" />
 
           <div className="section-title">
             <h2>ТОП-{result.trends?.length ?? 0} слабых сигналов</h2>

@@ -7,7 +7,9 @@ export function DocumentsTable({ documents }: { documents?: SourceDocument[] }) 
   if (!documents || documents.length === 0) return <p className="muted">источники не переданы</p>;
   return (
     <div className="table-wrap">
-      <table className="grid">
+      {/* grid--docs выключает чередование строк: документ и его русское резюме
+          стоят двумя строками подряд и читаются как одна. */}
+      <table className="grid grid--docs">
         <thead>
           <tr>
             <th>Название</th>

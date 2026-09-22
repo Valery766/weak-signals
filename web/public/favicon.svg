@@ -1,11 +1,12 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" role="img" aria-label="Слабые сигналы">
   <!-- Знак сервиса: три точки нарастающей амплитуды — сигнал, который сначала
        едва различим, а замечен до того, как стал трендом. Без текста и мелких
-       деталей: три круга читаются и в 16 px. -->
+       деталей: три круга читаются и в 16 px. Плитка — фирменный синий градиент
+       от глубокого корпоративного к чистому голубому. -->
   <defs>
     <linearGradient id="ws" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#4B1E7A"/>
-      <stop offset="1" stop-color="#2B0F4A"/>
+      <stop offset="0" stop-color="#0B2A6F"/>
+      <stop offset="1" stop-color="#2F7BFF"/>
     </linearGradient>
   </defs>
   <rect width="32" height="32" rx="7" fill="url(#ws)"/>
