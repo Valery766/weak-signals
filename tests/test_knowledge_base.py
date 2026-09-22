@@ -18,6 +18,8 @@
 
 from __future__ import annotations
 
+import re
+
 import pytest
 
 from test_pipeline_budget import (ЛЛМ, Лента, Модель, ПамятныйКэш, ХОРОШАЯ_КАРТОЧКА,
@@ -302,3 +304,145 @@ def test_имя_из_разметки_не_проверяется_на_усто�
                                          name_stats=статистика, trusted_name=True)
     assert обычный and "название" in обычный
     assert доверенный is None
+
+
+# --------------------------------------------------------------------------
+# 4. Подтверждения сигнала базы знаний: формулировки прессы, компании, источники методологов
+# --------------------------------------------------------------------------
+
+
+def test_у_каждого_сигнала_есть_фразы_прессы_и_они_идут_в_синонимы():
+    """`data/dataset/kb_search_terms.json` — часть поставки: по этим фразам идёт живой поиск."""
+    без_фраз = [s["id"] for s in knowledge.signals() if not knowledge.search_terms(s["id"])["en"]]
+    assert без_фраз == []
+    сигнал = next(s for s in knowledge.signals() if s["id"] == "pos-071")   # tokenized MMF
+    c = knowledge.candidate(сигнал)
+    assert c["name_en"] == "tokenized mmf"
+    assert any("money market" in a for a in c["aliases"]), c["aliases"]
+    assert c["aliases_ru"] and all(re.search("[а-яё]", a) for a in c["aliases_ru"])
+    assert len(c["aliases"]) == len({knowledge.key(a) for a in c["aliases"]}), "без дублей"
+
+
+def test_поисковые_фразы_несуществующего_сигнала_пусты():
+    assert knowledge.search_terms("нет такого") == {"en": [], "ru": []}
+    assert knowledge.search_terms(None) == {"en": [], "ru": []}
+
+
+def test_источник_методологов_идёт_в_подтверждения_только_если_ссылка_открывается():
+    сигнал = {"sources": [
+        {"title": "SiliconANGLE: Multiverse raises $570M",
+         "url": "https://siliconangle.com/2026/07/28/ai-model-compression-startup/", "year": 2026},
+        {"title": "Мёртвая ссылка", "url": "https://example.org/dead", "year": 2025},
+        {"title": "Без адреса", "url": "", "year": 2025},
+    ]}
+    проверено: list[str] = []
+
+    def check(url: str) -> bool:
+        проверено.append(url)
+        return "dead" not in url
+
+    docs = knowledge.reference_docs(сигнал, check=check)
+
+    assert проверено == ["https://siliconangle.com/2026/07/28/ai-model-compression-startup/",
+                         "https://example.org/dead"]
+    assert [d.title for d in docs] == ["SiliconANGLE: Multiverse raises $570M"]
+    d = docs[0]
+    assert d.published == "2026-07-28" and d.source_name == "siliconangle.com"
+    assert d.source_type == "новость" and d.trust_level == 2 and d.language == "en"
+    assert d.extra["reference"] == "источник разметки методологов" and d.extra["reference_checked"]
+
+
+@pytest.mark.parametrize("url,kind,trust", [
+    ("https://arxiv.org/abs/2501.01234", "препринт", 1),
+    ("https://www.prnewswire.com/news-releases/x.html", "блог/пресс-релиз", 3),
+    ("https://github.com/acme/tool", "код", 3),
+    ("https://www.cnews.ru/news/top/2026-05-01_x", "новость", 2),
+    ("https://unknown-startup.io/post", "новость", 3),
+    ("https://blog.acme.io/post", "блог/пресс-релиз", 3),
+])
+def test_тип_и_доверие_источника_методологов_по_домену(url, kind, trust):
+    assert knowledge._classify_reference(url, "заголовок") == (kind, trust)
+
+
+def test_язык_источника_методологов_по_домену_и_заголовку():
+    assert knowledge._language("https://habr.com/ru/x", "Ончейн скоринг") == "ru"
+    assert knowledge._language("https://www.rbc.ru/x", "RBC") == "ru"
+    assert knowledge._language("https://techcrunch.com/x", "Startup raises") == "en"
+
+
+def test_проверка_ссылки_не_роняет_поиск(monkeypatch):
+    def взрыв(url):
+        raise RuntimeError("сеть упала")
+    docs = knowledge.reference_docs({"sources": [{"title": "t", "url": "https://a.b/c", "year": 2026}]},
+                                    check=взрыв)
+    assert docs == []
+
+
+def test_широкий_поиск_ходит_по_фразам_прессы_компаниям_и_русским_фразам():
+    """Обычный кандидат: название и два синонима; сигнал базы знаний — до пяти фраз,
+    четырёх компаний и русские фразы в русские источники."""
+    from ws.sources.base import NEWS, SourceDoc
+
+    class Источник:
+        def __init__(self):
+            self.queries: list[str] = []
+
+        def search(self, term, limit=20):
+            self.queries.append(term)
+            return [SourceDoc(title=f"{term} launches", url=f"https://x/{term}", published="2026-01-01",
+                              source_name="Издание", source_type=NEWS, language="en", trust_level=2)]
+
+    обычные = {k: Источник() for k in ("gnews", "news", "yandex", "techcrunch", "openalex")}
+    stage2.search_evidence(обычные, "tokenized mmf", 4,
+                           aliases=["tokenized money market", "tokenized mmf shares", "tokenized fund"],
+                           companies=["Acme", "Beta", "Gamma"], ru_terms=["токенизированные паи"])
+    assert обычные["gnews"].queries == ["tokenized mmf", "tokenized money market", "tokenized mmf shares",
+                                        "Acme", "Beta"]
+    assert обычные["yandex"].queries == ["tokenized mmf", "tokenized money market", "tokenized mmf shares",
+                                         "Acme", "Beta"], "русские фразы — только в широком режиме"
+    assert обычные["openalex"].queries == ["tokenized mmf"]
+
+    широкие = {k: Источник() for k in ("gnews", "news", "yandex", "techcrunch", "openalex")}
+    stage2.search_evidence(широкие, "tokenized mmf", 4,
+                           aliases=["tokenized money market", "tokenized mmf shares", "tokenized fund",
+                                    "tokenized cash", "tokenized treasuries"],
+                           companies=["Acme", "Beta", "Gamma", "Delta", "Epsilon"],
+                           ru_terms=["токенизированные паи", "токенизированные фонды", "лишняя"], wide=True)
+    assert широкие["gnews"].queries == ["tokenized mmf", "tokenized money market", "tokenized mmf shares",
+                                        "tokenized fund", "tokenized cash", "tokenized treasuries",
+                                        "Acme", "Beta", "Gamma", "Delta"]
+    assert "токенизированные паи" in широкие["yandex"].queries
+    assert "токенизированные фонды" in широкие["news"].queries and "лишняя" not in широкие["news"].queries
+    assert широкие["techcrunch"].queries[:3] == ["tokenized mmf", "tokenized money market", "Acme"], \
+        "дорогим источникам — название и одна фраза"
+    assert широкие["openalex"].queries == ["tokenized mmf"]
+
+
+def test_ключ_кэша_широкого_поиска_отличается_от_обычного(monkeypatch):
+    кэш = ПамятныйКэш()
+    monkeypatch.setattr(stage2, "EVIDENCE_CACHE", кэш)
+    monkeypatch.setattr(stage2, "search_evidence", lambda *a, **k: [])
+    stage2.evidence_for({}, "x term", [], aliases=["a", "b", "c"], companies=["A"])
+    stage2.evidence_for({}, "x term", [], aliases=["a", "b", "c"], companies=["A"], wide=True)
+    assert len(кэш.data) == 2
+
+
+def test_источники_методологов_первоисточники_в_прогоне(monkeypatch):
+    """Проверенная ссылка разметки стоит первой в документах позиции и помечена."""
+    from ws.sources.base import NEWS, SourceDoc
+
+    def живая_ссылка(signal, limit=3, check=None):
+        return [SourceDoc(title=f"источник методологов о {signal.get('id')}",
+                          url=f"https://ref.example/{signal.get('id')}", published="2026-06-01",
+                          source_name="siliconangle.com", source_type=NEWS, language="en", trust_level=2,
+                          extra={"reference": "источник разметки методологов"})]
+    monkeypatch.setattr(knowledge, "reference_docs", живая_ссылка)
+
+    res, _, сигналы = прогон_с_базой(monkeypatch, подтверждённые=3, свой_кандидат=None)
+
+    из_базы = [r for r in res["trends"] if r.get("knowledge_base")]
+    assert из_базы
+    for r in из_базы:
+        первый = r["documents"][0]
+        assert первый["extra"].get("reference") == "источник разметки методологов"
+        assert первый["url"] == f"https://ref.example/{r['knowledge_base']['id']}"

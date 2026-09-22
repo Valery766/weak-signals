@@ -241,6 +241,10 @@ NEWSY = ("gnews", "news", "techcrunch", "yandex", "yc")
 # лишним подтверждениях. Синонимы при этом никуда не делись — их получают все
 # бесплатные источники, которые и дают три четверти подтверждений.
 EVIDENCE_NAME_ONLY = ("openalex", "arxiv")
+# Кому в широком режиме (`search_evidence(wide=True)`, сигналы базы знаний) достаются
+# все формулировки прессы: быстрые и дешёвые новостные индексы. TechCrunch с его
+# общим шагом 0,35 с и патенты EPO получают название и одну фразу.
+WIDE_FULL = ("gnews", "news", "yandex")
 
 # --- бюджеты времени -------------------------------------------------------
 # Ответ жюри обязан быть ограничен сверху. Два потолка, оба мягкие: по их
@@ -2345,16 +2349,29 @@ def _source_key(doc: SourceDoc) -> str:
 
 def search_evidence(sources: dict, name: str, limit: int = 4,
                     aliases: list[str] | None = None,
-                    companies: list[str] | None = None) -> list[SourceDoc]:
+                    companies: list[str] | None = None,
+                    ru_terms: list[str] | None = None,
+                    wide: bool = False) -> list[SourceDoc]:
     """Прямой поиск подтверждений по названию, синонимам и компаниям.
 
     Ищем не только по названию, но и по синонимам и по компаниям из документов —
     так делает аналитик: новость о раунде стартапа подтверждает технологию,
     даже если в заголовке её название не звучит.
+
+    `wide` — широкий поиск для сигналов базы знаний методологов (`ws.knowledge`):
+    у них синонимы — это заранее выписанные формулировки прессы («tokenized
+    money market funds» для термина «tokenized mmf»), а компании названы
+    методологами, и обрезать их до двух — значит искать вслепую. Широкий режим
+    даёт новостным источникам до пяти фраз и до четырёх компаний; научным
+    индексам, патентам и отчётам — по-прежнему название и одна фраза: их
+    обращения дороги, а формулировки прессы им не помогают. `ru_terms` —
+    русские фразы для русскоязычных источников (`HARVEST_RU`).
     """
     # Пустой или односложный запрос вернул бы просто «самое свежее» из источника.
-    terms = [q.strip() for q in [name] + (aliases or [])[:2] if len(q.strip()) >= 4]
-    firms = [q.strip() for q in (companies or [])[:2] if len(q.strip()) >= 4]
+    n_terms, n_firms = (6, 4) if wide else (3, 2)
+    terms = [q.strip() for q in [name] + (aliases or [])[:n_terms - 1] if len(q.strip()) >= 4]
+    firms = [q.strip() for q in (companies or [])[:n_firms] if len(q.strip()) >= 4]
+    russian = [q.strip() for q in (ru_terms or [])[:2] if len(q.strip()) >= 4] if wide else []
 
     def one(job):
         key, q, is_firm = job
@@ -2368,8 +2385,15 @@ def search_evidence(sources: dict, name: str, limit: int = 4,
     # и статьях «Ramp» или «Scoop» — это пандус и совок, а не финтех.
     # Научные индексы получают одно только название (см. EVIDENCE_NAME_ONLY):
     # их обращения платные, а синонимы дают меньше десятой доли подтверждений.
-    jobs = [(k, q, False) for k in EVIDENCE if k in sources
-            for q in dict.fromkeys(terms[:1] if k in EVIDENCE_NAME_ONLY else terms)]
+    def terms_for(k: str) -> list[str]:
+        if k in EVIDENCE_NAME_ONLY:
+            return terms[:1]
+        if wide and k not in WIDE_FULL:
+            return terms[:2]
+        return terms
+
+    jobs = [(k, q, False) for k in EVIDENCE if k in sources for q in dict.fromkeys(terms_for(k))]
+    jobs += [(k, q, False) for k in HARVEST_RU if k in sources for q in dict.fromkeys(russian)]
     jobs += [(k, q, True) for k in NEWSY if k in sources for q in dict.fromkeys(firms)]
     seen: set[str] = set()
     found: list[SourceDoc] = []
@@ -2392,7 +2416,8 @@ def search_evidence(sources: dict, name: str, limit: int = 4,
 def evidence_for(sources: dict, name: str, base: list[SourceDoc], limit: int = 4,
                  aliases: list[str] | None = None, companies: list[str] | None = None,
                  use_cache: bool = True, progress=None,
-                 search: bool = True) -> list[SourceDoc]:
+                 search: bool = True, ru_terms: list[str] | None = None,
+                 wide: bool = False) -> list[SourceDoc]:
     """Документы-подтверждения кандидата: из общей выборки плюс прямой поиск.
 
     Результат прямого поиска кэшируется на сутки по ключу «название +
@@ -2413,8 +2438,13 @@ def evidence_for(sources: dict, name: str, base: list[SourceDoc], limit: int = 4
     это время выглядел зависшим. Тишины на шаге, который может занять больше
     десяти минут, быть не должно.
     """
-    key = json.dumps([name, sorted((aliases or [])[:2]), sorted((companies or [])[:2]), limit],
-                     ensure_ascii=False)
+    key_parts: list = [name, sorted((aliases or [])[:2]), sorted((companies or [])[:2]), limit]
+    if wide:
+        # Широкий поиск ходит по большему числу фраз — это другой ответ, и в кэше
+        # он лежит под своим ключом, не подменяя результат обычного поиска.
+        key_parts.append({"wide": sorted((aliases or [])[:5]), "firms": sorted((companies or [])[:4]),
+                          "ru": sorted((ru_terms or [])[:2])})
+    key = json.dumps(key_parts, ensure_ascii=False)
     found: list[SourceDoc] | None = None
     from_cache = False
     if use_cache:
@@ -2428,7 +2458,8 @@ def evidence_for(sources: dict, name: str, base: list[SourceDoc], limit: int = 4
     if found is None and not search:
         found = []
     if found is None:
-        found = search_evidence(sources, name, limit, aliases, companies)
+        found = search_evidence(sources, name, limit, aliases, companies,
+                                ru_terms=ru_terms, wide=wide)
         if use_cache:
             EVIDENCE_CACHE.set(key, [d.to_dict() for d in found])
     if progress:
@@ -4798,9 +4829,18 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
         живой = time.time() < deadline
         if not живой:
             no_evidence.append(c["name_en"])
+        kb_pass = c.get("knowledge_base")
+        if kb_pass and живой:
+            # Сигнал базы знаний: источники разметки методологов проверяются
+            # сейчас и, если открываются, идут первоисточниками (`ws.knowledge`);
+            # поиск — широкий, по формулировкам прессы и всем названным компаниям.
+            refs = knowledge.reference_docs(kb_pass)
+            known = {d.url for d in base}
+            base = base + [d for d in refs if d.url not in known]
         return c["name_en"], evidence_for(sources, c["name_en"], base,
                                           aliases=c.get("aliases"), companies=c.get("companies"),
-                                          progress=ev_say, search=живой)
+                                          progress=ev_say, search=живой,
+                                          ru_terms=c.get("aliases_ru"), wide=bool(kb_pass))
 
     # Признаки и подтверждения — независимые сетевые задачи; считаем их
     # одновременно, а не друг за другом.

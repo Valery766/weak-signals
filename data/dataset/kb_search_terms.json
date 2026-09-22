@@ -1,0 +1,1201 @@
+{
+ "pos-001": {
+  "en": [
+   "quantum inspired compression",
+   "edge llm optimization",
+   "quantum inspired ml",
+   "model compression edge"
+  ],
+  "ru": [
+   "квантовое сжатие моделей",
+   "оптимизация llm для edge"
+  ]
+ },
+ "pos-002": {
+  "en": [
+   "ai agent identity",
+   "agent access control",
+   "ai agent permissions",
+   "agent security framework"
+  ],
+  "ru": [
+   "управление доступом агентов",
+   "идентификация ии агентов"
+  ]
+ },
+ "pos-003": {
+  "en": [
+   "ai red teaming",
+   "continuous ai testing",
+   "ai security assessment",
+   "llm vulnerability scanning"
+  ],
+  "ru": [
+   "тестирование безопасности ии",
+   "ред-тиминг нейросетей"
+  ]
+ },
+ "pos-004": {
+  "en": [
+   "mcp server security",
+   "tool poisoning defense",
+   "mcp security scanners",
+   "agent security auditing"
+  ],
+  "ru": [
+   "безопасность MCP-серверов",
+   "защита от tool poisoning"
+  ]
+ },
+ "pos-005": {
+  "en": [
+   "generative design ai",
+   "physics informed neural",
+   "cad native ai",
+   "manufacturability optimization"
+  ],
+  "ru": [
+   "генеративное проектирование",
+   "искусственный интеллект в cad"
+  ]
+ },
+ "pos-006": {
+  "en": [
+   "autonomous procurement agents",
+   "ai supply chain agents",
+   "autonomous purchasing bots",
+   "self driving procurement"
+  ],
+  "ru": [
+   "автономные закупочные агенты",
+   "цифровые снабженцы на базе ИИ"
+  ]
+ },
+ "pos-007": {
+  "en": [
+   "predictive cooling agents",
+   "ai thermal management",
+   "proactive data center cooling",
+   "agent based thermal control"
+  ],
+  "ru": [
+   "проактивное охлаждение ЦОД",
+   "упреждающее управление теплом"
+  ]
+ },
+ "pos-008": {
+  "en": [
+   "neuromorphic computing",
+   "brain inspired chips",
+   "neuromorphic processors",
+   "spiking neural networks"
+  ],
+  "ru": [
+   "нейроморфные процессоры",
+   "чипы для нейросетей"
+  ]
+ },
+ "pos-009": {
+  "en": [
+   "optical circuit switching",
+   "optical circuit switch",
+   "optical circuit switches"
+  ],
+  "ru": [
+   "оптическая коммутация каналов",
+   "оптические коммутаторы"
+  ]
+ },
+ "pos-010": {
+  "en": [
+   "kv cache offloading",
+   "llm memory tiering",
+   "context storage optimization",
+   "gpu cache management"
+  ],
+  "ru": [
+   "кэширование контекста LLM",
+   "оптимизация памяти для ИИ"
+  ]
+ },
+ "pos-011": {
+  "en": [
+   "robot skill marketplace",
+   "robot motion store",
+   "robot software hub",
+   "robot app ecosystem"
+  ],
+  "ru": [
+   "магазин навыков роботов",
+   "маркетплейс движений"
+  ]
+ },
+ "pos-012": {
+  "en": [
+   "affordable quadruped robots",
+   "low cost legged inspection",
+   "budget quadruped platforms",
+   "industrial legged robots"
+  ],
+  "ru": [
+   "доступные квадропеды",
+   "инспекционные роботы на ногах"
+  ]
+ },
+ "pos-013": {
+  "en": [
+   "physical ai safety",
+   "robot safety standards",
+   "ai hardware certification",
+   "physical ai regulation"
+  ],
+  "ru": [
+   "безопасность физического ии",
+   "сертификация робототехники"
+  ]
+ },
+ "pos-014": {
+  "en": [
+   "robot teleoperation data",
+   "teleoperation data service",
+   "robot training data collection",
+   "remote robot operation data"
+  ],
+  "ru": [
+   "телеоперация для роботов",
+   "данные телеуправления"
+  ]
+ },
+ "pos-015": {
+  "en": [
+   "nfc anchor onboarding",
+   "two step liveness check",
+   "deepfake resistant identity",
+   "inject attack prevention"
+  ],
+  "ru": [
+   "защита от дипфейков",
+   "антивзлом онбординга"
+  ]
+ },
+ "pos-016": {
+  "en": [
+   "tiny npu mcu",
+   "edge ai mcu",
+   "low power npu",
+   "iot neural core"
+  ],
+  "ru": [
+   "нейросеть в микроконтроллере",
+   "ai на батарейке"
+  ]
+ },
+ "pos-017": {
+  "en": [
+   "event based cameras",
+   "hybrid vision sensors",
+   "neuromorphic vision",
+   "event camera adoption"
+  ],
+  "ru": [
+   "событийные камеры",
+   "гибридные сенсоры зрения"
+  ]
+ },
+ "pos-018": {
+  "en": [
+   "satellite edge computing",
+   "space based inference",
+   "orbital edge nodes",
+   "satellite edge ai"
+  ],
+  "ru": [
+   "спутниковый edge-компьютинг",
+   "инференс на орбите"
+  ]
+ },
+ "pos-019": {
+  "en": [
+   "federated learning",
+   "federated ml",
+   "federated analytics",
+   "privacy preserving ml"
+  ],
+  "ru": [
+   "федеративное обучение",
+   "федеративный машинный"
+  ]
+ },
+ "pos-020": {
+  "en": [
+   "llm firewall",
+   "ai runtime gateway",
+   "llm security gateway",
+   "network llm protection"
+  ],
+  "ru": [
+   "защита llm",
+   "шлюз ai runtime"
+  ]
+ },
+ "pos-021": {
+  "en": [
+   "self-healing prompt defense",
+   "adaptive prompt injection protection",
+   "resilient agentic security",
+   "dynamic prompt guardrails"
+  ],
+  "ru": [
+   "самовосстанавливающаяся защита от промпт-инжекций",
+   "адаптивная безопасность LLM-агентов"
+  ]
+ },
+ "pos-022": {
+  "en": [
+   "ai governance automation",
+   "ai compliance as code",
+   "eu ai act automation",
+   "ai grc automation"
+  ],
+  "ru": [
+   "автоматизация ai compliance",
+   "ai governance as code"
+  ]
+ },
+ "pos-023": {
+  "en": [
+   "private synthetic data",
+   "differential privacy data",
+   "privacy preserving synthetic",
+   "secure ai training data"
+  ],
+  "ru": [
+   "дифференциально-приватные данные",
+   "синтетические данные для ии"
+  ]
+ },
+ "pos-024": {
+  "en": [
+   "trusted execution inference",
+   "remote attested inference",
+   "confidential model serving",
+   "signed inference receipts"
+  ],
+  "ru": [
+   "конфиденциальный инференс",
+   "инференс в доверенной среде"
+  ]
+ },
+ "pos-025": {
+  "en": [
+   "text watermarking",
+   "llm text watermark",
+   "ai text detection",
+   "synthetic text marking"
+  ],
+  "ru": [
+   "водяные знаки текста",
+   "маркировка llm"
+  ]
+ },
+ "pos-026": {
+  "en": [
+   "industrial robot learning",
+   "factory data robotics",
+   "live factory models",
+   "robotics foundation models"
+  ],
+  "ru": [
+   "обучение роботов на заводе",
+   "промышленные роботы на данных"
+  ]
+ },
+ "pos-027": {
+  "en": [
+   "prompted vision models",
+   "language guided inspection",
+   "zero shot quality control",
+   "natural language machine vision"
+  ],
+  "ru": [
+   "визуальные модели с промптами",
+   "контроль качества без разметки"
+  ]
+ },
+ "pos-028": {
+  "en": [
+   "mining robot",
+   "ore detection ai",
+   "autonomous geology",
+   "smart mining sensor"
+  ],
+  "ru": [
+   "робот геолог",
+   "поиск руды ии"
+  ]
+ },
+ "pos-029": {
+  "en": [
+   "autonomous industrial agents",
+   "ai driven ot automation",
+   "agentic ai in manufacturing",
+   "self managing industrial systems"
+  ],
+  "ru": [
+   "автономные агенты в промышленности",
+   "искусственный интеллект в управлении"
+  ]
+ },
+ "pos-030": {
+  "en": [
+   "neural vision welding",
+   "autonomous welding ai",
+   "robotic welding neural net",
+   "smart welding automation"
+  ],
+  "ru": [
+   "нейросетевая сварка",
+   "автономная сварка робота"
+  ]
+ },
+ "pos-031": {
+  "en": [
+   "ai virtual power plant",
+   "automated bess trading",
+   "multi market energy trading",
+   "drl for virtual power plants"
+  ],
+  "ru": [
+   "автоматизированная торговля BESS",
+   "ИИ для виртуальных электростанций"
+  ]
+ },
+ "pos-032": {
+  "en": [
+   "wafer scale compute",
+   "3d stacked memory",
+   "monolithic wafer chip",
+   "large scale integration"
+  ],
+  "ru": [
+   "кремниевые пластины",
+   "трехмерная память"
+  ]
+ },
+ "pos-033": {
+  "en": [
+   "ai compiler technology",
+   "inference optimization tools",
+   "model compilation engines",
+   "automated ai optimization"
+  ],
+  "ru": [
+   "компиляторы для нейросетей",
+   "оптимизация инференса ИИ"
+  ]
+ },
+ "pos-034": {
+  "en": [
+   "nuclear data center power",
+   "smr for ai infrastructure",
+   "modular nuclear reactors",
+   "ai dedicated nuclear energy"
+  ],
+  "ru": [
+   "ядерные реакторы для дата-центров",
+   "малые реакторы для ИИ"
+  ]
+ },
+ "pos-035": {
+  "en": [
+   "air gapped ai",
+   "offline ai infrastructure",
+   "sovereign ai platforms",
+   "disconnected cloud ai"
+  ],
+  "ru": [
+   "суверенные ии облака",
+   "офлайн ии инфраструктура"
+  ]
+ },
+ "pos-036": {
+  "en": [
+   "dexterous robotic hands",
+   "standalone robot grippers",
+   "high dof grippers",
+   "robotic hand components"
+  ],
+  "ru": [
+   "роботизированные кисти",
+   "многозвенные захватные устройства"
+  ]
+ },
+ "pos-037": {
+  "en": [
+   "swarm robotics",
+   "robotic swarm",
+   "swarm bots",
+   "multi robot systems"
+  ],
+  "ru": [
+   "роевые роботы",
+   "роевая робототехника"
+  ]
+ },
+ "pos-038": {
+  "en": [
+   "vla inference chip",
+   "robot edge silicon",
+   "on robot ai accelerator",
+   "vla model hardware"
+  ],
+  "ru": [
+   "чип для VLA",
+   "инференс на борту"
+  ]
+ },
+ "pos-039": {
+  "en": [
+   "voice ai agents",
+   "ai voice collection",
+   "conversational debt ai",
+   "automated voice agents"
+  ],
+  "ru": [
+   "голосовые ии агенты",
+   "ии для взыскания долгов"
+  ]
+ },
+ "pos-040": {
+  "en": [
+   "ai native core",
+   "agent banking systems",
+   "ai core banking",
+   "intelligent banking core"
+  ],
+  "ru": [
+   "искусственный интеллект в ядрах",
+   "агенты в банковских системах"
+  ]
+ },
+ "pos-041": {
+  "en": [
+   "onchain credit scoring",
+   "on-chain credit ratings",
+   "undercollateralized lending",
+   "decentralized credit scoring"
+  ],
+  "ru": [
+   "ончейн скоринг",
+   "необеспеченное кредитование"
+  ]
+ },
+ "pos-042": {
+  "en": [
+   "local currency stablecoins",
+   "non usd stablecoins",
+   "on chain fx corridors",
+   "emerging market stablecoins"
+  ],
+  "ru": [
+   "стейблкоины локальных валют",
+   "ончейн валютные коридоры"
+  ]
+ },
+ "pos-043": {
+  "en": [
+   "federated anti-fraud",
+   "collaborative fraud detection",
+   "privacy-preserving aml",
+   "federated financial crime"
+  ],
+  "ru": [
+   "федеративный антифрод",
+   "совместное обнаружение мошенничества"
+  ]
+ },
+ "pos-044": {
+  "en": [
+   "analog ciu",
+   "in memory computing",
+   "neuromorphic edge",
+   "analog ai accelerators"
+  ],
+  "ru": [
+   "вычисления в памяти",
+   "аналоговые нейроморфные"
+  ]
+ },
+ "pos-045": {
+  "en": [
+   "neuromorphic edge chips",
+   "risc-v neuromorphic ip",
+   "eda neuromorphic integration",
+   "neuromorphic hardware design"
+  ],
+  "ru": [
+   "нейроморфные процессоры edge",
+   "eda нейроморфные чипы"
+  ]
+ },
+ "pos-046": {
+  "en": [
+   "edge ai management",
+   "iot fleet orchestration",
+   "edge mlops platform",
+   "distributed ai control"
+  ],
+  "ru": [
+   "управление edge ai",
+   "оркестрация edge устройств"
+  ]
+ },
+ "pos-047": {
+  "en": [
+   "optical inference chips",
+   "photonic ai accelerators",
+   "light based computing",
+   "optical neural networks"
+  ],
+  "ru": [
+   "оптические нейросети",
+   "фотонные чипы"
+  ]
+ },
+ "pos-048": {
+  "en": [
+   "model unlearning",
+   "machine unlearning",
+   "data removal",
+   "privacy compliance"
+  ],
+  "ru": [
+   "машинное забвение",
+   "удаление из модели"
+  ]
+ },
+ "pos-049": {
+  "en": [
+   "interpretability safeguards",
+   "mechanistic interpretability",
+   "model interpretability",
+   "ai interpretability"
+  ],
+  "ru": [
+   "интерпретируемость моделей",
+   "механистическая интерпретируемость"
+  ]
+ },
+ "pos-050": {
+  "en": [
+   "signed agent traffic",
+   "bot authentication protocol",
+   "cryptographic bot verification",
+   "agent identity signing"
+  ],
+  "ru": [
+   "криптографическая проверка ботов",
+   "подпись агентского трафика"
+  ]
+ },
+ "pos-051": {
+  "en": [
+   "model signing",
+   "ai sbom",
+   "model provenance",
+   "model supply chain"
+  ],
+  "ru": [
+   "подпись моделей",
+   "провенанс моделей"
+  ]
+ },
+ "pos-052": {
+  "en": [
+   "chain of thought monitoring",
+   "cot deception detection",
+   "llm scheming detection",
+   "ai reasoning audit"
+  ],
+  "ru": [
+   "мониторинг цепочки рассуждений",
+   "детекция обмана llm"
+  ]
+ },
+ "pos-053": {
+  "en": [
+   "industrial time series foundation models",
+   "factory pretraining corpora",
+   "industrial foundation models",
+   "time series foundation models"
+  ],
+  "ru": [
+   "промышленные временные ряды",
+   "предобучение заводских данных"
+  ]
+ },
+ "pos-054": {
+  "en": [
+   "edge acoustic analytics",
+   "on-device sound analysis",
+   "local vibration monitoring",
+   "industrial audio diagnostics"
+  ],
+  "ru": [
+   "акустика на периферии",
+   "локальная вибродиагностика"
+  ]
+ },
+ "pos-055": {
+  "en": [
+   "semiconductor process control",
+   "ai driven fab control",
+   "smart semiconductor manufacturing",
+   "ai in semiconductor metrology"
+  ],
+  "ru": [
+   "управление процессами в фабе",
+   "искусственный интеллект в производстве"
+  ]
+ },
+ "pos-056": {
+  "en": [
+   "edge inference orchestration",
+   "on device offload",
+   "telecom grid inference",
+   "edge cloud inference"
+  ],
+  "ru": [
+   "оркестрация инференса",
+   "инференс на границе"
+  ]
+ },
+ "pos-057": {
+  "en": [
+   "cxl memory pooling",
+   "lpddr inference",
+   "non hbm memory",
+   "capacity oriented ai"
+  ],
+  "ru": [
+   "инференс на lpddr",
+   "пулы памяти cxl"
+  ]
+ },
+ "pos-058": {
+  "en": [
+   "decentralized inference",
+   "distributed ai networks",
+   "decentralized ai compute",
+   "distributed model inference"
+  ],
+  "ru": [
+   "децентрализованный инференс",
+   "распределенные ai сети"
+  ]
+ },
+ "pos-059": {
+  "en": [
+   "space computing",
+   "orbital servers",
+   "space edge computing",
+   "satellite inference"
+  ],
+  "ru": [
+   "космические серверы",
+   "вычисления на орбите"
+  ]
+ },
+ "pos-060": {
+  "en": [
+   "optical ai chips",
+   "silicon photonics inference",
+   "photonic computing hardware",
+   "light based processors"
+  ],
+  "ru": [
+   "оптические чипы для ии",
+   "фотонные вычисления инференс"
+  ]
+ },
+ "pos-061": {
+  "en": [
+   "swarm underwater robots",
+   "mass produced auvs",
+   "ocean sensor networks",
+   "autonomous subsea swarms"
+  ],
+  "ru": [
+   "роевые подводные аппараты",
+   "массовые автономные аппараты"
+  ]
+ },
+ "pos-062": {
+  "en": [
+   "robot insurance",
+   "telemetry underwriting",
+   "raas uptime sla",
+   "robotic risk scoring"
+  ],
+  "ru": [
+   "страхование роботов",
+   "андеррайтинг телеметрии"
+  ]
+ },
+ "pos-063": {
+  "en": [
+   "touch conditioned vla",
+   "tactile manipulation loop",
+   "touch in loop robotics",
+   "haptic vla models"
+  ],
+  "ru": [
+   "тактильные vla модели",
+   "манипуляция с осязанием"
+  ]
+ },
+ "pos-064": {
+  "en": [
+   "egocentric video data",
+   "human to robot transfer",
+   "first person robot training",
+   "ego view robot learning"
+  ],
+  "ru": [
+   "эгоцентрическое видео для роботов",
+   "обучение роботов по видео человека"
+  ]
+ },
+ "pos-065": {
+  "en": [
+   "programmable money",
+   "conditional currency",
+   "smart money",
+   "restricted funds"
+  ],
+  "ru": [
+   "программируемые деньги",
+   "целевые средства"
+  ]
+ },
+ "pos-066": {
+  "en": [
+   "autonomous compliance agents",
+   "browser-native ai agents",
+   "ai agents for kyc",
+   "autonomous kyc agents"
+  ],
+  "ru": [
+   "автономные ai агенты",
+   "агенты комплаенса"
+  ]
+ },
+ "pos-067": {
+  "en": [
+   "http 402 payments",
+   "machine micropayments",
+   "pay per api call",
+   "streaming payment protocol"
+  ],
+  "ru": [
+   "машинные микроплатежи",
+   "оплата по http 402"
+  ]
+ },
+ "pos-068": {
+  "en": [
+   "zero knowledge kyc",
+   "zk proof identity",
+   "verifiable credentials",
+   "privacy preserving kyc"
+  ],
+  "ru": [
+   "zkproof для kyc",
+   "нулевое разглашение kyc"
+  ]
+ },
+ "pos-069": {
+  "en": [
+   "agent payment protocols",
+   "ai agent payments",
+   "machine to machine payments",
+   "autonomous agent billing"
+  ],
+  "ru": [
+   "платежи ии-агентов",
+   "протоколы авторизации"
+  ]
+ },
+ "pos-070": {
+  "en": [
+   "ai agent liability",
+   "ai agent insurance",
+   "ai liability coverage",
+   "autonomous ai risk"
+  ],
+  "ru": [
+   "страхование ии агентов",
+   "ответственность ии агентов"
+  ]
+ },
+ "pos-071": {
+  "en": [
+   "tokenized money market",
+   "tokenized mmf shares",
+   "tokenized fund collateral",
+   "tokenized cash assets"
+  ],
+  "ru": [
+   "токенизированные паи фондов",
+   "токенизированное денежное обеспечение"
+  ]
+ },
+ "pos-072": {
+  "en": [
+   "local agentic ai",
+   "npu ai workflows",
+   "offline agent systems",
+   "pc edge agents"
+  ],
+  "ru": [
+   "локальные ai агенты",
+   "агенты на npu"
+  ]
+ },
+ "pos-073": {
+  "en": [
+   "on device fine tuning",
+   "smartphone model adaptation",
+   "edge llm personalization",
+   "mobile lora training"
+  ],
+  "ru": [
+   "дообучение нейросети на смартфоне",
+   "персонализация моделей на устройстве"
+  ]
+ },
+ "pos-074": {
+  "en": [
+   "local llm runtime",
+   "on device inference",
+   "edge ai models",
+   "private llm deployment"
+  ],
+  "ru": [
+   "локальный запуск llm",
+   "инференс на устройстве"
+  ]
+ },
+ "pos-075": {
+  "en": [
+   "hybrid inference routing",
+   "device cloud routing",
+   "edge cloud inference",
+   "inference traffic routing"
+  ],
+  "ru": [
+   "маршрутизация инференса",
+   "гибридный инференс"
+  ]
+ },
+ "pos-076": {
+  "en": [
+   "memory poisoning defense",
+   "agent memory poisoning",
+   "rag store poisoning",
+   "memory poisoning mitigation"
+  ],
+  "ru": [
+   "защита от отравления памяти",
+   "атаки на память агентов"
+  ]
+ },
+ "pos-077": {
+  "en": [
+   "llm backdoor detection",
+   "open weight model scan",
+   "backdoor model analysis",
+   "large language model security"
+  ],
+  "ru": [
+   "поиск бэкдоров в llm",
+   "сканирование моделей llm"
+  ]
+ },
+ "pos-078": {
+  "en": [
+   "plc code generation",
+   "structured text llm",
+   "industrial llm agents",
+   "formal verification code"
+  ],
+  "ru": [
+   "генерация кода plc",
+   "llm для автоматизации"
+  ]
+ },
+ "pos-079": {
+  "en": [
+   "p&id generation",
+   "process diagram ai",
+   "dexpi xml creation",
+   "engineering doc automation"
+  ],
+  "ru": [
+   "генерация pid схем",
+   "автоматизация документации"
+  ]
+ },
+ "pos-080": {
+  "en": [
+   "neuromorphic edge chips",
+   "event based edge chips",
+   "always on industrial chips",
+   "low power edge ai"
+  ],
+  "ru": [
+   "нейроморфные edge чипы",
+   "событийные промышленные чипы"
+  ]
+ },
+ "pos-081": {
+  "en": [
+   "reinforcement learning control",
+   "rl on plc",
+   "live rl control",
+   "industrial rl deployment"
+  ],
+  "ru": [
+   "обучение с подкреплением на plc",
+   "управление цехом через rl"
+  ]
+ },
+ "pos-082": {
+  "en": [
+   "cross-site federated learning",
+   "multi-plant federated learning",
+   "enterprise federated learning",
+   "cross-enterprise federated learning"
+  ],
+  "ru": [
+   "федеративное обучение между заводами",
+   "федеративное обучение предприятий"
+  ]
+ },
+ "pos-083": {
+  "en": [
+   "compute in memory",
+   "3d cim architecture",
+   "stacked memory computing",
+   "in memory processing"
+  ],
+  "ru": [
+   "вычисления в памяти",
+   "стековая память с вычислениями"
+  ]
+ },
+ "pos-084": {
+  "en": [
+   "analog ai chips",
+   "in-memory processing",
+   "neuromorphic computing",
+   "analog compute units"
+  ],
+  "ru": [
+   "аналоговые чипы",
+   "вычисления в памяти"
+  ]
+ },
+ "pos-085": {
+  "en": [
+   "microfluidic chip cooling",
+   "silicon microchannel cooling",
+   "in-chip liquid cooling",
+   "embedded microfluidics"
+  ],
+  "ru": [
+   "микрофлюидное охлаждение чипа",
+   "охлаждение через каналы в кремнии"
+  ]
+ },
+ "pos-086": {
+  "en": [
+   "agentic ai silicon",
+   "agent optimized chips",
+   "low latency ai hardware",
+   "kv cache acceleration"
+  ],
+  "ru": [
+   "чипы для агентного ии",
+   "аппаратная оптимизация ии"
+  ]
+ },
+ "pos-087": {
+  "en": [
+   "superconducting ai",
+   "cryogenic processors",
+   "superconducting logic",
+   "low power computing"
+  ],
+  "ru": [
+   "сверхпроводящие процессоры",
+   "криогенные вычисления"
+  ]
+ },
+ "pos-088": {
+  "en": [
+   "zero shot sim to real",
+   "simulation first robotics",
+   "sim to real transfer",
+   "robot learning simulation"
+  ],
+  "ru": [
+   "перенос из симуляции",
+   "обучение роботов в симуляции"
+  ]
+ },
+ "pos-089": {
+  "en": [
+   "soft robotic cells",
+   "embedded physical intelligence",
+   "material-based robotics",
+   "soft robot intelligence"
+  ],
+  "ru": [
+   "мягкие роботизированные клетки",
+   "физический интеллект в материале"
+  ]
+ },
+ "pos-090": {
+  "en": [
+   "clinical microrobots",
+   "in vivo microrobots",
+   "medical nanobots",
+   "swarm microrobots"
+  ],
+  "ru": [
+   "медицинские нанороботы",
+   "микророботы в клинике"
+  ]
+ },
+ "pos-091": {
+  "en": [
+   "ai agent identity",
+   "verifiable ai agents",
+   "agent delegation protocol",
+   "ai agent authentication"
+  ],
+  "ru": [
+   "верификация ai агентов",
+   "идентичность ai агентов"
+  ]
+ },
+ "pos-092": {
+  "en": [
+   "llm trading benchmarks",
+   "llm agent trading tests",
+   "adversarial market benchmarks",
+   "trading agent stress tests"
+  ],
+  "ru": [
+   "бенчмарки llm трейдинга",
+   "стресс-тесты торговых агентов"
+  ]
+ },
+ "pos-093": {
+  "en": [
+   "bank issued tokens",
+   "commercial bank tokens",
+   "bank deposit tokens",
+   "bank backed tokens"
+  ],
+  "ru": [
+   "банковские депозитные токены",
+   "токены коммерческих банков"
+  ]
+ },
+ "pos-094": {
+  "en": [
+   "edge tee attestation",
+   "microcontroller confidential computing",
+   "cortex m remote attestation",
+   "constrained device security"
+  ],
+  "ru": [
+   "защищенные вычисления на edge",
+   "TEE на микроконтроллерах"
+  ]
+ },
+ "pos-095": {
+  "en": [
+   "in sensor computing",
+   "processing in pixel",
+   "computing within pixels",
+   "pixel level inference"
+  ],
+  "ru": [
+   "вычисления в пикселе",
+   "инференс в матрице"
+  ]
+ },
+ "pos-096": {
+  "en": [
+   "flash offload decoding",
+   "speculative weight offload",
+   "on device speculative inference",
+   "flash memory llm offload"
+  ],
+  "ru": [
+   "декодирование с выгрузкой во флеш",
+   "спекулятивный вывод на флеш"
+  ]
+ },
+ "pos-097": {
+  "en": [
+   "living muscle actuators",
+   "biohybrid soft robotics",
+   "tissue driven motors",
+   "bioelectronic muscle interfaces"
+  ],
+  "ru": [
+   "живые мышечные приводы",
+   "биогибридная робототехника"
+  ]
+ },
+ "pos-098": {
+  "en": [
+   "self healing materials",
+   "self healing electronics",
+   "self repairing polymers",
+   "autonomic healing materials"
+  ],
+  "ru": [
+   "самовосстанавливающиеся материалы",
+   "самовосстанавливающаяся электроника"
+  ]
+ },
+ "pos-099": {
+  "en": [
+   "hasele actuators",
+   "electrohydraulic actuators",
+   "soft electrohydraulic",
+   "liquid dielectric muscles"
+  ],
+  "ru": [
+   "электрогидравлические приводы",
+   "мягкие электрогидравлические"
+  ]
+ },
+ "pos-100": {
+  "en": [
+   "post-quantum crypto",
+   "pq migration finance",
+   "quantum safe banking",
+   "crypto agility finance"
+  ],
+  "ru": [
+   "постквантовая защита",
+   "квантово-устойчивая криптография"
+  ]
+ }
+}

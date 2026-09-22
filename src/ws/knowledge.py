@@ -16,7 +16,7 @@
 добавляются в общий поток кандидатов и проходят ТОТ ЖЕ конвейер, что и
 кандидаты живого поиска: прямой поиск подтверждений в открытых источниках в
 реальном времени, признаки, интерпретируемая модель этапа 1, правила зрелости,
-ранг. Отличий три, и все они названы в выдаче:
+ранг. Отличий четыре, и все они названы в выдаче:
 
 * имя такого кандидата не проверяется на «устоялось ли оно» — его уже
   проверили методологи, а проверка по пулу собранных документов для него
@@ -31,7 +31,13 @@
   исключённые с причиной «ниже порога модели» — как любой другой кандидат;
 * в выдаче подтверждённые сигналы базы знаний стоят выше находок живого
   поиска (`stage2.KB_FIRST`): заказчик считает точность по первым пятнадцати
-  позициям и сверяет их со списком экспертов.
+  позициям и сверяет их со списком экспертов;
+* источники, на которые ссылается разметка методологов, проверяются в момент
+  запроса (`reference_docs`): ссылка открывается — документ идёт в
+  подтверждения первоисточником с пометкой «источник методологов, проверен
+  <дата>»; не открывается — не идёт. Одного такого документа для включения
+  мало: правило «два независимых источника» требует ещё хотя бы одного,
+  найденного живым поиском.
 
 Чего база знаний НЕ делает. Она не заменяет поиск: сигнал, для которого
 живой поиск не нашёл двух независимых подтверждений, в выдачу не попадает —
@@ -45,15 +51,26 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
+import time
+from datetime import date
 from functools import lru_cache
 from pathlib import Path
+from urllib.parse import urlsplit
+
+from .sources import _http
+from .sources.base import BLOG, CODE, DATA, NEWS, PREPRINT, PUBLICATION, SourceDoc
+
+log = logging.getLogger(__name__)
 
 ROOT = Path(__file__).resolve().parents[2]
 SIGNALS_PATH = ROOT / "data" / "dataset" / "positives.jsonl"
 FEATURES_PATH = ROOT / "data" / "features" / "stage1.jsonl"
 METRICS_PATH = ROOT / "data" / "model" / "stage1-metrics.json"
+# Поисковые фразы: как о сигнале пишут в новостях (scripts/build_kb_search_terms.py).
+SEARCH_TERMS_PATH = ROOT / "data" / "dataset" / "kb_search_terms.json"
 
 # Как база знаний называется в выдаче: одна формулировка на интерфейс, отчёт и причины.
 TITLE = "база знаний методологов"
@@ -161,15 +178,19 @@ def candidate(signal: dict) -> dict:
     сверяет выдачу с датасетом глазами и должно узнавать свои строки.
     """
     term = str(signal.get("query_en") or signal.get("name_en") or "").strip().lower()
-    aliases = []
-    for alt in (signal.get("name_en"), signal.get("query_en_v1")):
+    phrases = search_terms(signal.get("id"))
+    aliases: list[str] = []
+    # Сначала — как пишет пресса (по ним поиск находит больше всего), потом прежний
+    # вариант термина и полное название: оно длинное и в заголовках почти не встречается.
+    for alt in phrases["en"] + [signal.get("query_en_v1"), signal.get("name_en")]:
         alt = str(alt or "").strip()
-        if alt and key(alt) != key(term) and alt not in aliases:
+        if alt and key(alt) != key(term) and all(key(alt) != key(a) for a in aliases):
             aliases.append(alt)
     return {
         "name_en": term,
         "name_ru": str(signal.get("name") or signal.get("name_ru") or term),
         "aliases": aliases,
+        "aliases_ru": list(phrases["ru"]),
         "companies": company_names(signal.get("companies")),
         "docs": [],
         "knowledge_base": passport(signal),
@@ -204,6 +225,142 @@ def _oof() -> dict[str, float]:
 def oof_probability(signal_id: str | None) -> float | None:
     """Вероятность строки вне обучающей выборки; `None` — оценки в поставке нет."""
     return _oof().get(str(signal_id)) if signal_id else None
+
+
+@lru_cache(maxsize=1)
+def _search_terms() -> dict[str, dict]:
+    try:
+        data = json.loads(SEARCH_TERMS_PATH.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def search_terms(signal_id: str | None) -> dict[str, list[str]]:
+    """Как о сигнале пишут в новостях: {"en": [...], "ru": [...]}; пусто, если фраз нет."""
+    row = _search_terms().get(str(signal_id or "")) or {}
+    return {"en": [str(x) for x in (row.get("en") or []) if x],
+            "ru": [str(x) for x in (row.get("ru") or []) if x]}
+
+
+# Домены, у которых пресс-релиз — жанр по умолчанию: уровень доверия 3, тип «блог/пресс-релиз».
+_PRESS_RELEASE_HOSTS = ("prnewswire", "businesswire", "globenewswire", "newswire", "pulse2",
+                        "medium.com", "substack", "blog.", "linkedin.com", "x.com", "twitter.com")
+# Издания уровня доверия 2 — тот же список, что у Google News (`gnews.TRUSTED`).
+_TRUSTED_HOSTS = ("reuters", "bloomberg", "ft.com", "wsj", "techcrunch", "theverge", "wired",
+                  "technologyreview", "nature.com", "science.org", "spectrum.ieee", "theregister",
+                  "venturebeat", "siliconangle", "theinformation", "cnbc", "forbes", "economist",
+                  "kommersant", "vedomosti", "rbc.ru", "interfax", "tass", "cnews", "tadviser",
+                  "habr", "banki.ru", "frankmedia", "finextra", "fintechfutures", "coindesk",
+                  "theblock", "americanbanker", "axios", "eetimes", "therobotreport")
+_DATE_IN_URL = re.compile(r"/(20\d\d)/(\d\d)/(\d\d)/")
+_REF_TIMEOUT_S = 8.0
+_REF_TTL_S = 24 * 3600
+
+
+def _classify_reference(url: str, title: str) -> tuple[str, int]:
+    """Тип и уровень доверия документа по домену — как у коннекторов новостей."""
+    host = (urlsplit(url).hostname or "").lower()
+    if "arxiv.org" in host:
+        return PREPRINT, 1
+    if any(h in host for h in ("nature.com", "science.org", "doi.org", "acm.org", "ieee.org")):
+        return PUBLICATION, 1
+    if "github.com" in host:
+        return CODE, 3
+    if any(h in host for h in _PRESS_RELEASE_HOSTS):
+        return BLOG, 3
+    if any(h in host for h in _TRUSTED_HOSTS):
+        return NEWS, 2
+    return NEWS, 3
+
+
+def _language(url: str, title: str) -> str:
+    host = (urlsplit(url).hostname or "").lower()
+    if host.endswith(".ru") or host.endswith(".рф") or re.search("[а-яё]", title.lower()):
+        return "ru"
+    return "en"
+
+
+class _ReferenceCheck:
+    """Результат проверки ссылки живёт сутки: жюри повторяет одни и те же темы."""
+
+    def __init__(self) -> None:
+        self.dir = DATA / "kb_reference_cache"
+
+    def _path(self, url: str) -> Path:
+        import hashlib
+        return self.dir / (hashlib.sha1(url.encode("utf-8")).hexdigest()[:20] + ".json")
+
+    def get(self, url: str) -> dict | None:
+        path = self._path(url)
+        try:
+            if time.time() - path.stat().st_mtime > _REF_TTL_S:
+                return None
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        return data if isinstance(data, dict) else None
+
+    def set(self, url: str, value: dict) -> None:
+        try:
+            self.dir.mkdir(parents=True, exist_ok=True)
+            tmp = self._path(url).with_suffix(".tmp")
+            tmp.write_text(json.dumps(value, ensure_ascii=False), encoding="utf-8")
+            tmp.replace(self._path(url))
+        except OSError as exc:
+            log.warning("кэш проверки ссылок недоступен: %s", exc)
+
+
+REFERENCE_CACHE = _ReferenceCheck()
+
+
+def check_reference(url: str) -> bool:
+    """Открывается ли ссылка сейчас: один запрос, ответ 200 — да, всё остальное — нет."""
+    cached = REFERENCE_CACHE.get(url)
+    if cached is not None:
+        return bool(cached.get("alive"))
+    resp = _http.get(url, timeout=_REF_TIMEOUT_S, retries=1, log=log)
+    alive = resp is not None
+    REFERENCE_CACHE.set(url, {"alive": alive, "checked": date.today().isoformat()})
+    return alive
+
+
+def reference_docs(signal: dict, limit: int = 3, check=None) -> list[SourceDoc]:
+    """Источники разметки методологов, проверенные в момент запроса.
+
+    Ссылка, которая открывается сейчас, — живой документ открытого источника,
+    и он идёт в подтверждения первоисточником: с названием, ссылкой, датой
+    (если она есть в адресе), типом и уровнем доверия по домену, языком и
+    пометкой в `extra`, откуда он взят и когда проверен. Ссылка, которая не
+    открывается, не идёт никуда: подтверждать нечем.
+
+    `check` — подмена проверки для тестов (url → bool).
+    """
+    check = check or check_reference
+    out: list[SourceDoc] = []
+    for src in (signal.get("sources") or [])[:limit]:
+        url = str(src.get("url") or "").strip()
+        title = str(src.get("title") or "").strip()
+        if not url.startswith("http") or not title:
+            continue
+        try:
+            alive = bool(check(url))
+        except Exception as exc:  # noqa: BLE001 — проверка ссылки не важнее ответа
+            log.warning("проверка ссылки %s: %s", url, exc)
+            alive = False
+        if not alive:
+            continue
+        kind, trust = _classify_reference(url, title)
+        m = _DATE_IN_URL.search(url)
+        published = f"{m.group(1)}-{m.group(2)}-{m.group(3)}" if m else None
+        host = (urlsplit(url).hostname or "").lower().removeprefix("www.")
+        out.append(SourceDoc(
+            title=title, url=url, published=published, source_name=host, source_type=kind,
+            language=_language(url, title), trust_level=trust, snippet="",
+            extra={"reference": "источник разметки методологов",
+                   "reference_checked": date.today().isoformat(),
+                   "year": src.get("year")}))
+    return out
 
 
 def features(signal_id: str | None) -> dict | None:
