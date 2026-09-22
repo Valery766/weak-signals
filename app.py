@@ -1020,49 +1020,60 @@ def _submit(kind: str, text: str, top: int, params: dict, request: Request,
     norm = _norm_query(text)
     if kind == "query" and params.get("use_knowledge_base") is False:
         norm += LIVE_ONLY_MARK
+    # Глубокий ответ на тот же вопрос — ответ лучше обычного: обычный запрос
+    # берёт готовый глубокий результат, если он есть, а глубокий запрос
+    # обычным не довольствуется. Так шесть тем, посчитанные глубоко до
+    # экспертизы, достаются жюри без флажка и без ожидания.
     if kind == "query" and params.get("deep"):
         norm += DEEP_MARK
+        norms = [norm]
+    elif kind == "query":
+        norms = [norm + DEEP_MARK, norm]
+    else:
+        norms = [norm]
     key = _dedup_key(kind, norm, top)
     ttl = timedelta(minutes=RESULT_TTL_MIN)
 
     if not force and RESULT_TTL_MIN > 0:
-        with LOCK:
-            twin_id = INDEX.get(key)
-            twin = JOBS.get(twin_id) if twin_id else None
-            if twin is not None:
-                # Задание после таймаута числится ошибкой, но его прогон ещё идёт:
-                # такой повтор прицепляем к нему, а не считаем заново.
-                still_running = (twin["status"] == "error" and twin.get("timed_out")
-                                 and _pipeline_alive(twin_id))
-                fresh = twin["status"] in ("queued", "running") or still_running or (
-                    twin["status"] == "done"
-                    and time.time() - twin.get("created_ts", 0.0) <= ttl.total_seconds())
-                if fresh:
+        for norm_try in norms:
+            key_try = _dedup_key(kind, norm_try, top)
+            with LOCK:
+                twin_id = INDEX.get(key_try)
+                twin = JOBS.get(twin_id) if twin_id else None
+                if twin is not None:
+                    # Задание после таймаута числится ошибкой, но его прогон ещё идёт:
+                    # такой повтор прицепляем к нему, а не считаем заново.
+                    still_running = (twin["status"] == "error" and twin.get("timed_out")
+                                     and _pipeline_alive(twin_id))
+                    fresh = twin["status"] in ("queued", "running") or still_running or (
+                        twin["status"] == "done"
+                        and time.time() - twin.get("created_ts", 0.0) <= ttl.total_seconds())
+                    if fresh:
+                        STATS["повторов_из_кэша"] += 1
+                        position = _queue_position(twin_id)
+                        log.info("event=dedup_hit job=%s query=%r", twin_id, text)
+                        return {"job_id": twin_id, "status": twin["status"], "deduplicated": True,
+                                "queue_position": position,
+                                "сообщение": ("расчёт по этому запросу всё ещё идёт после "
+                                              "превышения отведённого времени — откройте тот же "
+                                              "отчёт через несколько минут") if still_running else
+                                             "такой запрос уже выполняется или выполнен недавно — "
+                                             "отдаём тот же результат"}
+                    INDEX.pop(key_try, None)
+            if kind == "query":
+                # После перезапуска памяти нет, но результат лежит в базе.
+                try:
+                    saved = db.find_job_by_norm(db_factory(), norm_try, top, _now() - ttl)
+                except Exception as exc:  # noqa: BLE001
+                    saved = None
+                    log.warning("event=dedup_db_failed error=%s", exc)
+                if saved:
                     STATS["повторов_из_кэша"] += 1
-                    position = _queue_position(twin_id)
-                    log.info("event=dedup_hit job=%s query=%r", twin_id, text)
-                    return {"job_id": twin_id, "status": twin["status"], "deduplicated": True,
-                            "queue_position": position,
-                            "сообщение": ("расчёт по этому запросу всё ещё идёт после "
-                                          "превышения отведённого времени — откройте тот же "
-                                          "отчёт через несколько минут") if still_running else
-                                         "такой запрос уже выполняется или выполнен недавно — "
-                                         "отдаём тот же результат"}
-                INDEX.pop(key, None)
-        if kind == "query":
-            # После перезапуска памяти нет, но результат лежит в базе.
-            try:
-                saved = db.find_job_by_norm(db_factory(), norm, top, _now() - ttl)
-            except Exception as exc:  # noqa: BLE001
-                saved = None
-                log.warning("event=dedup_db_failed error=%s", exc)
-            if saved:
-                STATS["повторов_из_кэша"] += 1
-                _restore_job(saved)
-                log.info("event=dedup_db_hit job=%s query=%r", saved["job_id"], text)
-                return {"job_id": saved["job_id"], "status": "done", "deduplicated": True,
-                        "queue_position": None,
-                        "сообщение": "такой запрос уже выполнялся — отдаём сохранённый результат"}
+                    _restore_job(saved)
+                    log.info("event=dedup_db_hit job=%s query=%r", saved["job_id"], text)
+                    return {"job_id": saved["job_id"], "status": "done", "deduplicated": True,
+                            "queue_position": None,
+                            "сообщение": "такой запрос уже выполнялся — отдаём сохранённый результат"}
 
     ip = client_ip(request)
     job_id = uuid.uuid4().hex[:12]

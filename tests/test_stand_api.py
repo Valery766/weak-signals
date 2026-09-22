@@ -70,8 +70,9 @@ def api(monkeypatch):
     _stop_workers(appmod)
 
 
-def submit(appmod, text: str, ip: str = "203.0.113.5", force: bool = False, top: int = 15):
-    return appmod.query(appmod.QueryRequest(text=text, top=top, force=force), FakeRequest(ip))
+def submit(appmod, text: str, ip: str = "203.0.113.5", force: bool = False, top: int = 15,
+           deep: bool = False):
+    return appmod.query(appmod.QueryRequest(text=text, top=top, force=force, deep=deep), FakeRequest(ip))
 
 
 def wait_done(appmod, job_id: str, limit: float = 10.0) -> dict:
@@ -132,6 +133,20 @@ def test_повтор_запроса_отдаёт_то_же_задание(api):
     # Готовый результат тоже переиспользуется, пока не истёк WS_RESULT_TTL_MIN.
     third = submit(api, "перспективные технологии в робототехнике")
     assert third["job_id"] == first["job_id"] and third["deduplicated"]
+
+
+def test_глубокий_результат_отдаётся_обычному_запросу_но_не_наоборот(api):
+    """Глубокий ответ на тот же вопрос — ответ лучше обычного: обычный запрос
+    берёт готовый глубокий, а глубокий запрос обычным не довольствуется."""
+    deep = submit(api, "перспективные решения в финтехе", deep=True)
+    wait_done(api, deep["job_id"])
+    plain = submit(api, "перспективные решения в финтехе")
+    assert plain["job_id"] == deep["job_id"] and plain["deduplicated"]
+    # Обратное: обычный результат не подменяет глубокий запрос.
+    usual = submit(api, "технологии периферийных вычислений")
+    wait_done(api, usual["job_id"])
+    deeper = submit(api, "технологии периферийных вычислений", deep=True)
+    assert deeper["job_id"] != usual["job_id"] and not deeper["deduplicated"]
 
 
 def test_force_считает_заново(api):
