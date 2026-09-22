@@ -613,3 +613,30 @@ def test_без_бюджета_события_не_дублируются(tmp_pa
     docs = src.events("fintech", 0, terms=["payment rails", "payment fraud"])
 
     assert [d.url for d in docs] == ["https://x.test/one"]
+
+
+def test_выключенная_площадка_не_считается_отказавшей_на_каждом_термине(tmp_path, monkeypatch):
+    """Площадка в паузе после отказов — не новый отказ в реестре состояния.
+
+    На стенде 22.09.2026 три молчащие редакции давали «отказов 72–84 из 306»:
+    каждая выключенная площадка засчитывалась отказавшей на каждом термине,
+    и жюри читало жёлтое предупреждение при любом запросе.
+    """
+    monkeypatch.setattr(venture_press, "SITE_FAILS", 1)
+    src = источник(tmp_path, {
+        ПЛОЩАДКИ[0]["api"]: None,
+        ПЛОЩАДКИ[1]["api"]: [пост(2, "2026-09-09", "Co-packaged optics again")]})
+    src.search("первая фраза", 10)
+    assert src.sites[0].off
+    было = src.health.failures
+    src.search("вторая фраза", 10)
+    src.search("третья фраза", 10)
+    assert src.health.failures == было, "выключенная площадка не добавляет отказов"
+
+
+def test_у_площадки_свои_пауза_и_таймаут():
+    src = venture_press.VenturePress(sites=(
+        {"api": "https://a.example/wp-json/wp/v2/posts", "name": "A", "trust": 2, "gap": 1.0, "timeout": 35.0},
+        {"api": "https://b.example/wp-json/wp/v2/posts", "name": "B", "trust": 3}))
+    assert src.sites[0].gap == 1.0 and src.sites[0].timeout == 35.0
+    assert src.sites[1].gap == venture_press.GAP_S and src.sites[1].timeout is None

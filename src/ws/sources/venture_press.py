@@ -75,14 +75,14 @@ log = logging.getLogger("ws.sources.press")
 # `docs/SOURCES.md`.
 SITES: tuple[dict, ...] = (
     # --- венчур и корпоративные ИТ вообще: все шесть областей ---------------
+    # SiliconANGLE отвечает 429 при паузе 0,35 с между обращениями (стенд 22.09.2026),
+    # хотя документов даёт больше всех: пауза для него — секунда.
     {"api": "https://siliconangle.com/wp-json/wp/v2/posts",
-     "name": "SiliconANGLE", "trust": 2},
+     "name": "SiliconANGLE", "trust": 2, "gap": 1.0},
     {"api": "https://pulse2.com/wp-json/wp/v2/posts",
      "name": "Pulse 2.0", "trust": 3},
     {"api": "https://techstartups.com/wp-json/wp/v2/posts",
      "name": "Tech Startups", "trust": 3},
-    {"api": "https://siliconcanals.com/wp-json/wp/v2/posts",
-     "name": "Silicon Canals", "trust": 3},
     # --- искусственный интеллект: инфраструктура и промышленные внедрения ---
     {"api": "https://theaiinsider.tech/wp-json/wp/v2/posts",
      "name": "The AI Insider", "trust": 3},
@@ -96,8 +96,10 @@ SITES: tuple[dict, ...] = (
     {"api": "https://www.rcrwireless.com/wp-json/wp/v2/posts",
      "name": "RCR Wireless News", "trust": 2},
     # --- финансовые технологии и платежи -----------------------------------
+    # Поиск PYMNTS отвечает 9–20 с: при общем таймауте площадка отказывала
+    # девять раз подряд и молчала, не дав ни одного документа. Ждём её дольше.
     {"api": "https://www.pymnts.com/wp-json/wp/v2/posts",
-     "name": "PYMNTS", "trust": 2},
+     "name": "PYMNTS", "trust": 2, "timeout": 35.0},
     {"api": "https://thefintechtimes.com/wp-json/wp/v2/posts",
      "name": "The Fintech Times", "trust": 3},
     # Цифровые активы и ончейн-финансы — отдельный профиль редакции, а не
@@ -382,10 +384,13 @@ def _strip_html(text: str) -> str:
 class _Site:
     """Одна площадка: свой кэш, своя пауза, свой счётчик состояния."""
 
-    def __init__(self, api: str, name: str, trust: int, ttl_hours: float):
+    def __init__(self, api: str, name: str, trust: int, ttl_hours: float,
+                 gap: float = GAP_S, timeout: float | None = None):
         self.api = api
         self.name = name
         self.trust = trust
+        self.gap = gap                # пауза между обращениями к этой площадке
+        self.timeout = timeout        # None — общий таймаут сетевого слоя
         self.cache = DiskCache("press", ttl_hours)
         self._sem = threading.Semaphore(PER_SITE_WORKERS)
         self._lock = threading.Lock()
@@ -424,7 +429,8 @@ class _Site:
         площадку, если она отказывает подряд.
         """
         try:
-            resp = client().get(self.api, params=params)
+            resp = (client().get(self.api, params=params, timeout=self.timeout)
+                    if self.timeout else client().get(self.api, params=params))
         except Exception as exc:  # noqa: BLE001 — сеть: любой отказ терпим
             log.warning("%s: %s", self.name, type(exc).__name__)
             return None
@@ -455,7 +461,7 @@ class _Site:
             params |= {"orderby": "date", "order": "desc"}
         with self._sem:
             with self._lock:
-                gap = GAP_S - (time.monotonic() - self._last)
+                gap = self.gap - (time.monotonic() - self._last)
                 if gap > 0:
                     time.sleep(gap)
                 self._last = time.monotonic()
@@ -534,7 +540,8 @@ class VenturePress:
     trust_level = 2
 
     def __init__(self, ttl_hours: float = 24 * 7, sites: tuple[dict, ...] = SITES):
-        self.sites = [_Site(s["api"], s["name"], int(s.get("trust", 3)), ttl_hours)
+        self.sites = [_Site(s["api"], s["name"], int(s.get("trust", 3)), ttl_hours,
+                            gap=float(s.get("gap", GAP_S)), timeout=s.get("timeout"))
                       for s in sites]
         self.health = health.tracker("press", self.name)
 
@@ -551,6 +558,11 @@ class VenturePress:
         per_page = min(max(limit * OVERSAMPLE, 10), MAX_PER_PAGE)
 
         def one(site: _Site) -> list[SourceDoc]:
+            if site.off:
+                # Площадка выключена после отказов: в сеть не идём и второй
+                # раз отказом не считаем — иначе одна молчащая редакция
+                # давала «отказ» на каждом термине (72–84 из 306 на стенде 22.09).
+                return []
             items = site.fetch(t, per_page)
             if items is None:
                 self.health.fail(f"{site.name} не ответил")
@@ -644,7 +656,7 @@ class VenturePress:
             # выполняем: событийный обход — дополнение, и задерживать из-за
             # него ответ жюри нельзя. Кэш при этом уже прогрет теми, что
             # успели, поэтому следующий такой же запрос будет полным.
-            if time.monotonic() > deadline:
+            if time.monotonic() > deadline or site.off:
                 return главный, []
             items = site.fetch(q, EVENT_PER_PAGE, by_date=главный)
             if items is None:
