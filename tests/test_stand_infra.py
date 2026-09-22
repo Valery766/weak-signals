@@ -550,7 +550,7 @@ class _StandStub:
             data={"status": "ok", "версия": self.версия, "llm": {"заглушка": False},
                   "настройки": настройки})
 
-    def submit(self, text, ip=None, top=15, force=False, openalex_max=None):
+    def submit(self, text, ip=None, top=15, force=False, openalex_max=None, deep=False):
         self.submitted.append((text, openalex_max))
         raise AssertionError("прогрев не должен был дойти до запроса")
 

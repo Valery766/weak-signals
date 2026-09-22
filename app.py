@@ -506,7 +506,8 @@ def _run_pipeline(job_id: str) -> None:
                 result = stage2.run_query(text, llm, rt["sources"], rt["extractor"], rt["model"],
                                           top=int(params.get("top", 15)), progress=progress,
                                           model_info=rt["query_model_info"],
-                                          knowledge_base=params.get("use_knowledge_base"))
+                                          knowledge_base=params.get("use_knowledge_base"),
+                                          deep=bool(params.get("deep")))
                 _attach_spend(result, ledger)
                 if isinstance(result, dict) and isinstance(result.get("stats"), dict):
                     result["stats"]["счётчики_изолированы"] = bool(isolated)
@@ -994,11 +995,16 @@ class QueryRequest(BaseModel):
     # По умолчанию включён (или как задано `WS_KNOWLEDGE_BASE`); `false` —
     # только живой поиск: так проверяется, что находит сервис сам по себе.
     use_knowledge_base: bool | None = None
+    # Глубокий поиск: тот же конвейер с бюджетами побольше, до 20 минут
+    # (`stage2.DEEP_*`). Результат хранится отдельно от обычного: в ключе
+    # дедупликации стоит своя отметка.
+    deep: bool = False
 
 
 # Пометка режима в ключе дедупликации: результат «только живой поиск» и
 # результат с базой знаний — разные ответы на один и тот же текст запроса.
 LIVE_ONLY_MARK = " ⟨только живой поиск⟩"
+DEEP_MARK = " ⟨глубокий поиск⟩"      # отметка глубокого поиска в ключе дедупликации
 
 
 def _submit(kind: str, text: str, top: int, params: dict, request: Request,
@@ -1014,6 +1020,8 @@ def _submit(kind: str, text: str, top: int, params: dict, request: Request,
     norm = _norm_query(text)
     if kind == "query" and params.get("use_knowledge_base") is False:
         norm += LIVE_ONLY_MARK
+    if kind == "query" and params.get("deep"):
+        norm += DEEP_MARK
     key = _dedup_key(kind, norm, top)
     ttl = timedelta(minutes=RESULT_TTL_MIN)
 
@@ -1134,6 +1142,8 @@ def query(req: QueryRequest, request: Request) -> dict:
         params["openalex_max"] = int(req.openalex_max)
     if req.use_knowledge_base is not None:
         params["use_knowledge_base"] = bool(req.use_knowledge_base)
+    if req.deep:
+        params["deep"] = True
     return _submit("query", req.text, top, params, request, force=bool(req.force))
 
 

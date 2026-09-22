@@ -68,13 +68,14 @@ class Run:
     сами источники (у каждого своя цена вызова и свой смысл окна).
     """
 
-    __slots__ = ("name", "started", "_lock", "_spent", "_opened", "_reserved")
+    __slots__ = ("name", "started", "_lock", "_spent", "_opened", "_reserved", "depth")
 
     def __init__(self, name: str = "") -> None:
         self.name = name
         self.started = time.monotonic()
         self._lock = threading.Lock()
         self._spent: dict[str, int] = {}
+        self.depth = 1.0                # множитель бюджетов прогона (глубокий поиск)
         # Какие бюджеты этот прогон уже открывал: по ним видно, что пришёл
         # СЛЕДУЮЩИЙ запрос того же потока (см. `reset`).
         self._opened: set[str] = set()
@@ -285,6 +286,20 @@ def reserve(key: str, cost: int) -> None:
     if run is not None:
         with run._lock:
             run._reserved[key] = max(int(cost), 0)
+
+
+def set_depth(value: float) -> None:
+    """Глубина ЭТОГО прогона: во сколько раз больше документов, кандидатов и
+    времени ему положено. Без прогона ничего не делает."""
+    run = _CURRENT.get()
+    if run is not None:
+        run.depth = max(float(value), 1.0)
+
+
+def depth() -> float:
+    """Множитель бюджетов текущего прогона; 1.0 без прогона и в обычном режиме."""
+    run = _CURRENT.get()
+    return run.depth if run is not None else 1.0
 
 
 def reserved(key: str) -> int:

@@ -268,6 +268,16 @@ GNEWS_BUDGET_KEY = "gnews"
 # `CARD_BUDGET_S` — бюджет шага карточек, отдельный: шаг стоит после общего
 # дедлайна и обязан отработать даже тогда, когда общий бюджет уже исчерпан.
 PIPELINE_BUDGET_S = float(os.getenv("WS_PIPELINE_BUDGET_S") or 900)
+# Глубокий поиск — тот же конвейер с бюджетами побольше: организаторы назвали
+# приемлемым временем ответа «до 20 минут» (сессия вопросов и ответов
+# 16.09.2026), а обычный режим держит 4–9 минут. Множитель `DEEP_DEPTH`
+# поднимает потолок пула документов и бюджет кандидатов (`runctx.depth`),
+# научные индексы получают весь широкий список фраз, дедлайн конвейера —
+# `DEEP_PIPELINE_S` (карточки сверх него укладываются в предел задания стенда,
+# `WS_QUERY_TIMEOUT_S` = 1200). Включается полем запроса `deep`.
+DEEP_DEPTH = float(os.getenv("WS_DEEP_DEPTH") or 2.0)
+DEEP_PIPELINE_S = float(os.getenv("WS_DEEP_PIPELINE_S") or 1080)
+DEEP_HARVEST_S = float(os.getenv("WS_DEEP_HARVEST_S") or 600)
 CARD_BUDGET_S = float(os.getenv("WS_CARD_BUDGET_S") or 120)
 CARD_WORKERS = int(os.getenv("WS_CARD_WORKERS") or 6)
 # Признаки считаются пачками, а не одним списком: между пачками проверяется
@@ -2202,7 +2212,7 @@ def limit_pool(pairs: list[tuple[str, SourceDoc]],
     Порядок на выходе прежний (источник → ссылка → название): выдача обязана
     быть воспроизводимой, а кэш ответов LLM без стабильного порядка бесполезен.
     """
-    budget = limit or HARVEST_DOCS_MAX
+    budget = limit or int(round(HARVEST_DOCS_MAX * runctx.depth()))
     if budget <= 0 or len(pairs) <= budget:
         return list(pairs)
     queues: dict[str, list[tuple[str, SourceDoc]]] = {}
@@ -2315,6 +2325,8 @@ def harvest(sources: dict, terms: list[str], min_year: int, progress=None,
 
     def queries(key: str) -> list[str]:
         cap = HARVEST_TERM_LIMIT.get(key)
+        if key in ("openalex", "arxiv") and runctx.depth() > 1.0:
+            cap = None                  # глубокий поиск: науке — весь широкий список
         base = wide if not cap else wide[:cap]
         if key == "yandex":
             # Платный веб-поиск получает обе формулировки главных фраз:
@@ -3332,7 +3344,8 @@ def candidate_budget(n_docs: int) -> int:
     достались бы шуму, на большом их нехватка режет сигналы по сотым долям
     приоритета.
     """
-    low, high = MAX_CANDIDATES, max(MAX_CANDIDATES, MAX_CANDIDATES_WIDE)
+    scale = runctx.depth()             # глубокий поиск: бюджет вдвое больше
+    low, high = int(round(MAX_CANDIDATES * scale)), int(round(max(MAX_CANDIDATES, MAX_CANDIDATES_WIDE) * scale))
     if n_docs <= CAND_POOL_BASE or CAND_POOL_WIDE <= CAND_POOL_BASE:
         return low
     if n_docs >= CAND_POOL_WIDE:
@@ -4848,8 +4861,10 @@ def features_within(extractor: FeatureExtractor, names: list[str], progress,
 def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
               model: Stage1Model, top: int = 15, end_year: int | None = None,
               progress=None, model_info: dict | None = None,
-              knowledge_base: bool | None = None) -> dict:
+              knowledge_base: bool | None = None, deep: bool = False) -> dict:
     """Главная функция этапа 2. Возвращает словарь для API и интерфейса.
+
+    `deep` — глубокий поиск: те же шаги с бюджетами `DEEP_*` (см. выше).
 
     model — классификатор кандидатов (для этапа 2 — data/model/stage2.joblib,
     обученный на коротких канонических английских терминах). model_info —
@@ -4864,7 +4879,8 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
     # карточки пишутся по тому, что есть, а в ответе стоит честная отметка.
     # Так ответ жюри ограничен сверху и остаётся ответом, а не «ошибкой по
     # таймауту» от стенда (`WS_QUERY_TIMEOUT_S`).
-    deadline = t0 + PIPELINE_BUDGET_S if PIPELINE_BUDGET_S > 0 else float("inf")
+    pipeline_s = DEEP_PIPELINE_S if deep else PIPELINE_BUDGET_S
+    deadline = t0 + pipeline_s if pipeline_s > 0 else float("inf")
 
     # Отметка отмены шага карточек могла остаться от прошлого прогона этого же
     # объекта (офлайновые замеры гоняют один `LLM` по нескольким запросам):
@@ -4884,6 +4900,11 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
     sources_window = health.Window()
     say("Разбираю запрос")
     q = llm.parse_query(text)
+    # Прогон (`runctx.Run`) начинается внутри разбора запроса — глубина
+    # ставится сразу после него и действует на сбор, кандидатов и подтверждения.
+    runctx.set_depth(DEEP_DEPTH if deep else 1.0)
+    if deep:
+        say(f"Глубокий поиск: бюджеты ×{DEEP_DEPTH:g}, до {int(DEEP_PIPELINE_S // 60)} минут")
     timings["разбор запроса"] = round(time.time() - t0, 1)
     terms = [q.get("topic_en", "")] + list(q.get("terms_en", []))
     terms = [t for t in dict.fromkeys(t for t in terms if t)]
@@ -4899,7 +4920,8 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
     # начинал действовать только с шага признаков, а сбор — это четыре с
     # лишним сотни заданий на восемь потоков и ни одной проверки времени:
     # один зависший источник уводил ответ жюри за таймаут стенда.
-    harvest_deadline = min(deadline, time.time() + HARVEST_BUDGET_S) if HARVEST_BUDGET_S > 0 else deadline
+    harvest_s = DEEP_HARVEST_S if deep else HARVEST_BUDGET_S
+    harvest_deadline = min(deadline, time.time() + harvest_s) if harvest_s > 0 else deadline
     docs = harvest(sources, terms, end_year - 1, say, topic=q.get("topic_en") or "",
                    terms_ru=list(q.get("terms_ru_wide") or []) or None,
                    terms_wide=list(q.get("terms_wide") or []),
@@ -5227,7 +5249,7 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
         names = [c["name_en"] for c in cands]
         if skipped:
             say(f"Признаки не посчитаны у {len(skipped)} кандидатов: истёк общий бюджет "
-                f"времени запроса ({int(PIPELINE_BUDGET_S)} с) — они названы в исключённых")
+                f"времени запроса ({int(pipeline_s)} с) — они названы в исключённых")
 
     # Проверка названия идёт по ВСЕМУ пулу собранных документов, а не по восьми
     # подтверждениям кандидата: вопрос «устоявшееся ли это имя» решается
@@ -5591,6 +5613,10 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
         # Второй канал кандидатов: сколько сигналов базы знаний относится к
         # запросу, сколько из них подтвердил живой поиск и где они стоят.
         "knowledge_base": kb_stats,
+        # Режим поиска: жюри и отчёт должны видеть, что прогон глубокий —
+        # бюджеты у него другие, и сравнивать его с обычным напрямую нельзя.
+        "режим": "глубокий поиск" if deep else "обычный",
+        "глубокий_поиск": bool(deep),
     }
     # Провалы шага извлечения. Документ, не дошедший до извлечения, — это
     # потенциально не найденный сигнал, и терять его молча нельзя: рекурсия
@@ -5614,7 +5640,7 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
     if no_card:
         limits["карточек не написано"] = no_card
     if limits:
-        limits["бюджет_конвейера_с"] = int(PIPELINE_BUDGET_S)
+        limits["бюджет_конвейера_с"] = int(pipeline_s)
         limits["бюджет_карточек_с"] = int(CARD_BUDGET_S)
         limits["пояснение"] = ("ответ ограничен по времени: часть шагов не выполнена, "
                                "всё невыполненное названо поимённо")

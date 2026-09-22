@@ -645,3 +645,43 @@ def test_в_прогоне_с_базой_знаний_её_сигналы_под
     assert порядок[0] in имена_базы
     позиция = порядок.index("agentic checkout flows")
     assert позиция >= len(имена_базы) - 3, "находка живого поиска ждёт сигналы базы знаний"
+
+
+# --------------------------------------------------------------------------
+# 4. Глубокий поиск: тот же конвейер с бюджетами побольше
+# --------------------------------------------------------------------------
+
+
+def test_глубина_прогона_живёт_в_контексте_и_равна_единице_без_прогона():
+    from ws.sources import runctx
+    runctx.reset_all()
+    assert runctx.depth() == 1.0
+    runctx.set_depth(2.0)                       # без прогона — ничего
+    assert runctx.depth() == 1.0
+    runctx.begin("тест")
+    runctx.set_depth(2.0)
+    assert runctx.depth() == 2.0
+    assert stage2.candidate_budget(5000) == 2 * stage2.MAX_CANDIDATES_WIDE
+    runctx.set_depth(0.5)                       # ниже единицы не бывает
+    assert runctx.depth() == 1.0
+    runctx.reset_all()
+
+
+def test_глубокий_поиск_отмечен_в_ответе_и_не_меняет_обычный_режим(monkeypatch):
+    обычный, _, _ = прогон_с_базой(monkeypatch, подтверждённые=2, knowledge_base=False)
+    assert обычный["stats"]["режим"] == "обычный" and обычный["stats"]["глубокий_поиск"] is False
+    monkeypatch.setattr(stage2, "EVIDENCE_CACHE", ПамятныйКэш())
+    сигналы = [knowledge.candidate(s) for s in knowledge.relevant("Финтех")]
+    docs = [документ(f"agentic checkout flows launches in production, round {i}", i + 1) for i in range(2)]
+
+    class ЛЛМПоиска(ЛЛМ):
+        def extract_technologies(self, topic, docs_, **kw):
+            return [{**кандидат("agentic checkout flows"), "docs": [0, 1]}]
+
+    лог: list[str] = []
+    res = stage2.run_query("перспективные решения в финтехе", ЛЛМПоиска([], карточка=ХОРОШАЯ_КАРТОЧКА),
+                           {"news": Лента(docs)}, Экстрактор(), Модель(), top=15,
+                           progress=лог.append, knowledge_base=False, deep=True)
+    assert res["stats"]["режим"] == "глубокий поиск" and res["stats"]["глубокий_поиск"] is True
+    assert any("Глубокий поиск" in s for s in лог)
+    assert [r["name_en"] for r in res["trends"]] == ["agentic checkout flows"]

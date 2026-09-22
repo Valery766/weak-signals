@@ -97,7 +97,8 @@ class Stand:
                      seconds=time.time() - t0, text=raw)
 
     def submit(self, text: str, ip: str | None = None, top: int = 15,
-               force: bool = False, openalex_max: int | None = None) -> Reply:
+               force: bool = False, openalex_max: int | None = None,
+               deep: bool = False) -> Reply:
         """Поставить запрос в очередь стенда.
 
         `openalex_max` — потолок кредитов OpenAlex на этот прогон. Сервис его
@@ -108,6 +109,8 @@ class Stand:
         body: dict = {"text": text, "top": top, "force": force}
         if openalex_max is not None:
             body["openalex_max"] = int(openalex_max)
+        if deep:
+            body["deep"] = True           # глубокий поиск (stage2.DEEP_*)
         return self.request("POST", "/api/query", body, ip)
 
     def job(self, job_id: str, ip: str | None = None) -> Reply:

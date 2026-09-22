@@ -703,7 +703,7 @@ class StandStub:
             "задания": {"в_очереди": 0, "в_работе": 0, "лимит_очереди": 20},
             "настройки": {"воркеров": 2, "таймаут_с": 600}})
 
-    def submit(self, text, ip=None, top=15, force=False, openalex_max=None):
+    def submit(self, text, ip=None, top=15, force=False, openalex_max=None, deep=False):
         reply = _load_loadtest().Reply
         self.submitted.append(text)
         self.caps.append(openalex_max)

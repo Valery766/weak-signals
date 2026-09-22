@@ -112,10 +112,10 @@ class Journal:
 
 
 def _attempt(stand: Stand, text: str, wait_s: float, force: bool,
-             openalex_max: int | None = None) -> dict:
+             openalex_max: int | None = None, deep: bool = False) -> dict:
     """Одна попытка прогрева области: поставить задание и дождаться итога."""
     t0 = time.time()
-    reply = stand.submit(text, force=force, openalex_max=openalex_max)
+    reply = stand.submit(text, force=force, openalex_max=openalex_max, deep=deep)
     if reply.status != 200 or not reply.data.get("job_id"):
         return {"запрос": text, "итог": "отказ", "код": reply.status,
                 "сообщение": reply.detail, "секунд": round(time.time() - t0, 1)}
@@ -131,7 +131,8 @@ def _attempt(stand: Stand, text: str, wait_s: float, force: bool,
 
 def warm(stand: Stand, queries: list[str], journal: Journal, wait_s: float = 1500.0,
          force: bool = False, pause_s: float = 5.0, retries: int = 1,
-         retry_pause_s: float = 30.0, openalex_max: int | None = None) -> dict:
+         retry_pause_s: float = 30.0, openalex_max: int | None = None,
+         deep: bool = False) -> dict:
     """Прогнать список запросов по одному. Возвращает сводку по каждой области.
 
     Неудачную область пробуем ещё раз (`retries`). Это не упрямство, а прямое
@@ -159,13 +160,13 @@ def warm(stand: Stand, queries: list[str], journal: Journal, wait_s: float = 150
     rows: list[dict] = []
     started = time.time()
     for i, text in enumerate(queries, 1):
-        row = _attempt(stand, text, wait_s, force, openalex_max)
+        row = _attempt(stand, text, wait_s, force, openalex_max, deep)
         for _ in range(max(0, retries)):
             if row["итог"] == "done":
                 break
             journal.say(report(i, row, tail=f"; повтор через {retry_pause_s:.0f} с"))
             time.sleep(retry_pause_s)
-            retry = _attempt(stand, text, wait_s, force, openalex_max)
+            retry = _attempt(stand, text, wait_s, force, openalex_max, deep)
             retry["попытка"] = 2
             retry["первая_попытка"] = {"итог": row["итог"],
                                        "ошибка": row.get("ошибка") or row.get("сообщение"),
@@ -197,6 +198,8 @@ def main(argv: list[str] | None = None) -> int:
                     help="пауза перед повтором неудачной области, с")
     ap.add_argument("--force", action="store_true",
                     help="считать заново, минуя дедупликацию (дороже: расходует токены)")
+    ap.add_argument("--deep", action="store_true",
+                    help="глубокий поиск: бюджеты ×2, до 20 минут на область (поле запроса deep)")
     ap.add_argument("--openalex-max", type=int, default=None,
                     help="потолок кредитов OpenAlex на каждый прогревочный запрос; "
                          "сервис его только понижает, поднять действующий нельзя")
@@ -272,7 +275,8 @@ def main(argv: list[str] | None = None) -> int:
                 f"версия {health.data.get('версия')}{потолок} ===")
     summary = warm(stand, queries, journal, wait_s=args.wait, force=args.force,
                    pause_s=args.pause, retries=args.retries,
-                   retry_pause_s=args.retry_pause, openalex_max=args.openalex_max)
+                   retry_pause_s=args.retry_pause, openalex_max=args.openalex_max,
+                   deep=args.deep)
     summary["стенд"] = args.base_url
     summary["потолок_openalex"] = args.openalex_max
     summary["версия"] = health.data.get("версия")
