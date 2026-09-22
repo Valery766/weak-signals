@@ -1050,3 +1050,35 @@ def test_select_top_without_a_threshold_keeps_the_old_order():
     top = stage2.select_top(rows, 2, set(), {})
     assert [r["name_en"] for r in top] == ["слабая модель", "первая"]
     assert "below_threshold" not in rows[0]
+
+
+# --- разнообразие ТОП: одно слово не занимает все места ----------------------
+
+def test_select_top_caps_positions_sharing_one_core_word(monkeypatch):
+    """Пятая позиция со словом «agent» уступает место другой технологии.
+
+    Живой замер 22.09.2026 (защита ИИ): восемь позиций из пятнадцати несли
+    слово «agent», а «ai model watermarking» и «synthetic data for privacy»
+    стояли ниже ТОП. Позиция не исключается — уходит в конец очереди и
+    занимает место, только если других технологий не хватило.
+    """
+    monkeypatch.setattr(stage2, "TOP_CLUSTER_CAP", 2)
+    rows = [{"name_en": "agent runtime security", "rank_score": 0.9},
+            {"name_en": "agent identity verification", "rank_score": 0.8},
+            {"name_en": "agent sandboxing tools", "rank_score": 0.7},
+            {"name_en": "model watermarking", "rank_score": 0.6},
+            {"name_en": "synthetic data privacy", "rank_score": 0.5}]
+
+    top = stage2.select_top(rows, top=4, area_words={"ai", "security"}, name_stats={})
+
+    assert [r["name_en"] for r in top] == ["agent runtime security", "agent identity verification",
+                                           "model watermarking", "synthetic data privacy"]
+    assert "со словом «agent»" in rows[2]["rank_penalty"]
+
+
+def test_select_top_lets_a_crowded_word_back_when_nothing_else_is_left(monkeypatch):
+    monkeypatch.setattr(stage2, "TOP_CLUSTER_CAP", 1)
+    rows = [{"name_en": "agent runtime security", "rank_score": 0.9},
+            {"name_en": "agent sandboxing tools", "rank_score": 0.7}]
+    top = stage2.select_top(rows, top=2, area_words={"ai"}, name_stats={})
+    assert [r["name_en"] for r in top] == ["agent runtime security", "agent sandboxing tools"]

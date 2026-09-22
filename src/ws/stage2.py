@@ -328,7 +328,14 @@ CANDIDATE_STRONG = 0.55
 # OpenAlex (меньше пяти центов) и, на прогретом кэше, доли секунды каждый;
 # на холодном их держит общий дедлайн конвейера (`PIPELINE_BUDGET_S`), после
 # которого непосчитанные кандидаты честно называются в исключённых.
-MAX_CANDIDATES_WIDE = int(os.getenv("WS_MAX_CANDIDATES_WIDE", "70"))
+#
+# 22.09.2026, замер живого поиска: при 70 (предел 98) срез снимал 56 из 169
+# кандидатов защиты ИИ, и среди срезанных были «ai model watermarking»,
+# «backdoor detection in fine tuned models», «ai sbom» — сигналы из реестра
+# заказчика, проигравшие по 0,02–0,10 приоритета. Сто (предел 140) закрывает
+# почти весь список кандидатов полного пула; цена — ещё ~330 кредитов OpenAlex
+# и до минуты на холодном кэше.
+MAX_CANDIDATES_WIDE = int(os.getenv("WS_MAX_CANDIDATES_WIDE", "100"))
 CAND_POOL_BASE = int(os.getenv("WS_CAND_POOL_BASE", "300"))
 CAND_POOL_WIDE = int(os.getenv("WS_CAND_POOL_WIDE", "600"))
 # Сколько независимых редакций за документами происхождения делает кандидата
@@ -559,7 +566,14 @@ EVENT_PRIMARY_TRUST = 3
 PRIMARY_KINDS = (PUBLICATION, PREPRINT, PATENT, REPORT)
 PRESS_KINDS = (NEWS, COMPANY, ENCYCLOPEDIA)   # издания: решает уровень доверия
 CODE_PRIMARY_STARS = 200       # ниже — любительский репозиторий
-AGGREGATOR_MIN_PUBS = 3        # независимых изданий, заменяющих первичный документ
+# Независимых изданий, заменяющих первичный документ. ТЗ: пересказы в
+# агрегаторе, блоги и пресс-релизы «должны быть подтверждены независимыми
+# источниками либо сопровождаться отметкой о пониженной доверенности».
+# Два разных издания — уже независимое подтверждение; отметка и понижение
+# ранга у такой позиции остаются (`rank_included`). Было 3 — на замере
+# 22.09.2026 (живой поиск, защита ИИ) это снимало «prompt injection defence»
+# при восьми документах и двух редакциях.
+AGGREGATOR_MIN_PUBS = int(os.getenv("WS_AGGREGATOR_MIN_PUBS") or 2)
 NO_PRIMARY_RANK = 0.6          # отметка о пониженной доверенности в ранге
 # Ленты пресс-релизов: ТЗ называет пресс-релизы прямо, и независимым изданием
 # лента не является — один и тот же релиз расходится по всем сразу.
@@ -843,6 +857,9 @@ RANK_TRACE_SOURCES = ("github", "openalex")
 # два разных сигнала. Прежнее значение 2 сводило их в одно понятие и уводило
 # сигнал с вероятностью 0,99 в конец списка.
 SAME_CONCEPT_EXTRA = 1
+# Сколько позиций ТОП могут нести одно и то же слово ядра, прежде чем
+# следующая такая уступит место другой технологии (`select_top`).
+TOP_CLUSTER_CAP = int(os.getenv("WS_TOP_CLUSTER_CAP") or 4)
 # Сколько слов ядра, общих с уже взятой позицией, делают имя ПЕРЕСКАЗОМ той же
 # технологии другими словами. Правило выше работает по вложенности ядер
 # («swarm robotics» ⊂ «agricultural swarm robotics»), а дубли приходят и без
@@ -2925,7 +2942,10 @@ def exclusion_reason(name: str, pred, feats: dict, docs: list[SourceDoc],
     # Если редакции есть — позиция остаётся, но получает отметку и понижение
     # ранга (`rank_included`, «подтверждено только пересказами в агрегаторе»).
     if not real_primary_docs(name, docs):
-        pubs = independent_publishers(docs)
+        # Абзац отчёта, в котором названия технологии нет, редакцией за
+        # сигналом не считается: он совпал по словам направления, а не по сути.
+        pubs = independent_publishers([d for d in docs
+                                       if not (d.source_type == REPORT and not report_confirms(name, d))])
         if pubs < AGGREGATOR_MIN_PUBS:
             repos = [d for d in docs if d.source_type in (CODE, MODEL)]
             tail = (" — любительский репозиторий первичным документом не считается"
@@ -4511,12 +4531,26 @@ def select_top(included: list[dict], top: int, area_words: set[str],
     refined: set[str] = set()         # родители, у которых уточнение уже взято
     picked: list[dict] = []
     deferred: list[dict] = []
+    cluster: dict[str, int] = {}      # слово ядра → сколько взятых позиций его несут
 
     def подряд(rows: list[dict]) -> None:
         for r in rows:
             if len(picked) >= top:
                 return
             core = set(_core_words(r["name_en"], area_words))
+            # Третье правило — разнообразие: ТОП-15 не должен быть пятнадцатью
+            # оттенками одного слова. На живом замере 22.09.2026 (защита ИИ)
+            # восемь позиций из пятнадцати несли слово «agent», а сигналы про
+            # водяные знаки, синтетические данные и проверку целостности
+            # моделей стояли ниже ТОП. Позиция, чьё слово ядра уже стоит в
+            # `TOP_CLUSTER_CAP` взятых позициях, уходит в конец очереди — не
+            # исключается, а уступает место другой технологии.
+            crowded = next((w for w in sorted(core) if cluster.get(w, 0) >= TOP_CLUSTER_CAP), None)
+            if crowded is not None and not r.get("knowledge_base"):
+                _add_penalty(r, f"в ТОП уже {cluster[crowded]} позиций со словом «{crowded}»: "
+                                "место уступлено другой технологии")
+                deferred.append(r)
+                continue
             parent = причина = None
             if core:
                 # Первое правило — вложенность ядер: «то же понятие, только уже».
@@ -4546,6 +4580,8 @@ def select_top(included: list[dict], top: int, area_words: set[str],
                 r["refines"] = parent  # жюри видит: это уточнение, а не независимый термин
             if core:                   # пустое ядро — надмножество любого, в сравнение не берём
                 chosen.append((core, r["name_en"]))
+                for w in core:
+                    cluster[w] = cluster.get(w, 0) + 1
             picked.append(r)
 
     выше, ниже = included, []

@@ -765,3 +765,22 @@ def test_a_press_release_about_a_round_is_not_primary(doc):
     релиз = doc("Zyphe raises $12M", source_type=BLOG, trust_level=3,
                 source_name="PR Newswire")
     assert stage2.real_primary_docs("ai agent identity", [релиз], ["Zyphe"]) == []
+
+
+def test_two_independent_editions_replace_a_primary_document_with_a_mark(doc, prediction):
+    """ТЗ: пересказы «должны быть подтверждены независимыми источниками либо
+    сопровождаться отметкой о пониженной доверенности». Две разные редакции —
+    независимое подтверждение: позиция остаётся (отметку и понижение ранга
+    ставит `rank_included`), а не снимается как «нет первичного подтверждения».
+    Было три редакции — на живом замере 22.09.2026 это снимало «prompt injection
+    defence» при восьми документах."""
+    name = "prompt injection defence"
+    docs = [doc("Пересказ первый", source_type=NEWS, trust_level=3,
+                source_name="Google News · Первое издание"),
+            doc("Пересказ второй", source_type=NEWS, trust_level=3,
+                source_name="Google News · Второе издание"),
+            doc("Пересказ третий", source_type=NEWS, trust_level=3,
+                source_name="Google News · Первое издание")]
+    reason = stage2.exclusion_reason(name, prediction(0.9), {}, docs)
+    assert not (reason or "").startswith("нет первичного подтверждения")
+    assert stage2.AGGREGATOR_MIN_PUBS == 2
