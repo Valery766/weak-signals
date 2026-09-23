@@ -387,7 +387,9 @@ def _finish_job(job_id: str, status: str, result: dict | None = None,
         job["result"] = result
         job["error"] = None if status == "done" else error
         job["finished_at"] = _now().isoformat()
-        job["seconds"] = round(time.time() - job["created_ts"], 1)
+        # Время расчёта, а не ожидания: до 23.09.2026 считалось от постановки в
+        # очередь, и в архиве «время поиска» показывало очередь (аудит).
+        job["seconds"] = round(time.time() - (job.get("started_ts") or job["created_ts"]), 1)
         if status == "done":
             job["stage"] = "готово"
             job["progress"] = 1.0

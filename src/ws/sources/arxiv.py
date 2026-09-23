@@ -166,16 +166,25 @@ class ArxivSource:
         if not openalex_api.take(openalex_api.call_cost(params), params.get("filter") or "arXiv"):
             return None
         p = openalex_api.credentials(params)
-        r = _http.get(OPENALEX, p, health=self.health, log=log)
+        # Отказ индекса OpenAlex — не отказ arXiv: в реестр состояния arXiv
+        # он не пишется (аудит 23.09.2026: жюри видело ложное «arXiv
+        # недоступен», когда кончался бюджет ключа OpenAlex). Отказ по бюджету
+        # отмечаем как ограничение, а не как поломку.
+        r = _http.get(OPENALEX, p, health=None, log=log)
         if r is not None or "api_key" not in p:
+            if r is None:
+                self.health.limited("индекс OpenAlex не ответил")
             return r
         bare = {k: v for k, v in p.items() if k != "api_key"}
-        r = _http.get(OPENALEX, bare, retries=1, health=self.health, log=log)
+        r = _http.get(OPENALEX, bare, retries=1, health=None, log=log)
         if r is not None:
             openalex_api.note_key_exhausted(
                 "индекс OpenAlex ответил без ключа и отказал с ключом —"
                 " бюджет OPENALEX_API_KEY исчерпан; продолжаю через анонимный пул")
             log.warning("arXiv: %s", openalex_api.key_exhausted())
+            self.health.limited("бюджет ключа OpenAlex исчерпан — через анонимный пул")
+        else:
+            self.health.limited("индекс OpenAlex не ответил")
         return r
 
     def _openalex_years(self, term: str, years: list[int]) -> dict[int, int] | None:
