@@ -14,7 +14,7 @@ from datetime import date
 import pytest
 
 from ws import stage2
-from ws.sources.base import COMPANY, PREPRINT, PUBLICATION, REPORT, SourceDoc
+from ws.sources.base import COMPANY, NEWS, PREPRINT, PUBLICATION, REPORT, SourceDoc
 
 # --------------------------------------------------------------------------
 # 1. Имя кандидата: общее понятие и класс серийных изделий
@@ -980,3 +980,35 @@ def test_rubric_rule_does_not_touch_the_organizers_signals():
     assert len(signals) == 100
     touched = [r["query_en"] for r in signals if stage2.rubric_cores(r["query_en"])]
     assert touched == []
+
+
+def test_stale_confirmations_exclude_a_dormant_technology(doc, prediction):
+    """Все датированные подтверждения старше трёх лет — направление не движется.
+    Проверка «как жюри» 23.09.2026: продукт зрелого вендора стоял в ТОП на
+    страницах 2009 и 2012 годов."""
+    from datetime import date
+    docs = [doc("Обзор продукта", source_type=NEWS, trust_level=2, published="2012-03-01",
+                source_name="RSS · Первое издание"),
+            doc("Ещё обзор", source_type=NEWS, trust_level=2, published="2011-05-01",
+                source_name="RSS · Второе издание"),
+            doc("Статья", source_type=PUBLICATION, trust_level=1, published="2009-01-01",
+                source_name="OpenAlex · Журнал")]
+    reason = stage2.exclusion_reason("vendor gateway product", prediction(0.9), {}, docs,
+                                     today=date(2026, 9, 23))
+    assert reason and reason.startswith("нет свежих подтверждений")
+    docs[0] = doc("Свежий обзор", source_type=NEWS, trust_level=2, published="2026-05-01",
+                  source_name="RSS · Первое издание")
+    assert not (stage2.exclusion_reason("vendor gateway product", prediction(0.9), {}, docs,
+                                        today=date(2026, 9, 23)) or "").startswith("нет свежих")
+
+
+def test_mass_product_by_news_confirmations(doc, prediction):
+    """Давняя статья в Википедии и поток новостей от разных редакций среди
+    подтверждений — сформированный рынок, даже если хранилище лент молчит."""
+    docs = [doc(f"Новость {i}", source_type=NEWS, trust_level=2, published="2026-06-0%d" % (i + 1),
+                source_name=f"RSS · Издание {i}") for i in range(5)]
+    feats = {"wiki_exists_en": 1.0, "wiki_age": 9.0, "news_365d": 0.0}
+    reason = stage2.exclusion_reason("lfp cathode", prediction(0.9), feats, docs)
+    assert reason and reason.startswith("массовый продукт") and "изданиях" in reason
+    feats["wiki_age"] = 2.0          # молодая статья — рынок ещё не сформирован
+    assert not (stage2.exclusion_reason("lfp cathode", prediction(0.9), feats, docs) or "").startswith("массовый")

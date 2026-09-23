@@ -15,6 +15,7 @@ from __future__ import annotations
 import html
 import logging
 import os
+import re
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
@@ -61,6 +62,11 @@ class NewsItem(Base):
     fetched_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now(timezone.utc))
 
 
+
+def _safe_url(url: str) -> str:
+    """Адрес базы без пароля — для журнала (аудит 23.09.2026: пароль PostgreSQL попадал в лог)."""
+    return re.sub(r"://([^:/@]+):[^@]*@", r"://\1:***@", str(url or ""))
+
 def _default_url() -> str:
     DATA.mkdir(parents=True, exist_ok=True)
     return f"sqlite:///{DATA / 'news.db'}"
@@ -100,7 +106,7 @@ class NewsStore:
             Base.metadata.create_all(self.engine)
         except (SQLAlchemyError, ImportError, ModuleNotFoundError) as exc:
             # Например, не установлен драйвер PostgreSQL — не роняем пайплайн.
-            log.warning("БД %s недоступна (%s), откатываемся на SQLite", self.url, exc)
+            log.warning("БД %s недоступна (%s), откатываемся на SQLite", _safe_url(self.url), exc)
             self.url = _default_url()
             self.engine = create_engine(self.url, future=True)
             Base.metadata.create_all(self.engine)

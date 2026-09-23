@@ -668,7 +668,7 @@ def main() -> None:
     out = Path(args.out) if args.out else src.with_suffix(".predictions.csv")
     no_term = 0
     live_source = FEATURES_LIVE_DEGRADED if watch.count else FEATURES_LIVE
-    with out.open("w", newline="") as fh:
+    with out.open("w", newline="", encoding="utf-8-sig") as fh:   # BOM: Excel читает кириллицу
         w = csv.writer(fh)
         w.writerow(["Технология", "Область", "Поисковый термин", "Источник термина", "Источник признаков",
                     "P(слабый сигнал)", "Вердикт", "Стадия (1–4)", "Стадия", "Тренд (1–3)", "Тренд",

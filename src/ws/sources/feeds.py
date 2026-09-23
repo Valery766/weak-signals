@@ -123,8 +123,6 @@ FEEDS: list[dict] = [
      "name": "EE Times", "language": "en", "trust_level": 2, "category": "периферийные вычисления"},
     {"url": "https://sifted.eu/feed",
      "name": "Sifted", "language": "en", "trust_level": 2, "category": "венчур ЕС"},
-    {"url": "https://www.fintechfutures.com/feed/",
-     "name": "FinTech Futures", "language": "en", "trust_level": 2, "category": "финтех"},
     {"url": "https://www.hpcwire.com/feed/",
      "name": "HPCwire", "language": "en", "trust_level": 2, "category": "инфраструктура ИИ"},
     {"url": "https://www.nextplatform.com/feed/",
@@ -135,24 +133,22 @@ FEEDS: list[dict] = [
      "name": "Ведомости", "language": "ru", "trust_level": 2, "category": "деловые новости"},
     {"url": "https://iz.ru/xml/rss/all.xml",
      "name": "Известия", "language": "ru", "trust_level": 2, "category": "новости"},
-    {"url": "https://plusworld.ru/feed/",
-     "name": "PLUSworld", "language": "ru", "trust_level": 2, "category": "платежи РФ"},
     {"url": "https://frankmedia.ru/feed",
      "name": "Frank Media", "language": "ru", "trust_level": 2, "category": "банки РФ"},
-    {"url": "https://www.securitylab.ru/informer/rss.php",
-     "name": "SecurityLab", "language": "ru", "trust_level": 3, "category": "защита ИИ/ИБ"},
     # Хабы Хабра: адрес строится тем же шаблоном, что у уже работающих
     # хабов «artificial_intelligence» и «machine_learning».
     {"url": "https://habr.com/ru/rss/hubs/finance/articles/?fl=ru",
      "name": "Habr: финансы в ИТ", "language": "ru", "trust_level": 3, "category": "финтех"},
-    {"url": "https://habr.com/ru/rss/hubs/robotics/articles/?fl=ru",
-     "name": "Habr: робототехника", "language": "ru", "trust_level": 3, "category": "робототехника"},
 ]
 
 # Ленты, которые проверены и НЕ работают (research/04, §А.2) — чтобы их
 # не пытались вернуть обратно: VentureBeat 429, Forbes.ru — капча,
 # Индикатор — HTML-заглушка, РБК Тренды 403, РИА Наука 404, iot.ru 404.
 BROKEN = {
+    "https://www.fintechfutures.com/feed/": "FinTech Futures: 403 при любом UA (проверка 23.09.2026)",
+    "https://plusworld.ru/feed/": "PLUSworld: 404 (проверка 23.09.2026)",
+    "https://www.securitylab.ru/informer/rss.php": "SecurityLab: 401 — требует авторизацию (проверка 23.09.2026)",
+    "https://habr.com/ru/rss/hubs/robotics/articles/?fl=ru": "Habr: робототехника: 404 — хаба с таким адресом нет (проверка 23.09.2026)",
     "https://venturebeat.com/feed/": "429 при любом UA",
     "https://www.forbes.ru/newrss.xml": "200, но тело — страница Captcha",
     "https://indicator.ru/rss": "200, но HTML-заглушка Auth-controller",

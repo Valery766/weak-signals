@@ -402,6 +402,15 @@ class _Site:
     @property
     def off(self) -> bool:
         """Площадка отказала подряд столько раз, что в сеть к ней не идём."""
+        if self._off_until and time.monotonic() >= self._off_until:
+            # Пауза кончилась — площадке даётся чистый счёт. Раньше
+            # `_fails_total` копился всю жизнь процесса, и после пятого отказа
+            # площадка выключалась от каждого следующего отказа (аудит 23.09.2026).
+            with self._lock:
+                if self._off_until and time.monotonic() >= self._off_until:
+                    self._off_until = 0.0
+                    self._fails = 0
+                    self._fails_total = 0
         return time.monotonic() < self._off_until
 
     def _trip(self, reason: str) -> None:

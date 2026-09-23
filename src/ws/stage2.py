@@ -376,6 +376,16 @@ LOW_CONFIDENCE = 0.31
 # рост за два года не выше +0,5 — см. `exclusion_reason`, п. 4б.
 MATURE_WIKI_AGE = 8.0
 MATURE_WIKI_OA = 7.0
+# «Массовый продукт» по документам-подтверждениям: статья в Википедии не моложе
+# шести лет и не меньше пяти новостей от четырёх разных редакций среди
+# подтверждений (`exclusion_reason`, правило 3).
+MASS_WIKI_AGE = 6.0
+MASS_NEWS_DOCS = 5
+MASS_NEWS_PUBS = 4
+# «Нет свежих подтверждений»: от трёх датированных документов, и самый
+# свежий — раньше чем три полных года назад (в 2026 году — 2022 и старше).
+STALE_DOCS_MIN = 3
+STALE_YEARS = 3
 # Рост публикаций за два года, до которого сформированное направление остаётся
 # сформированным: у LFP-катодов он +0,9 — наука по зрелой теме тоже растёт,
 # и 0,5 (проверка 23.09.2026) её не ловил. При 1,0 правило снимает те же три
@@ -1455,7 +1465,12 @@ def _title_key(doc: SourceDoc) -> str:
 
 
 def _junk(doc: SourceDoc) -> bool:
-    return any(j in doc.source_name.lower() for j in JUNK_VENUES)
+    """Документ, который подтверждением быть не может: мусорная площадка либо
+    служебная страница (выдача поисковика, переводчик, видео, каталог товаров,
+    вакансия, глоссарий — `junk_page`). Аудит 23.09.2026: фильтр стоял только
+    в коннекторе Яндекс.Поиска, а Google News приносил те же страницы."""
+    from .sources.yandex_search import junk_page
+    return any(j in doc.source_name.lower() for j in JUNK_VENUES) or junk_page(doc.url)
 
 
 def unique_works(docs: list[SourceDoc]) -> list[SourceDoc]:
@@ -2565,7 +2580,13 @@ def search_evidence(sources: dict, name: str, limit: int = 4,
         if own is not None:
             own.shutdown()
     # Надёжные и свежие — вперёд.
-    found.sort(key=lambda d: (d.trust_level, -(int((d.published or "0000")[:4]) if d.published else 0)))
+    def год(d) -> int:
+        # Дата у чужого документа бывает любой строкой («н/д», «2025-?»):
+        # нечисловой год не должен ронять весь запрос из-за одного документа.
+        head = str(d.published or "")[:4]
+        return int(head) if head.isdigit() else 0
+
+    found.sort(key=lambda d: (d.trust_level, -год(d)))
     return found
 
 
@@ -3000,7 +3021,7 @@ def exclusion_reason(name: str, pred, feats: dict, docs: list[SourceDoc],
     # другого: ни первичного документа, ни трёх независимых редакций.
     # Если редакции есть — позиция остаётся, но получает отметку и понижение
     # ранга (`rank_included`, «подтверждено только пересказами в агрегаторе»).
-    if not real_primary_docs(name, docs):
+    if not real_primary_docs(name, docs, companies):
         # Абзац отчёта, в котором названия технологии нет, редакцией за
         # сигналом не считается: он совпал по словам направления, а не по сути.
         pubs = independent_publishers([d for d in docs
@@ -3101,6 +3122,23 @@ def exclusion_reason(name: str, pred, feats: dict, docs: list[SourceDoc],
         return (f"массовый продукт: сформированный рынок — статья в Википедии "
                 f"{int(wiki_age)} лет, новостей за год около "
                 f"{int(round(math.expm1(news_year)))}")
+    # Тот же признак по документам-подтверждениям, а не по хранилищу лент:
+    # проверка «как жюри» 23.09.2026 показала, что точная фраза в хранилище
+    # лент почти не встречается (news_365d ≈ 0 у всех), и правило выше не
+    # срабатывало у LFP-катодов с давней статьёй и потоком новостей. Считаем
+    # только новости (не агрегатор без издания) от разных редакций.
+    news_docs = [d for d in docs if d.source_type == NEWS and d.trust_level <= 3]
+    if (feats.get("wiki_exists_en") and wiki_age >= MASS_WIKI_AGE
+            and len(news_docs) >= MASS_NEWS_DOCS and independent_publishers(news_docs) >= MASS_NEWS_PUBS):
+        return (f"массовый продукт: сформированный рынок — статья в Википедии {int(wiki_age)} лет, "
+                f"новости в {independent_publishers(news_docs)} изданиях среди подтверждений")
+    # Направление, о котором давно не пишут: все датированные подтверждения
+    # старше трёх лет. Проверка «как жюри» 23.09.2026: продукт зрелого
+    # вендора стоял в ТОП на страницах 2009 и 2012 годов.
+    years = [int(str(d.published)[:4]) for d in docs if str(d.published or "")[:4].isdigit()]
+    if len(years) >= STALE_DOCS_MIN and max(years) < (today or date.today()).year - STALE_YEARS:
+        return (f"нет свежих подтверждений: последний из {len(years)} датированных документов — "
+                f"{max(years)} года, направление не движется")
 
     # 4. Зрелость по счётчикам — независимо от вероятности модели. Пороги
     # проверены по отдельности на 100 сигналах организаторов (снимают 0)
