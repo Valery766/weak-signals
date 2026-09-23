@@ -311,7 +311,16 @@ class YandexSearch:
         # длинного запроса, а от потока запросов. Потолок на запрос
         # ограничивает 19,6 ₽ на вопрос жюри, а стенд успевает 432 вопроса в
         # сутки — это 8 500 ₽ и весь остаток гранта за неполный день.
-        if not runctx.day_take(BUDGET_KEY, 1, DAY_MAX):
+        # Порядок важен: сначала потолок ПРОГОНА, и только когда он разрешил —
+        # суточный. Аудит 23.09.2026: суточная единица списывалась до проверки
+        # потолка прогона, то есть за сотни отказанных обращений, которых в
+        # сети не было, — и источник молчал сутки после нескольких вопросов.
+        # Глубокий поиск получает потолок прогона побольше (`runctx.depth`).
+        run_limit = int(round(self.max_requests * runctx.depth()))
+        if not runctx.take(BUDGET_KEY, 1, run_limit=run_limit, cap=max(MAX_REQUESTS, run_limit),
+                           window_s=BUDGET_WINDOW_S):
+            pass
+        elif not runctx.day_take(BUDGET_KEY, 1, DAY_MAX):
             if runctx.mark_logged(f"сутки:{BUDGET_KEY}"):
                 log.warning("Яндекс.Поиск: суточный потолок %d обращений выбран "
                             "(%.2f ₽) — дальше отвечаем из кэша", DAY_MAX,
@@ -319,8 +328,7 @@ class YandexSearch:
             self.health.limited(f"выбран суточный потолок {DAY_MAX} обращений "
                                 f"({DAY_MAX * PRICE_RUB:.0f} ₽)")
             return 0
-        if runctx.take(BUDGET_KEY, 1, run_limit=self.max_requests, cap=MAX_REQUESTS,
-                       window_s=BUDGET_WINDOW_S):
+        else:
             return 1
         if runctx.mark_logged(BUDGET_KEY):
             log.warning("Яндекс.Поиск: лимит %d обращений на запрос исчерпан "

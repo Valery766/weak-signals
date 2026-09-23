@@ -1082,3 +1082,19 @@ def test_select_top_lets_a_crowded_word_back_when_nothing_else_is_left(monkeypat
             {"name_en": "agent sandboxing tools", "rank_score": 0.7}]
     top = stage2.select_top(rows, top=2, area_words={"ai"}, name_stats={})
     assert [r["name_en"] for r in top] == ["agent runtime security", "agent sandboxing tools"]
+
+
+
+def test_merge_similar_keeps_absorbed_names_for_the_answer():
+    """Имя, склеенное до расчёта признаков, остаётся при позиции как `merged_from`."""
+    cands = [{"name_en": "agentic payments", "name_ru": "а", "docs": [0], "aliases": [], "companies": []},
+             {"name_en": "ai agentic payments", "name_ru": "б", "docs": [1], "aliases": [], "companies": []}]
+    out = stage2.merge_similar(cands, {"fintech"})
+    assert len(out) == 1 and out[0]["name_en"] == "agentic payments"
+    assert out[0]["merged_from"] == ["ai agentic payments"]
+
+
+def test_shares_query_phrase_needs_two_meaningful_words():
+    assert stage2.shares_query_phrase("event based vision sensors", ["event-based vision sensor", "edge AI chip"])
+    assert not stage2.shares_query_phrase("vision transformer", ["event-based vision sensor"])
+    assert not stage2.shares_query_phrase("ai", ["ai agent"])

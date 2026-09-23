@@ -226,19 +226,21 @@ def take(cost: int, what: str) -> bool:
     # не ограничивает ничто: 432 запроса в сутки — это около 100 $, то есть
     # предоплата ключа кончается в первый же день, и дальше источник живёт на
     # дневном лимите, а потом не живёт вовсе.
-    if not runctx.day_take(BUDGET_KEY, cost, DAY_CREDITS):
-        if runctx.mark_logged(f"сутки:{BUDGET_KEY}"):
-            log.warning("OpenAlex: суточный потолок %d кредитов (%.2f $) выбран — "
-                        "дальше отвечаем из кэша", DAY_CREDITS, DAY_CREDITS * CREDIT_USD)
-        health.tracker("openalex", "OpenAlex").limited(
-            f"выбран суточный потолок {DAY_CREDITS} кредитов "
-            f"({DAY_CREDITS * CREDIT_USD:.2f} $)")
-        return False
     # Дешёвому вызову доступен весь потолок, дорогому — потолок без
     # заповедника: ряды признаков важнее широкого поиска документов.
+    # Суточный предохранитель проверяется ПОСЛЕ потолка прогона: иначе
+    # отказанные прогоном обращения списывались бы с суток (аудит 23.09.2026).
     limit = MAX_CREDITS if cost <= SERIES_COST else max(MAX_CREDITS - SERIES_RESERVE, 0)
     if runctx.take(BUDGET_KEY, cost, run_limit=limit, cap=MAX_CREDITS,
                    window_s=BUDGET_WINDOW_S):
+        if not runctx.day_take(BUDGET_KEY, cost, DAY_CREDITS):
+            if runctx.mark_logged(f"сутки:{BUDGET_KEY}"):
+                log.warning("OpenAlex: суточный потолок %d кредитов (%.2f $) выбран — "
+                            "дальше отвечаем из кэша", DAY_CREDITS, DAY_CREDITS * CREDIT_USD)
+            health.tracker("openalex", "OpenAlex").limited(
+                f"выбран суточный потолок {DAY_CREDITS} кредитов "
+                f"({DAY_CREDITS * CREDIT_USD:.2f} $)")
+            return False
         return True
     reason = (f"исчерпан бюджет {MAX_CREDITS} кредитов на запрос"
               + (f" (поиску документов отведены первые {limit})"

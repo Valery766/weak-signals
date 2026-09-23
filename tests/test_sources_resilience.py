@@ -485,3 +485,20 @@ def test_временный_файл_кэша_подтверждений_уни�
 
     assert len(set(имена)) == 2, "имя временного файла зависит только от ключа"
     assert not list(tmp_path.glob("*.tmp"))
+
+
+def test_суточный_счётчик_яндекса_не_списывается_за_отказанные_прогоном_обращения(monkeypatch, tmp_path):
+    """Аудит 23.09.2026: суточная единица списывалась ДО проверки потолка прогона —
+    сотни отказанных обращений выбирали суточный потолок, и источник молчал сутки."""
+    from ws.sources import runctx, yandex_search
+    runctx.reset_all()
+    monkeypatch.setattr(yandex_search, "MAX_REQUESTS", 5)
+    monkeypatch.setattr(yandex_search, "DAY_MAX", 100)
+    monkeypatch.setenv("YANDEX_SEARCH_FOLDER", "f"); monkeypatch.setenv("YANDEX_SEARCH_API_KEY", "k")
+    src = yandex_search.YandexSearch()
+    src.max_requests = 5
+    yandex_search.reset_budget()
+    allowed = sum(src._take_slot(f"фраза {i}") for i in range(200))
+    assert allowed == 5
+    assert runctx.day_spent(yandex_search.BUDGET_KEY) == 5, "суточный счётчик — только за разрешённые обращения"
+    runctx.reset_all()

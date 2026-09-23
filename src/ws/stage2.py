@@ -277,7 +277,7 @@ PIPELINE_BUDGET_S = float(os.getenv("WS_PIPELINE_BUDGET_S") or 900)
 # него укладываются в предел задания стенда (`WS_QUERY_TIMEOUT_S` = 1200) с
 # запасом. Включается полем запроса `deep`.
 DEEP_DEPTH = float(os.getenv("WS_DEEP_DEPTH") or 2.0)
-DEEP_PIPELINE_S = float(os.getenv("WS_DEEP_PIPELINE_S") or 960)
+DEEP_PIPELINE_S = float(os.getenv("WS_DEEP_PIPELINE_S") or 840)
 DEEP_HARVEST_S = float(os.getenv("WS_DEEP_HARVEST_S") or 600)
 CARD_BUDGET_S = float(os.getenv("WS_CARD_BUDGET_S") or 120)
 CARD_WORKERS = int(os.getenv("WS_CARD_WORKERS") or 6)
@@ -1364,6 +1364,13 @@ def merge_similar(cands: list[dict], area_words: set[str]) -> list[dict]:
         short, long_ = sorted([cur["name_en"], c["name_en"]], key=lambda n: (len(n.split()), len(n)))
         if long_ not in cur["aliases"] and long_ != short:
             cur["aliases"].append(long_)
+        # Поглощённое имя остаётся при позиции (`merged_from` → `merged_names`
+        # в выдаче): заказчик сверяет ТОП со своим списком по названиям, и
+        # имя, склеенное до расчёта признаков, из ответа пропадать не должно.
+        if long_ != short:
+            cur.setdefault("merged_from", [])
+            if long_ not in cur["merged_from"]:
+                cur["merged_from"].append(long_)
         if short != cur["name_en"]:
             cur["name_en"], cur["name_ru"] = short, c.get("name_ru") or cur.get("name_ru")
         cur["docs"] = sorted(set(cur["docs"]) | set(c.get("docs") or []))
@@ -1635,6 +1642,22 @@ def name_evidence(name: str, docs: list[SourceDoc] | None = None,
     out["solo_head"] = bool(out["doc_n"] == 1 and head_only)
     return out
 
+
+
+def shares_query_phrase(name: str, phrases: list[str]) -> bool:
+    """Имя делит не меньше двух содержательных слов с одной из узких фраз
+    запроса — значит, оно из того же направления, и вердикт классификатора
+    «не по направлению» ошибочен. Аудит 23.09.2026: в запросе про периферийные
+    вычисления так снимались профильные технологии, включая синонимы позиций
+    ТОП. Двух слов требуем нарочно: по одному совпадают и соседи по отрасли."""
+    own = {w for w in re.findall(r"[a-z0-9]+", name.lower()) if len(w) > 2 and w not in MERGE_DROP}
+    if len(own) < 2:
+        return False
+    for ph in phrases or []:
+        words = {w for w in re.findall(r"[a-z0-9]+", str(ph).lower()) if len(w) > 2 and w not in MERGE_DROP}
+        if len(own & words) >= 2:
+            return True
+    return False
 
 def belongs_to_topic(name: str, topic_words: set[str]) -> bool:
     """Имя содержит слово самого направления, поэтому «не по направлению» — ошибка.
@@ -4577,9 +4600,12 @@ def canonize(rows: list[dict], area_words: set[str],
         elif donor is row and any(not rows[k].get("knowledge_base") for k in rest):
             row["knowledge_base"] = dict(row["knowledge_base"], found_by_search=True)
             row["origin"] = knowledge.ORIGIN_BOTH
-        row["merged_names"] = [rows[k]["name_en"] for k in rest]
-        row["merged_reason"] = "; ".join(
-            f"«{rows[k]['name_en']}» — {reason.get(k, 'одна технология')}" for k in rest)
+        # Склеенные до расчёта признаков имена (`merge_similar`) остаются в списке.
+        earlier = [n for k in [lead] + rest for n in (rows[k].get("merged_names") or [])]
+        row["merged_names"] = list(dict.fromkeys(earlier + [rows[k]["name_en"] for k in rest]))
+        earlier_reason = "; ".join(r for k in [lead] + rest for r in [rows[k].get("merged_reason") or ""] if r)
+        row["merged_reason"] = "; ".join(x for x in [earlier_reason, "; ".join(
+            f"«{rows[k]['name_en']}» — {reason.get(k, 'одна технология')}" for k in rest)] if x)
         out.append(row)
         merges.append({"kept": row["name_en"], "merged": list(row["merged_names"]),
                        "reason": row["merged_reason"]})
@@ -5091,7 +5117,8 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
                 continue
             # Вердикт «не по направлению» снимаем, если в имени стоит слово
             # самого направления: «humanoid robots» в запросе о робототехнике.
-            if cat == OFFTOPIC and belongs_to_topic(c["name_en"], topic_words):
+            if cat == OFFTOPIC and (belongs_to_topic(c["name_en"], topic_words)
+                                    or shares_query_phrase(c["name_en"], terms)):
                 cat = TECH
             if cat == OFFTOPIC:
                 reason = "не относится к запрошенному направлению"
@@ -5311,8 +5338,11 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
     # устоялось ли вместо полной фразы её ядро. Один запрос к OpenAlex на
     # вариант ядра и только для таких имён — секунды на фоне расчёта признаков.
     say("Проверяю терминность названий")
-    core_stats = rubric_core_stats(sources, [n for n in names if n not in kb_feats],
-                                   feats_all, extractor.years)
+    # После дедлайна конвейера индексы не спрашиваем: правило молчит (как при
+    # отказе источника), а бюджет и время не тратятся (аудит 23.09.2026).
+    core_stats = (rubric_core_stats(sources, [n for n in names if n not in kb_feats],
+                                    feats_all, extractor.years)
+                  if time.time() < deadline else {})
     timings["терминность названий"] = round(time.time() - t0 - sum(timings.values()), 1)
 
     rows = []
@@ -5382,6 +5412,10 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
             # Откуда позиция: живой поиск, база знаний методологов или оба пути.
             "origin": origin,
             "knowledge_base": dict(kb_pass) if kb_pass else None,
+            # Имена, склеенные до расчёта признаков (`merge_similar`), — в выдаче.
+            **({"merged_names": list(c["merged_from"]),
+                "merged_reason": "; ".join(f"«{n}» — одно ядро имени" for n in c["merged_from"])}
+               if c.get("merged_from") else {}),
             # Как получена вероятность и откуда признаки: у строк базы знаний
             # признаки из поставки, а вероятность — вне обучающей выборки.
             **({"probability_kind": probability_kind,
@@ -5432,7 +5466,12 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
     if llm.available:
         judge = lambda pairs: ask_same_technology(llm, pairs)   # noqa: E731
     rank_included(included, name_stats, area_words_early, today)
+    # Вердикт модели по спорным парам — под той же отметкой отмены, что и
+    # карточки: без неё канонизация после дедлайна шла полной цепочкой
+    # повторов (до четырёх минут) и выводила глубокий прогон за предел задания.
+    llm.cancel_after = max(deadline, time.time() + 60.0)
     included, canon = canonize(included, area_words_early, judge=judge)
+    llm.cancel_after = None
     canonized = sum(len(m["merged"]) for m in canon)
     if canonized:
         say(f"Сведено имён одной технологии: {canonized}")
