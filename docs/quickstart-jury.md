@@ -48,7 +48,7 @@ docker compose up --build     # db (PostgreSQL 16) + api + worker лент + web
 
 Интерфейс — http://localhost:3000, API — http://localhost:8000 (контракт в `docs/api.md`),
 проверка готовности — `curl -s localhost:8000/api/ready`. Сборка образов на чистой машине
-занимает 5–10 минут, первая загрузка 49 RSS-лент — около минуты.
+занимает 5–10 минут, первая загрузка 45 RSS-лент — около минуты.
 
 Без `YC_API_KEY` и `YC_FOLDER_ID` этап 2 не работает: разбор запроса и карточки пишет
 языковая модель. Это видно честно — `/api/health` отвечает 503 и `status: degraded`,
