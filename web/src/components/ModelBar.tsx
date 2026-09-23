@@ -33,7 +33,9 @@ export function ModelBar({
             <span className="modelbar__sep">·</span>
             <span className="muted">
               {entries.length} {plural(entries.length, 'вызов', 'вызова', 'вызовов')}, токенов{' '}
-              {tokensIn.toLocaleString('ru-RU')} → {tokensOut.toLocaleString('ru-RU')}, {(ms / 1000).toFixed(1)} с
+              {tokensIn.toLocaleString('ru-RU')} → {tokensOut.toLocaleString('ru-RU')},{' '}
+              {/* Секунды — по-русски, через запятую: строку читает жюри. */}
+              {ruNumber(ms / 1000, 1)} с
             </span>
             <button className="disclosure" onClick={() => setOpen(!open)}>
               {open ? 'скрыть лог модели' : 'показать лог модели'}

@@ -5,7 +5,16 @@ import { ThemeToggle } from './ThemeToggle';
 const linkClass = ({ isActive }: { isActive: boolean }) =>
   'nav__link' + (isActive ? ' nav__link--active' : '');
 
-/** Верхняя навигация. Ссылка на отчёт появляется, когда есть текущий запрос. */
+/**
+ * Верхняя навигация. Ссылка на отчёт появляется, когда есть текущий запрос.
+ *
+ * Три части идут отдельными блоками — знак с названием, ссылки и правый угол
+ * с переключателем темы. На узком экране (см. `@media (max-width: 900px)` в
+ * styles.css) это позволяет перестроить шапку в два ряда: сверху знак,
+ * название и переключатель темы, ссылки переносятся под них. Раньше всё
+ * лежало одной строкой фиксированной высоты, и на ширине 820 px и меньше
+ * ссылки вылезали за пределы шапки прямо на содержимое страницы.
+ */
 export function Nav({ reportJobId }: { reportJobId?: string | null }) {
   return (
     <nav className="nav">
@@ -18,7 +27,6 @@ export function Nav({ reportJobId }: { reportJobId?: string | null }) {
           </span>
         </Link>
         <div className="nav__links">
-          {MOCK && <span className="nav__mock">демо-режим: данные из web/mock</span>}
           <NavLink to="/" className={linkClass} end>
             Поиск
           </NavLink>
@@ -36,6 +44,15 @@ export function Nav({ reportJobId }: { reportJobId?: string | null }) {
           <NavLink to="/sources" className={linkClass}>
             Источники
           </NavLink>
+        </div>
+        <div className="nav__tools">
+          {/* На узком экране от пометки остаётся короткое «демо-режим»:
+              полная строка не влезала в шапку и тянула страницу вбок. */}
+          {MOCK && (
+            <span className="nav__mock" title="данные из web/mock, сеть не используется">
+              демо-режим<span className="nav__mock-tail">: данные из web/mock</span>
+            </span>
+          )}
           <ThemeToggle />
         </div>
       </div>

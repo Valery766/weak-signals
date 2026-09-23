@@ -165,14 +165,20 @@ h1, h2, h3, h4 { margin: 0; font-weight: 650; letter-spacing: -0.01em; line-heig
   height: 3px;
   background: var(--grad);
 }
+/* Высота шапки задана снизу, а не намертво: если ссылки переносятся (узкое
+   окно, длинная ссылка «Отчёт по запросу»), шапка растёт вместе с ними.
+   С фиксированной высотой 62 px ряд ссылок вылезал за её границы и ложился
+   поверх содержимого страницы — на ширине 820 px и меньше это было видно
+   всегда. */
 .nav__inner {
   max-width: 1220px;
   margin: 0 auto;
-  padding: 0 28px;
+  padding: 5px 28px;
   display: flex;
   align-items: center;
-  gap: 28px;
-  height: 62px;
+  flex-wrap: wrap;
+  gap: 8px 28px;
+  min-height: 62px;
 }
 /* Название сервиса со своим знаком: тот же «сигнал нарастающей амплитуды»,
    что и на иконке сайта. Чужих логотипов в шапке нет и быть не должно. */
@@ -183,6 +189,10 @@ h1, h2, h3, h4 { margin: 0; font-weight: 650; letter-spacing: -0.01em; line-heig
 .nav__title b { font-size: 16px; font-weight: 680; color: var(--text); letter-spacing: -0.01em; }
 .nav__title span { font-size: 11.5px; color: var(--muted); }
 .nav__links { display: flex; gap: 4px; align-items: center; margin-left: auto; flex-wrap: wrap; }
+/* Правый угол шапки: пометка демо-режима и переключатель темы. Отдельным
+   блоком — чтобы на узком экране он остался справа в верхнем ряду, а ссылки
+   ушли под него. */
+.nav__tools { display: flex; align-items: center; gap: 8px; flex: none; }
 .nav__link {
   color: var(--text-2);
   padding: 6px 12px;
@@ -211,7 +221,7 @@ h1, h2, h3, h4 { margin: 0; font-weight: 650; letter-spacing: -0.01em; line-heig
   justify-content: center;
   width: 32px;
   height: 32px;
-  margin-left: 6px;
+  flex: none;
   padding: 0;
   border: 1px solid var(--line-2);
   border-radius: var(--radius);
@@ -222,6 +232,23 @@ h1, h2, h3, h4 { margin: 0; font-weight: 650; letter-spacing: -0.01em; line-heig
 }
 .theme-toggle:hover { background: var(--accent-soft); color: var(--accent-dark); border-color: var(--accent-line); }
 .theme-toggle:focus-visible { outline: none; box-shadow: var(--ring); border-color: var(--accent); }
+
+/* Компактная шапка. Планшет и телефон: подпись под названием убрана (остаются
+   знак и название), ссылки переносятся отдельным рядом под ними, переключатель
+   темы остаётся справа в верхнем ряду. Горизонтальной прокрутки страницы при
+   этом не возникает ни на одной ширине. */
+@media (max-width: 900px) {
+  .nav__inner { padding: 8px 22px 10px; gap: 8px 12px; }
+  .nav__brand { margin-right: 0; min-width: 0; }
+  .nav__title span { display: none; }
+  .nav__tools { order: 1; margin-left: auto; }
+  .nav__links { order: 2; width: 100%; margin-left: 0; gap: 4px; }
+  .nav__link { padding: 5px 10px; font-size: 13.5px; }
+  .nav__mock-tail { display: none; }
+  /* Шапка в два ряда выше обычной — переход по ссылке на сигнал не должен
+     упирать заголовок раздела под неё. */
+  .report-signal { scroll-margin-top: 88px; }
+}
 
 /* ---------- Главная / форма запроса ---------- */
 
@@ -807,6 +834,63 @@ table.grid.grid--top td { vertical-align: middle; }
   .pred { grid-template-columns: minmax(140px, 1fr) 56px minmax(110px, 1fr) 56px; }
 }
 
+/* Телефон (≤ 560 px, в том числе 375 и 393). Всё, что на широком экране стоит
+   рядом, здесь складывается в один столбец: страница обязана листаться только
+   вверх-вниз. Широкие таблицы при этом прокручиваются сами — за это отвечает
+   обёртка .table-wrap, а не страница. */
+@media (max-width: 560px) {
+  .page { padding: 0 16px 48px; }
+  .nav__inner { padding-left: 16px; padding-right: 16px; }
+  .hero { padding: 24px 0 4px; }
+  .hero h1 { font-size: 23px; }
+  .hero__lead { font-size: 15.5px; margin-bottom: 18px; }
+  .search-box { padding: 12px 12px 10px; }
+  .search-box textarea { font-size: 17px; }
+  .search-box__row { flex-wrap: wrap; gap: 8px; }
+  .section-title { flex-wrap: wrap; gap: 4px 10px; margin-top: 24px; }
+  .stats { grid-template-columns: repeat(auto-fit, minmax(108px, 1fr)); }
+
+  /* Шапка карточки в два ряда: номер, название и стрелка — сверху, балл и
+     вероятность строками под ними. Иначе на имя оставалось два десятка
+     пикселей и оно рассыпалось по буквам. */
+  .card__head { grid-template-columns: 26px minmax(0, 1fr) 16px; gap: 6px 10px; padding: 12px; }
+  .card__rank { font-size: 17px; }
+  .card__names { grid-column: 2; }
+  .card__name-ru { font-size: 16px; }
+  .card__metric {
+    grid-column: 2;
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    text-align: left;
+  }
+  .card__metric b { display: inline; font-size: 15px; }
+  .card__metric span { display: inline; }
+  .card__body { padding: 4px 12px 16px; }
+
+  /* Предикторы — в один столбец: имя признака со значением, под ними полоса
+     вклада с числом. Прежняя сетка из четырёх колонок не сжималась уже ниже
+     398 px и тянула вбок всю страницу отчёта. */
+  .pred {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      'name value'
+      'track num';
+    gap: 2px 10px;
+    padding: 6px 0;
+    align-items: center;
+  }
+  .pred__name { grid-area: name; }
+  .pred__value { grid-area: value; }
+  .pred__track { grid-area: track; }
+  .pred__num { grid-area: num; min-width: 48px; }
+
+  /* Пометки сигнала — это фразы, а не ярлыки в одну строку: на телефоне они
+     обязаны переноситься, иначе «Ранг понижен: …» вылезает за край экрана. */
+  .report-facts .pill { white-space: normal; }
+  .report__actions .btn { flex: 1 1 auto; }
+}
+
 /* ---------- Паспорт модели, пометки полей ---------- */
 
 .warn-box {
@@ -875,6 +959,12 @@ h2 .pill--kb { font-size: 12px; font-weight: 500; }
 .details { margin-top: 12px; }
 .details summary { cursor: pointer; font-size: 13.5px; color: var(--accent); }
 .details summary:hover { color: var(--accent-dark); text-decoration: underline; }
+
+/* «Режим аналитика» — свёрнутый блок под формой запроса. Сверка с реестром
+   методологов по умолчанию выключена и нужна не при каждом запросе, поэтому
+   первый экран она не занимает; подпись у флажка внутри прежняя. */
+.details--analyst { margin-top: 10px; }
+.details--analyst .kb-toggle { padding: 6px 0 0; }
 
 .excluded__legend { font-size: 12.5px; color: var(--muted); margin: 10px 0 6px; }
 

@@ -100,7 +100,6 @@ export function SearchPage() {
               <small>{deep ? 'до 20 минут: вдвое больше документов и кандидатов' : 'выключен: обычный поиск, 4–9 минут'}</small>
             </span>
           </label>
-          <KnowledgeToggle value={useKb} onChange={setUseKb} disabled={running} />
           <div className="search-box__row">
             <span className="search-box__hint">Ctrl / ⌘ + Enter — начать поиск</span>
             <button className="btn" onClick={submit} disabled={running || !text.trim()}>
@@ -108,6 +107,18 @@ export function SearchPage() {
             </button>
           </div>
         </div>
+
+        {/*
+          Сверка с реестром методологов — инструмент проверки, а не режим
+          обычного запроса: по умолчанию она выключена, и на первом экране ей
+          не место. Поэтому флажок убран под свёрнутый блок «Режим аналитика»
+          под формой; подпись у самого флажка прежняя. «Глубокий поиск»
+          остался в форме: это выбор, который делают при каждом запросе.
+        */}
+        <details className="details details--analyst">
+          <summary>Режим аналитика</summary>
+          <KnowledgeToggle value={useKb} onChange={setUseKb} disabled={running} />
+        </details>
 
         <p className="hero__note">
           Сервис разберёт запрос, найдёт документы в открытых источниках — публикациях,
@@ -153,6 +164,7 @@ export function SearchPage() {
           <Progress
             stage={state.stage}
             log={state.log}
+            deep={deep}
             queuePosition={state.queuePosition}
             progress={state.progress}
             retry={state.retry}
