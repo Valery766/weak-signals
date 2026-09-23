@@ -65,7 +65,7 @@ from fastapi import FastAPI, HTTPException, Request  # noqa: E402
 from fastapi.responses import HTMLResponse, JSONResponse  # noqa: E402
 from pydantic import BaseModel, Field  # noqa: E402
 
-from ws import pipeline, scoring  # noqa: E402
+from ws import knowledge, pipeline, scoring  # noqa: E402
 
 
 # ---------------------------------------------------------------------------
@@ -191,6 +191,13 @@ STATS = {"выполнено": 0, "ошибок": 0, "таймаутов": 0, "�
 def _now() -> datetime:
     return datetime.now(timezone.utc)
 
+
+
+def _made_with_registry(job: dict) -> bool:
+    """Прогон считался со сверкой с реестром (отметки «база знаний» в выдаче)."""
+    stats = ((job.get("result") or {}).get("stats") or {})
+    kb = stats.get("knowledge_base") or {}
+    return bool(kb.get("enabled")) and bool(kb.get("signals"))
 
 def _norm_query(text: str) -> str:
     """Ключ дедупликации: регистр, пробелы, ё/е и хвостовая пунктуация не считаются."""
@@ -1003,8 +1010,14 @@ class QueryRequest(BaseModel):
 
 # Пометка режима в ключе дедупликации: результат «только живой поиск» и
 # результат с базой знаний — разные ответы на один и тот же текст запроса.
-LIVE_ONLY_MARK = " ⟨только живой поиск⟩"
+LIVE_ONLY_MARK = " ⟨только живой поиск⟩"   # старая отметка: до 23.09 ставилась, если поле use_knowledge_base=false
+KB_MARK = " ⟨сверка с реестром⟩"          # сверка с реестром включена (по умолчанию выключена с 22.09)
 DEEP_MARK = " ⟨глубокий поиск⟩"      # отметка глубокого поиска в ключе дедупликации
+# Результаты, сохранённые до этого момента, считались со сверкой с реестром по
+# умолчанию, а в ключе отметки не несли. Для запроса без сверки они не годятся:
+# жюри увидело бы пометки «база знаний» в выдаче, которую оценивает как живой
+# поиск. Ключ у них тот же, поэтому отсекаем по времени создания.
+LIVE_ONLY_SINCE = datetime(2026, 9, 22, 17, 0, tzinfo=timezone.utc)
 
 
 def _submit(kind: str, text: str, top: int, params: dict, request: Request,
@@ -1018,8 +1031,14 @@ def _submit(kind: str, text: str, top: int, params: dict, request: Request,
                                  f"максимум {MAX_QUERY_CHARS}")
     ensure_workers()
     norm = _norm_query(text)
-    if kind == "query" and params.get("use_knowledge_base") is False:
-        norm += LIVE_ONLY_MARK
+    # Отметка сверки с реестром ставится по ФАКТИЧЕСКОМУ режиму прогона, а не
+    # по тому, прислал ли клиент поле: интерфейс всегда шлёт
+    # use_knowledge_base=false, а прогрев — не шлёт ничего, и до 23.09.2026
+    # эти два запроса получали разные ключи — готовые глубокие прогоны шести
+    # тем не доставались жюри из интерфейса и считались заново.
+    kb_on = params.get("use_knowledge_base")
+    if kind == "query" and (kb_on if kb_on is not None else knowledge.enabled(None)):
+        norm += KB_MARK
     # Глубокий ответ на тот же вопрос — ответ лучше обычного: обычный запрос
     # берёт готовый глубокий результат, если он есть, а глубокий запрос
     # обычным не довольствуется. Так шесть тем, посчитанные глубоко до
@@ -1048,6 +1067,8 @@ def _submit(kind: str, text: str, top: int, params: dict, request: Request,
                     fresh = twin["status"] in ("queued", "running") or still_running or (
                         twin["status"] == "done"
                         and time.time() - twin.get("created_ts", 0.0) <= ttl.total_seconds())
+                    if fresh and kind == "query" and KB_MARK not in norm_try and _made_with_registry(twin):
+                        fresh = False        # старый прогон со сверкой — не ответ на живой поиск
                     if fresh:
                         STATS["повторов_из_кэша"] += 1
                         position = _queue_position(twin_id)
@@ -1063,7 +1084,10 @@ def _submit(kind: str, text: str, top: int, params: dict, request: Request,
             if kind == "query":
                 # После перезапуска памяти нет, но результат лежит в базе.
                 try:
-                    saved = db.find_job_by_norm(db_factory(), norm_try, top, _now() - ttl)
+                    since = _now() - ttl
+                    if KB_MARK not in norm_try and LIVE_ONLY_SINCE > since:
+                        since = LIVE_ONLY_SINCE     # до этого момента все прогоны шли со сверкой
+                    saved = db.find_job_by_norm(db_factory(), norm_try, top, since)
                 except Exception as exc:  # noqa: BLE001
                     saved = None
                     log.warning("event=dedup_db_failed error=%s", exc)

@@ -71,8 +71,9 @@ def api(monkeypatch):
 
 
 def submit(appmod, text: str, ip: str = "203.0.113.5", force: bool = False, top: int = 15,
-           deep: bool = False):
-    return appmod.query(appmod.QueryRequest(text=text, top=top, force=force, deep=deep), FakeRequest(ip))
+           deep: bool = False, use_knowledge_base=None):
+    return appmod.query(appmod.QueryRequest(text=text, top=top, force=force, deep=deep,
+                                            use_knowledge_base=use_knowledge_base), FakeRequest(ip))
 
 
 def wait_done(appmod, job_id: str, limit: float = 10.0) -> dict:
@@ -147,6 +148,19 @@ def test_глубокий_результат_отдаётся_обычному_�
     wait_done(api, usual["job_id"])
     deeper = submit(api, "технологии периферийных вычислений", deep=True)
     assert deeper["job_id"] != usual["job_id"] and not deeper["deduplicated"]
+
+
+def test_запрос_из_интерфейса_получает_готовый_глубокий_прогон(api):
+    """Интерфейс всегда шлёт use_knowledge_base=false, прогрев — не шлёт ничего.
+    Ключ дедупликации строится по фактическому режиму (сверка выключена и там,
+    и там), поэтому глубокий прогон шести тем достаётся жюри из интерфейса."""
+    deep = submit(api, "технологии периферийных вычислений (edge)", deep=True)
+    wait_done(api, deep["job_id"])
+    from_ui = submit(api, "Технологии периферийных вычислений (Edge)", use_knowledge_base=False)
+    assert from_ui["job_id"] == deep["job_id"] and from_ui["deduplicated"]
+    # Сверка с реестром — другой ответ: у него свой ключ.
+    with_registry = submit(api, "технологии периферийных вычислений (edge)", use_knowledge_base=True)
+    assert with_registry["job_id"] != deep["job_id"] and not with_registry["deduplicated"]
 
 
 def test_force_считает_заново(api):

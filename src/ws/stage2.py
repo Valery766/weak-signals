@@ -273,10 +273,11 @@ PIPELINE_BUDGET_S = float(os.getenv("WS_PIPELINE_BUDGET_S") or 900)
 # 16.09.2026), а обычный режим держит 4–9 минут. Множитель `DEEP_DEPTH`
 # поднимает потолок пула документов и бюджет кандидатов (`runctx.depth`),
 # научные индексы получают весь широкий список фраз, дедлайн конвейера —
-# `DEEP_PIPELINE_S` (карточки сверх него укладываются в предел задания стенда,
-# `WS_QUERY_TIMEOUT_S` = 1200). Включается полем запроса `deep`.
+# `DEEP_PIPELINE_S` — 16 минут: карточки (до 120 с) и шаги без дедлайна сверх
+# него укладываются в предел задания стенда (`WS_QUERY_TIMEOUT_S` = 1200) с
+# запасом. Включается полем запроса `deep`.
 DEEP_DEPTH = float(os.getenv("WS_DEEP_DEPTH") or 2.0)
-DEEP_PIPELINE_S = float(os.getenv("WS_DEEP_PIPELINE_S") or 1080)
+DEEP_PIPELINE_S = float(os.getenv("WS_DEEP_PIPELINE_S") or 960)
 DEEP_HARVEST_S = float(os.getenv("WS_DEEP_HARVEST_S") or 600)
 CARD_BUDGET_S = float(os.getenv("WS_CARD_BUDGET_S") or 120)
 CARD_WORKERS = int(os.getenv("WS_CARD_WORKERS") or 6)
