@@ -1,13 +1,23 @@
 """Сборка презентации из шаблона организаторов.
 
 Слайды 7–11 шаблона обязательны и сохраняются в исходном дизайне — скрипт
-только подставляет в них текст. Остальные слайды решения строятся на
-макетах того же шаблона. Итог — не более 15 слайдов.
+только подставляет в них текст. Слайды решения не строятся с нуля: скрипт
+берёт слайды-примеры того же шаблона (12–29), заполняет их фигуры текстом
+и картинками и переставляет в нужном порядке, а неиспользованное удаляет.
+Так сохраняются фон, рамки, иконки и типографика оригинала.
 
-    .venv/bin/python scripts/build_presentation.py docs/presentation.json --out "unecon.tech — Слабые сигналы.pptx"
+    .venv/bin/python scripts/build_presentation.py docs/presentation.json \
+        --out "unecon.tech — Слабые сигналы.pptx"
 
 Формат JSON: см. docs/presentation.example.json (создаётся этим же скриптом
-при запуске с --example).
+при запуске с --example). Слайд решения описывается так:
+
+    {"layout": "photo", "title": "…", "bullets": ["…"], "figure": "stages.png"}
+
+Ключ ``layout`` выбирает макет из RECIPES; без него слайд собирается
+по-старому — заголовок и маркированный список на «Заголовке и объекте».
+Картинки ищутся в docs/presentation-figures/ (их делает
+scripts/presentation_figures.py) либо по абсолютному пути.
 
 Контакты участников (ник, телефон, место работы/учёбы) в JSON не хранятся —
 репозиторий публичный. Они подмешиваются при сборке из КОМАНДА.md
@@ -19,17 +29,36 @@
 from __future__ import annotations
 
 import argparse
+import copy
 import json
+import os
 import re
 import sys
 from pathlib import Path
 
+from PIL import Image as PILImage
 from pptx import Presentation
+from pptx.dml.color import RGBColor
+from pptx.enum.text import MSO_ANCHOR
 from pptx.util import Pt
 
 ROOT = Path(__file__).resolve().parents[1]
 TEMPLATE = (ROOT.parent / "ВАЖНО - ТЗ и материалы от организаторов" / "ЛЦТ2026 Шаблон презентации.pptx")
 TEAM_FILE = ROOT.parent / "КОМАНДА.md"
+FIGURES = ROOT / "docs" / "presentation-figures"
+EMU = 914400
+A_NS = "http://schemas.openxmlformats.org/drawingml/2006/main"
+P_NS = "http://schemas.openxmlformats.org/presentationml/2006/main"
+
+# Палитра слайда «Оформление» шаблона. Нужна там, где в слайде-примере текст
+# набран «образцом» — светло-серым по светлому фону.
+INK = "1C1D22"          # базовый тёмный
+DEEP = "310F53"         # акцент: тёмно-фиолетовый
+CRIMSON = "FF0053"      # акцент: основной
+
+#: правее этой отметки идёт полоса логотипов организаторов — плашку
+#: заголовка туда пускать нельзя
+LOGOS_LEFT_IN = 7.30
 
 #: чем заменяется отсутствующий в КОМАНДА.md контакт — видно и на слайде, и в отчёте
 MISSING = "— заполнить"
@@ -58,10 +87,14 @@ EXAMPLE = {
     "tech_essence": "техническая суть решения",
     "marketing_essence": "маркетинговая суть и планы развития",
     "solution_slides": [
-        {"title": "Архитектура", "bullets": ["…"]},
-        {"title": "Методология", "bullets": ["…"]},
-        {"title": "Качество модели", "bullets": ["…"]},
-        {"title": "Демо", "bullets": ["…"]},
+        {"layout": "photo", "title": "Заголовок-утверждение",
+         "bullets": ["…"], "figure": "stages.png"},
+        {"layout": "points", "title": "…", "figure": "pipeline.png",
+         "steps": ["…"]},
+        {"layout": "stats-donut", "title": "…", "figure": "features.png",
+         "cards": [{"title": "0,819", "text": "…"}]},
+        {"title": "Без layout — как раньше: заголовок и список",
+         "bullets": ["…"]},
     ],
 }
 
@@ -197,7 +230,8 @@ def fit_size(text: str, width_in: float, height_in: float, max_pt: float, min_pt
 
 def set_text(shape, text: str, size: float | None = None,
              fit: tuple[float, float] | None = None, where: str = "",
-             box: tuple[float, float] | None = None) -> None:
+             box: tuple[float, float] | None = None,
+             color: str | None = None) -> None:
     """Заменить текст фигуры, сохранив форматирование первого абзаца.
 
     ``fit=(max_pt, min_pt)`` — подобрать кегль под размер рамки. Если не
@@ -205,10 +239,13 @@ def set_text(shape, text: str, size: float | None = None,
     ``box=(ширина, высота)`` в дюймах — считать по этой рамке, а не по
     габаритам фигуры (нужно для заголовков: их рамка объявлена в одну
     строку, а места под ними больше).
+
+    ``color`` — шестнадцатеричный цвет. В слайдах-примерах шаблона текст
+    задуман как «образец» и набран очень светлым; на настоящем содержании
+    это нечитаемо, поэтому цвет выставляется явно — из палитры шаблона.
     """
     tf = shape.text_frame
     first = tf.paragraphs[0]
-    font_ref = first.runs[0].font if first.runs else None
     for p in list(tf.paragraphs)[1:]:
         p._p.getparent().remove(p._p)
     for r in list(first.runs)[1:]:
@@ -218,14 +255,20 @@ def set_text(shape, text: str, size: float | None = None,
         first.runs[0].text = lines[0]
     else:
         first.text = lines[0]
+    # Остальные абзацы — копии первого: так к ним переходят и свойства
+    # абзаца (маркер, отступ), и свойства прогона (кегль, цвет). Если
+    # создавать абзац с нуля, он берёт умолчание плейсхолдера, а в этом
+    # шаблоне умолчание светлое — «под образец» — и текст теряется.
+    body = first._p.getparent()
     for line in lines[1:]:
-        p = tf.add_paragraph()
-        run = p.add_run()
-        run.text = line
-        if font_ref is not None:
-            run.font.size = font_ref.size
-            run.font.name = font_ref.name
-            run.font.bold = font_ref.bold
+        el = copy.deepcopy(first._p)
+        runs = el.findall(f"{{{A_NS}}}r")
+        for extra in runs[1:]:
+            el.remove(extra)
+        if runs:
+            t = runs[0].find(f"{{{A_NS}}}t")
+            t.text = line
+        body.append(el)
 
     if fit:
         w, h = box or (shape.width / 914400, shape.height / 914400)
@@ -236,12 +279,16 @@ def set_text(shape, text: str, size: float | None = None,
     if size:
         # снимаем stale-масштаб автоподбора шаблона, иначе PowerPoint наложит его
         # поверх выставленного кегля
-        for tag in tf._txBody.findall(".//{http://schemas.openxmlformats.org/drawingml/2006/main}normAutofit"):
+        for tag in tf._txBody.findall(f".//{{{A_NS}}}normAutofit"):
             tag.attrib.pop("fontScale", None)
             tag.attrib.pop("lnSpcReduction", None)
         for p in tf.paragraphs:
             for r in p.runs:
                 r.font.size = Pt(size)
+    if color:
+        for p in tf.paragraphs:
+            for r in p.runs:
+                r.font.color.rgb = RGBColor.from_string(color)
 
 
 def by_id(slide, shape_id: int):
@@ -249,6 +296,353 @@ def by_id(slide, shape_id: int):
         if sh.shape_id == shape_id:
             return sh
     raise KeyError(shape_id)
+
+
+def drop(slide, *shape_ids: int) -> None:
+    for sid in shape_ids:
+        sh = by_id(slide, sid)
+        sh._element.getparent().remove(sh._element)
+
+
+#: адрес стенда — его же видит жюри; в шаблоне в адресной строке рамки
+#: браузера стоит «www.lider.com»
+STAND_URL = "signals.digital-projects.tech"
+
+
+def retype_address_bars(slide, url: str = STAND_URL) -> None:
+    """Подставить адрес стенда в адресные строки рамок браузера.
+
+    Текстовые поля лежат внутри групп-рамок макета «Демо», поэтому обходим
+    дерево фигур рекурсивно и ищем по содержимому.
+    """
+    def scale_of(group) -> float:
+        """Во сколько раз координаты внутри группы мельче слайдовых."""
+        xfrm = group._element.find(f"{{{P_NS}}}grpSpPr").find(f"{{{A_NS}}}xfrm")
+        ext = xfrm.find(f"{{{A_NS}}}ext")
+        ch = xfrm.find(f"{{{A_NS}}}chExt")
+        if ext is None or ch is None or not int(ch.get("cx")):
+            return 1.0
+        return int(ext.get("cx")) / int(ch.get("cx"))
+
+    def walk(shapes, scale=1.0):
+        for sh in shapes:
+            if sh.shape_type is not None and str(sh.shape_type).startswith("GROUP"):
+                walk(sh.shapes, scale * scale_of(sh))
+            elif sh.has_text_frame and "lider" in sh.text_frame.text.lower():
+                # адрес длиннее шаблонного «www.lider.com», поэтому кегль
+                # подбираем под ширину строки (внутри группы она в своём
+                # масштабе — иначе получится втрое крупнее и текст обрежется)
+                # адрес — одно «слово», переносить его некуда, поэтому
+                # кегль считаем прямо по ширине, а не через fit_size
+                w = sh.width / EMU * scale - INSET_W
+                sh.text_frame.word_wrap = False
+                sh.text_frame.vertical_anchor = MSO_ANCHOR.MIDDLE
+                set_text(sh, url, size=round(min(9.0, w * 72 / (len(url) * CHAR_W)), 1),
+                         where="адресная строка")
+    walk(slide.shapes)
+
+
+# ------------------------------------------------------- заголовок и плашка
+
+def set_pill(slide, pill_id: int, title: str, pt: float) -> None:
+    """Подогнать ширину цветной плашки под длину заголовка.
+
+    В шаблоне плашка рассчитана на короткое слово («ДЕМО»), а заголовки у
+    нас — утверждения. Растягиваем её по тексту, но не шире поля слайда.
+    """
+    pill = by_id(slide, pill_id)
+    width_in = max(len(line) for line in title.split("\n")) * pt * CHAR_W / 72
+    left_in = pill.left / EMU
+    pill.width = int(min(LOGOS_LEFT_IN - left_in, width_in + 0.58) * EMU)
+
+
+#: заголовок не должен залезать под логотипы, поэтому меряем его по узкой
+#: рамке — скрипт сам уменьшит кегль, а не вылезет вправо
+TITLE_BOX = (6.55, 0.55)
+
+
+def put_title(slide, spec: dict, title_id: int, where: str, *,
+              pill: int | None = None, box: tuple[float, float] | None = None,
+              fit: tuple[float, float] = (17, 10.5),
+              color: str | None = None) -> None:
+    title = spec["title"]
+    shape = by_id(slide, title_id)
+    if pill is not None:
+        # в слайдах-примерах рамка заголовка бывает шириной в одно слово
+        # («ДЕМО»), и утверждение в ней переносится и вылезает вверх
+        shape.width = int((LOGOS_LEFT_IN - shape.left / EMU - 0.05) * EMU)
+    w, h = box or TITLE_BOX
+    pt = fit_size(title, w, h, fit[0], fit[1])
+    set_text(shape, title, fit=fit, where=where, box=(w, h), color=color)
+    if pill is not None:
+        set_pill(slide, pill, title, pt)
+
+
+# --------------------------------------------------------------- картинки
+
+def figure_path(name: str) -> Path:
+    p = Path(name)
+    if not p.is_absolute():
+        p = FIGURES / name
+    if not p.exists():
+        sys.exit(f"нет картинки {p} — сначала запустите scripts/presentation_figures.py")
+    return p
+
+
+def put_picture(slide, rect: tuple[int, int, int, int], name: str):
+    """Вписать картинку в прямоугольник (EMU) с сохранением пропорций."""
+    path = figure_path(name)
+    left, top, w, h = rect
+    iw, ih = PILImage.open(path).size
+    k = min(w / iw, h / ih)
+    nw, nh = int(iw * k), int(ih * k)
+    return slide.shapes.add_picture(str(path), left + (w - nw) // 2,
+                                    top + (h - nh) // 2, nw, nh)
+
+
+def rect_of(shape, pad_in: float = 0.0) -> tuple[int, int, int, int]:
+    pad = int(pad_in * EMU)
+    return (shape.left + pad, shape.top + pad,
+            shape.width - 2 * pad, shape.height - 2 * pad)
+
+
+def replace_with_picture(slide, holder_id: int, name: str, pad_in: float = 0.0):
+    """Заменить фигуру-заглушку (плейсхолдер картинки, диаграмму) картинкой."""
+    holder = by_id(slide, holder_id)
+    rect = rect_of(holder, pad_in)
+    drop(slide, holder_id)
+    return put_picture(slide, rect, name)
+
+
+def fill_picture(slide, holder_id: int, name: str):
+    """Залить прямоугольник картинкой целиком, обрезав лишнее по краям.
+
+    Нужно для полосных рамок макета «Фотографии»: пустые поля рядом с
+    фиолетовым фоном выглядели бы заплаткой.
+    """
+    holder = by_id(slide, holder_id)
+    left, top, w, h = rect_of(holder)
+    drop(slide, holder_id)
+    path = figure_path(name)
+    iw, ih = PILImage.open(path).size
+    k = max(w / iw, h / ih)
+    nw, nh = int(iw * k), int(ih * k)
+    pic = slide.shapes.add_picture(str(path), left, top, nw, nh)
+    # обрезаем выступающее, а не растягиваем картинку
+    if nw > w:
+        c = (nw - w) / nw / 2
+        pic.crop_left = pic.crop_right = c
+    if nh > h:
+        c = (nh - h) / nh / 2
+        pic.crop_top = pic.crop_bottom = c
+    pic.left, pic.top, pic.width, pic.height = left, top, w, h
+    return pic
+
+
+# ------------------------------------------------------------ блоки текста
+
+def put_block(slide, spec_items: list[dict], pairs: list[tuple[int, int]],
+              no: int, *, head_fit=(15, 9), body_fit=(12, 7.5),
+              numbers: list[int] | None = None,
+              head_color: str = DEEP, body_color: str = INK,
+              number_color: str = CRIMSON) -> None:
+    """Заполнить пары «заголовок карточки / текст карточки».
+
+    Кегль подбирается один на все карточки — иначе колонки выглядят
+    разнокалиберно. Лишние пары (и их номера) удаляются со слайда.
+    """
+    head_pt = min((fit_size(it.get("title", ""), *_wh(slide, hid), *head_fit)
+                   for it, (hid, _) in zip(spec_items, pairs)), default=head_fit[0])
+    body_pt = min((fit_size(it.get("text", ""), *_wh(slide, bid), *body_fit)
+                   for it, (_, bid) in zip(spec_items, pairs)), default=body_fit[0])
+    for i, (hid, bid) in enumerate(pairs):
+        if i < len(spec_items):
+            it = spec_items[i]
+            set_text(by_id(slide, hid), it.get("title", ""), size=head_pt,
+                     where=f"{no}/карточка {i + 1} заголовок", color=head_color)
+            set_text(by_id(slide, bid), it.get("text", ""), size=body_pt,
+                     where=f"{no}/карточка {i + 1}", color=body_color)
+            if numbers and i < len(numbers):
+                # в шаблоне номера лежат в макете, а в слайде-примере пусты
+                set_text(by_id(slide, numbers[i]), f"{i + 1:02d}",
+                         where=f"{no}/номер {i + 1}", color=number_color)
+        else:
+            drop(slide, hid, bid)
+            if numbers and i < len(numbers):
+                drop(slide, numbers[i])
+
+
+def _wh(slide, shape_id: int) -> tuple[float, float]:
+    sh = by_id(slide, shape_id)
+    return sh.width / EMU, sh.height / EMU
+
+
+def put_list(slide, shape_id: int, lines: list[str], no: int, where: str,
+             fit=(13, 8), color: str = INK) -> None:
+    text = "\n".join(lines)
+    w, h = _wh(slide, shape_id)
+    # у списка есть межабзацный отступ: считаем каждый пункт как строку с запасом
+    pt = fit_size(text + "\n" * len(lines), w, h, fit[0], fit[1])
+    if not fits(text + "\n" * len(lines), w, h, pt):
+        overflow.append(f"{no}/{where}: {pt:g} пт не хватает при {h:.2f}″")
+    set_text(by_id(slide, shape_id), text, size=pt, where=f"{no}/{where}",
+             color=color)
+
+
+# ------------------------------------------------------------------ макеты
+#
+# Каждый макет — слайд-пример шаблона (индекс с нуля) и функция, которая
+# раскладывает по его фигурам содержимое из JSON. Номера фигур взяты из
+# самого шаблона, поэтому оформление остаётся оригинальным.
+
+def _photo(slide, sl, no):                                   # шаблон, слайд 14
+    """Белая карточка с текстом слева, картинка во всю высоту справа."""
+    put_title(slide, sl, 3, f"{no}/заголовок", box=(5.15, 0.70), fit=(17, 11),
+              color=DEEP)
+    put_list(slide, 7, sl.get("bullets", []), no, "текст", fit=(12.5, 8))
+    fill_picture(slide, 4, sl["figure"])
+
+
+def _points(slide, sl, no):                                  # шаблон, слайд 20
+    """Схема в белой карточке слева, пять плашек-пунктов справа."""
+    put_title(slide, sl, 14, f"{no}/заголовок", pill=2)
+    card = by_id(slide, 15)
+    drop(slide, 4)
+    put_picture(slide, rect_of(card, 0.22), sl["figure"])
+    steps = sl.get("steps", [])
+    ids = [5, 6, 7, 8, 9]
+    pills = [17, 18, 19, 23, 24]
+    pt = min((fit_size(s, *_wh(slide, i), 11.5, 7.5)
+              for s, i in zip(steps, ids)), default=11.5)
+    for i, sid in enumerate(ids):
+        if i < len(steps):
+            set_text(by_id(slide, sid), steps[i], size=pt,
+                     where=f"{no}/пункт {i + 1}", color=INK)
+        else:
+            drop(slide, sid, pills[i])
+
+
+def _stats_donut(slide, sl, no):                             # шаблон, слайд 23
+    """График слева, четыре подписи справа (светлый фон)."""
+    put_title(slide, sl, 14, f"{no}/заголовок", pill=2)
+    replace_with_picture(slide, 12, sl["figure"])
+    put_block(slide, sl.get("cards", []), [(3, 4), (5, 6), (7, 8), (9, 10)], no,
+              head_fit=(14, 9), body_fit=(10.5, 7.5), head_color=CRIMSON)
+
+
+def _stats_bars(slide, sl, no):                              # шаблон, слайд 22
+    """То же, но график шире: под график по темам."""
+    put_title(slide, sl, 15, f"{no}/заголовок", pill=2)
+    replace_with_picture(slide, 12, sl["figure"])
+    put_block(slide, sl.get("cards", []), [(3, 4), (5, 6), (7, 8), (9, 10)], no,
+              head_fit=(14, 9), body_fit=(10.5, 7.5), head_color=CRIMSON)
+
+
+def _photos(slide, sl, no):                                  # шаблон, слайд 19
+    """Текстовый блок слева-сверху, широкий кадр под ним и высокий справа.
+
+    В шаблоне справа две рамки друг над другом. Если кадров всего два,
+    верхняя правая растягивается на всю высоту столбца, а нижняя убирается:
+    два крупных кадра читаются, три мелких — нет.
+    """
+    put_title(slide, sl, 10, f"{no}/заголовок", pill=2)
+    put_list(slide, 6, sl.get("bullets", []), no, "текст", fit=(13, 8.5))
+    figs = sl.get("figures", [])
+    tall, strip = by_id(slide, 3), by_id(slide, 4)
+    if len(figs) < 3:
+        # у унаследованного плейсхолдера координаты берутся из макета;
+        # выставляем все четыре, иначе python-pptx запишет смещение 0,0
+        left, top, width = tall.left, tall.top, tall.width
+        bottom = strip.top + strip.height
+        tall.left, tall.top, tall.width = left, top, width
+        tall.height = bottom - top
+        drop(slide, 4)
+    for i, hid in enumerate((5, 3, 4)):                      # широкий, высокий, полоса
+        if i < len(figs):
+            replace_with_picture(slide, hid, figs[i])
+        elif i < 2:
+            drop(slide, hid)
+
+
+def _wide(slide, sl, no):                                    # шаблон, слайд 13
+    """Одна белая карточка во весь слайд: одна широкая схема или две рядом."""
+    put_title(slide, sl, 2, f"{no}/заголовок", box=(6.35, 1.05), fit=(18, 12))
+    card = by_id(slide, 4)
+    drop(slide, 3)
+    figs = sl.get("figures") or [sl["figure"]]
+    left, top, w, h = rect_of(card, 0.22)
+    step = w // len(figs)
+    for i, name in enumerate(figs):
+        put_picture(slide, (left + i * step, top, step, h), name)
+
+
+def _demo1(slide, sl, no):                                   # шаблон, слайд 26
+    """Кадр в рамке планшета по центру, три подписи снизу."""
+    put_title(slide, sl, 9, f"{no}/заголовок", pill=3)
+    retype_address_bars(slide)
+    replace_with_picture(slide, 2, sl["figure"])
+    caps = sl.get("captions", [])
+    ids = [4, 5, 6]
+    pt = min((fit_size(c, *_wh(slide, i), 12, 7.5)
+              for c, i in zip(caps, ids)), default=12)
+    for i, sid in enumerate(ids):
+        if i < len(caps):
+            set_text(by_id(slide, sid), caps[i], size=pt,
+                     where=f"{no}/подпись {i + 1}", color=INK)
+        else:
+            drop(slide, sid)
+
+
+def _demo2(slide, sl, no):                                   # шаблон, слайд 27
+    """Два кадра в рамках браузера, под каждым подпись."""
+    put_title(slide, sl, 55, f"{no}/заголовок", pill=2)
+    retype_address_bars(slide)
+    figs = sl.get("figures", [])
+    for i, hid in enumerate((5, 6)):
+        if i < len(figs):
+            replace_with_picture(slide, hid, figs[i])
+    caps = sl.get("captions", [])
+    pt = min((fit_size(c, *_wh(slide, i), 12, 7.5)
+              for c, i in zip(caps, (3, 4))), default=12)
+    for i, sid in enumerate((3, 4)):
+        set_text(by_id(slide, sid), caps[i] if i < len(caps) else "",
+                 size=pt, where=f"{no}/подпись {i + 1}", color=INK)
+
+
+def _grid6(slide, sl, no):                                   # шаблон, слайд 18
+    """Шесть нумерованных блоков в две колонки."""
+    put_title(slide, sl, 14, f"{no}/заголовок", pill=23)
+    for bid in (3, 5, 7, 9, 11, 13):
+        # в шаблоне под описание отведена одна строка, между блоками 1,7″
+        # свободных: растягиваем рамку, чтобы текст шёл нормальным кеглем
+        by_id(slide, bid).height = int(1.30 * EMU)
+    put_block(slide, sl.get("cards", []),
+              [(2, 3), (4, 5), (6, 7), (8, 9), (10, 11), (12, 13)], no,
+              head_fit=(13.5, 9), body_fit=(12, 8),
+              numbers=[15, 16, 17, 18, 19, 20])
+
+
+def _cols4(slide, sl, no):                                   # шаблон, слайд 16
+    """Четыре колонки-карточки с номерами."""
+    put_title(slide, sl, 14, f"{no}/заголовок", pill=10)
+    put_block(slide, sl.get("cards", []), [(2, 3), (4, 5), (6, 7), (8, 9)], no,
+              head_fit=(13.5, 9), body_fit=(12, 8),
+              numbers=[15, 16, 17, 18])
+
+
+#: имя макета в JSON → (индекс слайда-примера в шаблоне, функция заполнения)
+RECIPES = {
+    "photo": (13, _photo),
+    "points": (19, _points),
+    "stats-donut": (22, _stats_donut),
+    "stats-bars": (21, _stats_bars),
+    "wide": (12, _wide),
+    "photos": (18, _photos),
+    "demo1": (25, _demo1),
+    "demo2": (26, _demo2),
+    "grid6": (17, _grid6),
+    "cols4": (15, _cols4),
+}
 
 
 def delete_slide(prs: Presentation, index: int) -> None:
@@ -264,6 +658,46 @@ def move_slide(prs: Presentation, old: int, new: int) -> None:
     el = items[old]
     sld_ids.remove(el)
     sld_ids.insert(new, el)
+
+
+#: колонтитулы макета (дата, подвал, номер слайда) — их не трогаем
+FOOTER_PLACEHOLDERS = {2, 3, 4}
+
+
+def clear_layout_samples(prs: Presentation) -> None:
+    """Стереть «Образец текста» из макетов, оставшихся в презентации.
+
+    PowerPoint текст плейсхолдеров макета не показывает, а LibreOffice при
+    экспорте в PDF рисует его под содержимым слайда — на слайде появляются
+    призраки «Образец текста» и «ОБРАЗЕЦ ЗАГОЛОВКА». PDF мы отдаём жюри,
+    поэтому чистим; на дизайн это не влияет — весь видимый текст лежит
+    в самих слайдах.
+    """
+    seen: set[int] = set()
+    for slide in prs.slides:
+        layout = slide.slide_layout
+        if id(layout._element) in seen:
+            continue
+        seen.add(id(layout._element))
+        for sh in layout.shapes:
+            if not (sh.is_placeholder and sh.has_text_frame):
+                continue
+            if sh.placeholder_format.idx in FOOTER_PLACEHOLDERS:
+                continue
+            sh.text_frame.clear()
+
+
+def reorder(prs: Presentation, keep: list[int]) -> None:
+    """Оставить слайды с индексами keep в указанном порядке, прочие удалить."""
+    lst = prs.slides._sldIdLst
+    items = list(lst)
+    for el in items:
+        lst.remove(el)
+    for i in keep:
+        lst.append(items[i])
+    for i, el in enumerate(items):
+        if i not in keep:
+            prs.part.drop_rel(el.rId)
 
 
 def fill_mandatory(prs: Presentation, d: dict, people: dict[str, dict[str, str]]) -> None:
@@ -316,6 +750,13 @@ def fill_mandatory(prs: Presentation, d: dict, people: dict[str, dict[str, str]]
     set_text(by_id(s11, 7), d["marketing_essence"], size=col_pt, where="11/маркетинговая суть")
 
 
+def fill_solution_slide(prs: Presentation, sl: dict, no: int) -> int:
+    """Заполнить слайд-пример шаблона содержимым JSON; вернуть его индекс."""
+    idx, fn = RECIPES[sl["layout"]]
+    fn(prs.slides[idx], sl, no)
+    return idx
+
+
 def add_solution_slide(prs: Presentation, title: str, bullets: list[str], no: int) -> None:
     layout = next(l for l in prs.slide_layouts if l.name == "Заголовок и объект")
     s = prs.slides.add_slide(layout)
@@ -339,12 +780,54 @@ def add_solution_slide(prs: Presentation, title: str, bullets: list[str], no: in
             r.font.size = Pt(pt)
 
 
+# ------------------------------------------------------------------- PDF
+
+SOFFICE = Path("/opt/homebrew/bin/soffice")
+#: каталоги со шрифтами: системные плюс те, куда установлен Montserrat
+FONT_DIRS = [Path.home() / "Library" / "Fonts", Path("/Library/Fonts"),
+             Path("/System/Library/Fonts")]
+
+
+def export_pdf(pptx: Path) -> Path | None:
+    """Сконвертировать презентацию в PDF рядом с ней.
+
+    LibreOffice в консольном режиме не видит шрифты macOS и молча
+    подставляет свою антикву вместо Montserrat, поэтому передаём ему
+    собственный fontconfig со списком каталогов. Профиль тоже отдельный:
+    иначе кэш шрифтов из прошлого запуска переживает исправление.
+    """
+    import subprocess
+    import tempfile
+
+    if not SOFFICE.exists():
+        print(f"\nPDF не собран: нет {SOFFICE}", file=sys.stderr)
+        return None
+    tmp = Path(tempfile.mkdtemp(prefix="ws-pdf-"))
+    conf = tmp / "fonts.conf"
+    dirs = "\n".join(f"  <dir>{d}</dir>" for d in FONT_DIRS if d.exists())
+    conf.write_text(
+        '<?xml version="1.0"?>\n<!DOCTYPE fontconfig SYSTEM "fonts.dtd">\n'
+        f"<fontconfig>\n{dirs}\n  <cachedir>{tmp / 'fc'}</cachedir>\n</fontconfig>\n")
+    out = pptx.with_suffix(".pdf")
+    res = subprocess.run(
+        [str(SOFFICE), f"-env:UserInstallation=file://{tmp / 'profile'}",
+         "--headless", "--convert-to", "pdf", "--outdir", str(pptx.parent), str(pptx)],
+        env={**os.environ, "FONTCONFIG_FILE": str(conf)},
+        capture_output=True, text=True)
+    if res.returncode != 0 or not out.exists():
+        print(f"\nPDF не собран: {res.stderr.strip()[:200]}", file=sys.stderr)
+        return None
+    return out
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("content", nargs="?", default="docs/presentation.json")
     ap.add_argument("--out", default="Презентация unecon.tech.pptx")
     ap.add_argument("--team", default=str(TEAM_FILE),
                     help="файл с контактами участников (вне репозитория)")
+    ap.add_argument("--pdf", action="store_true",
+                    help="сразу сконвертировать в PDF рядом (LibreOffice)")
     ap.add_argument("--example", action="store_true", help="записать пример JSON и выйти")
     args = ap.parse_args()
 
@@ -359,23 +842,42 @@ def main() -> None:
     prs = Presentation(TEMPLATE)
     fill_mandatory(prs, d, people)
 
-    # Сначала добавляем слайды решения (они встают в конец), и только потом
-    # удаляем лишние слайды шаблона: если удалить раньше, python-pptx выдаёт
-    # новым слайдам имена удалённых частей и файл получается битым.
+    # Слайды решения: те, у кого есть layout, заполняются прямо в слайдах-
+    # примерах шаблона (порядок наводим потом); остальные — как раньше,
+    # добавляются в конец на макете «Заголовок и объект».
     n_template = len(prs.slides)
+    order: list[int] = [6, 7, 8, 9, 10]                 # обязательные 7–11
+    used: set[int] = set()
+    extra = 0
     for i, sl in enumerate(d.get("solution_slides", []), start=12):
-        add_solution_slide(prs, sl["title"], sl.get("bullets", []), i)
+        if sl.get("layout"):
+            if sl["layout"] not in RECIPES:
+                sys.exit(f"слайд {i}: неизвестный layout {sl['layout']!r}")
+            idx = fill_solution_slide(prs, sl, i)
+            if idx in used:
+                sys.exit(f"слайд {i}: макет {sl['layout']!r} уже занят другим слайдом")
+            used.add(idx)
+            order.append(idx)
+        else:
+            add_solution_slide(prs, sl["title"], sl.get("bullets", []), i)
+            order.append(n_template + extra)
+            extra += 1
 
-    # Оставляем обязательные 7–11 (индексы 6..10) и всё добавленное; идём с конца.
-    for i in range(n_template - 1, -1, -1):
-        if not 6 <= i <= 10:
-            delete_slide(prs, i)
+    # Ставим слайды в порядке JSON и выбрасываем всё неиспользованное.
+    # Удаляем после наполнения: если удалить раньше, python-pptx выдаёт новым
+    # слайдам имена удалённых частей и файл получается битым.
+    reorder(prs, order)
+    clear_layout_samples(prs)
 
     total = len(prs.slides)
     if total > 15:
         sys.exit(f"слайдов {total} — больше 15, сократите solution_slides")
     prs.save(args.out)
     print(f"готово: {args.out} ({total} слайдов)")
+    if args.pdf:
+        pdf = export_pdf(Path(args.out))
+        if pdf:
+            print(f"готово: {pdf}")
 
     if missing_contacts:
         print("\nНЕ ХВАТАЕТ ДАННЫХ (на слайде стоит заглушка «%s»):" % MISSING)

@@ -24,25 +24,34 @@
   "marketing_essence": "маркетинговая суть и планы развития",
   "solution_slides": [
     {
-      "title": "Архитектура",
+      "layout": "photo",
+      "title": "Заголовок-утверждение",
       "bullets": [
+        "…"
+      ],
+      "figure": "stages.png"
+    },
+    {
+      "layout": "points",
+      "title": "…",
+      "figure": "pipeline.png",
+      "steps": [
         "…"
       ]
     },
     {
-      "title": "Методология",
-      "bullets": [
-        "…"
+      "layout": "stats-donut",
+      "title": "…",
+      "figure": "features.png",
+      "cards": [
+        {
+          "title": "0,819",
+          "text": "…"
+        }
       ]
     },
     {
-      "title": "Качество модели",
-      "bullets": [
-        "…"
-      ]
-    },
-    {
-      "title": "Демо",
+      "title": "Без layout — как раньше: заголовок и список",
       "bullets": [
         "…"
       ]
