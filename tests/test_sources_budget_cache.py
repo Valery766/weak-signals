@@ -344,6 +344,12 @@ def test_новостное_хранилище_отличает_отказ_ба�
         raise SQLAlchemyError("база занята")
 
     monkeypatch.setattr(N, "Session", взрыв)
+    # Запасной путь запросами к базе (WS_NEWS_CACHE=0).
+    src.use_cache = False
+    assert src.year_counts("agentic payments", [2025, 2026]) is None
+    # Основной путь — снимок в памяти: снимка ещё нет, база не ответила.
+    src.use_cache = True
+    src.store.cache = type("Снимок", (), {"rows": взрыв, "degraded": False})()
     assert src.year_counts("agentic payments", [2025, 2026]) is None
 
 
