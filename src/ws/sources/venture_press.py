@@ -464,6 +464,13 @@ class _Site:
             return cached
         if self.off:
             return None
+        if runctx.stopped():
+            # Прогон вышел за жёсткий дедлайн. Пустой список, а не None:
+            # None — «площадка не ответила», и серия таких ответов выключила
+            # бы площадку (`SITE_FAILS`) для всех следующих запросов процесса.
+            if runctx.stop_logged_once():
+                log.warning("венчурная пресса: прогон вышел за жёсткий дедлайн — обращения не делались")
+            return []
         params = {"search": term, "per_page": per_page,
                   "_fields": "id,date,link,title,excerpt"}
         if by_date:

@@ -16,6 +16,8 @@ import time
 
 import httpx
 
+from . import runctx
+
 UA = "weak-signals/0.1 (https://digital-projects.tech; valeracerevko766@gmail.com)"
 
 TIMEOUT = 20.0
@@ -91,6 +93,13 @@ def request(url: str, params: dict | None = None, headers: dict | None = None,
     чтобы отказ был виден в `/api/health` и в отчёте о прогоне, а не только
     в логе контейнера.
     """
+    if runctx.stopped():
+        # Прогон вышел за жёсткий дедлайн (`runctx.stop_after`): в сеть не
+        # идём и отказом источника это не считаем — виновато время, не он.
+        if runctx.stop_logged_once():
+            log.warning("%s: прогон вышел за жёсткий дедлайн — обращение не делалось",
+                        url.split("?")[0])
+        return None
     last = ""
     for attempt in range(retries):
         try:

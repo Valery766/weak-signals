@@ -122,8 +122,8 @@ import re
 import threading
 import time
 import uuid
-from collections import Counter
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from collections import Counter, deque
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, as_completed, wait
 from concurrent.futures import TimeoutError as FuturesTimeout
 from dataclasses import dataclass, replace
 from datetime import date
@@ -270,7 +270,7 @@ GNEWS_BUDGET_KEY = "gnews"
 YANDEX_BUDGET_KEY = "yandex"
 
 # --- бюджеты времени -------------------------------------------------------
-# Ответ жюри обязан быть ограничен сверху. Два потолка, оба мягкие: по их
+# Ответ жюри обязан быть ограничен сверху. Потолков несколько; по их
 # истечении конвейер не падает, а отдаёт то, что успел, с честной отметкой.
 #
 # `PIPELINE_BUDGET_S` — общий бюджет прогона. После него признаки по
@@ -279,31 +279,80 @@ YANDEX_BUDGET_KEY = "yandex"
 # что есть. 900 секунд — обычный режим (явное `deep=false`): медиана
 # холодного прогона 404 с, худший наблюдаемый нормальный — 471 с.
 #
+# Дедлайн фазы «признаки и подтверждения» с 25.09.2026 ЖЁСТКИЙ. До этого он
+# проверялся между пачками признаков и перед стартом поиска, а начатое
+# доводилось до конца: на холодном глубоком прогоне по робототехнике 24.09
+# одна пачка из двенадцати кандидатов шла 521 с (879 → 1400 с от старта —
+# очередь GitHub, рукопожатия TLS по 20 с, повторы OpenAlex), фаза закончилась
+# на 400 с позже дедлайна, ответ занял 25,9 мин при обещанных 20. Теперь:
+# за `PHASE_GRACE_S` до дедлайна новые кандидаты не берутся (очередь
+# останавливается, незапущенные — «не проверено по времени»), а в сам дедлайн
+# ставится отметка `runctx.stop_after`: коннекторы в сеть не ходят, очередь
+# GitHub не начинает ожидания, начатые задания доканчиваются по кэшу и
+# первоисточникам, а что не успело — честно названо непосчитанным.
+#
 # `CARD_BUDGET_S` — бюджет шага карточек, отдельный: шаг стоит после общего
 # дедлайна и обязан отработать даже тогда, когда общий бюджет уже исчерпан.
-# 90 секунд: фактически шаг занимает 8–14 с (замер по двенадцати глубоким
-# прогонам 23.09.2026), 90 покрывают шесть обрывов соединения с моделью подряд.
+# Фактически шаг занимает 8–14 с (замер по двенадцати глубоким прогонам
+# 23.09.2026); 150 с покрывают обрыв соединения с основной моделью и переход
+# на запасную у всех пятнадцати карточек в пять потоков (24.09 при 90 с и
+# трёх обрывах подряд без карточки остались все пятнадцать позиций ТОП —
+# для жюри это недопустимо). Обрыв соединения на шаге карточки теперь ведёт
+# к запасной модели сразу, без повтора (`llm.write_card`, `retry_transport`),
+# а карточка, которую модель так и не написала к концу бюджета, собирается
+# по данным (`data_card`) — пустых полей у позиции ТОП нет.
 PIPELINE_BUDGET_S = float(os.getenv("WS_PIPELINE_BUDGET_S") or 900)
+# За сколько секунд до дедлайна фазы очередь перестаёт брать новых
+# кандидатов: начатому заданию даётся ровно столько, чтобы закончиться к
+# дедлайну (типичный кандидат на холодном кэше — 3–5 с, худший — один
+# таймаут источника 20 с плюс паузы очередей).
+PHASE_GRACE_S = float(os.getenv("WS_PHASE_GRACE_S") or 60)
+# Потолок шага извлечения (предохранитель, не рабочий режим): штатно шаг
+# занимает 30–50 с; после потолка не начатые пакеты документов в модель не
+# идут, а сами документы остаются в пуле для подтверждений и проверки названий
+# (`llm.extract_technologies`, `deadline`).
+EXTRACT_BUDGET_S = float(os.getenv("WS_EXTRACT_BUDGET_S") or 300)
+# Сколько конвейер ждёт генерацию гипотез аналитика, когда извлечение уже
+# закончилось, а срезы ещё пишутся. Генерация идёт параллельно сбору и
+# извлечению (обычно 60–120 с, за которые они и проходят), но третий срез
+# на холодном прогоне 24.09 писался 237 с (обрыв, повтор, таймаут чтения),
+# и шаг «извлечение и фильтр» простоял 182 с. Теперь ждём не дольше этого,
+# берём срезы, которые успели (`hypotheses.Partial`), опоздавший дописывается
+# только в кэш модели.
+HYP_WAIT_S = float(os.getenv("WS_HYP_WAIT_S") or 60)
+# Потолок ПЕРВОЙ фазы подтверждений — гипотез аналитика (от начала фазы):
+# они дешевы (два обращения веб-поиска, одно к ленте, бесплатные индексы) и
+# идут перед живыми кандидатами, чтобы дедлайн срезал низкоприоритетный хвост
+# живых, а не канал целиком (24.09: 51 из 56 гипотез «не проверено по
+# времени» — они стояли второй фазой). Гипотеза, до которой фаза не дошла за
+# свой потолок, — «не проверена по времени» (`cut_by_deadline`), и только так.
+HYP_PHASE_S = float(os.getenv("WS_HYP_PHASE_S") or 180)
+HYP_PHASE_NORMAL_S = float(os.getenv("WS_HYP_PHASE_NORMAL_S") or 120)
 # Глубокий поиск — тот же конвейер с бюджетами побольше: организаторы назвали
 # приемлемым временем ответа «до 20 минут» (сессия вопросов и ответов
 # 16.09.2026), а обычный режим держит 4–9 минут. Множитель `DEEP_DEPTH`
 # поднимает потолок пула документов и бюджет кандидатов (`runctx.depth`),
 # научные индексы получают весь широкий список фраз. Дедлайн конвейера
-# `DEEP_PIPELINE_S` = 1000 с: он должен быть больше фазы «признаки и
-# подтверждения» ПАРНОГО прогона типичного размера — два одновременных
-# прогона по 250 кандидатов делят общий шаг TechCrunch, и их фаза после
-# отказа от синонимов (`EVIDENCE_NAME_AND_FIRMS`) занимает ≈ 760 с плюс сбор
-# 100–125 с и извлечение ≈ 50 с. Худший случай сверх дедлайна — канонизация
-# под отметкой отмены ≤ 60 с, карточки ≤ `CARD_BUDGET_S`, хвост ≤ 10 с:
-# 1000 + 60 + 90 + 10 = 1160 с < `WS_QUERY_TIMEOUT_S` = 1260 (app.py) — запас
-# 100 с до «ошибки по таймауту». Ожидаемый худший случай ответа ≈ 19,3 мин,
-# то есть в пределах обещанных «до 20 минут». С 25.09.2026 глубокий режим —
+# `DEEP_PIPELINE_S` = 940 с — жёсткий (см. `PHASE_GRACE_S`): фаза «признаки и
+# подтверждения» заканчивается не позже этой секунды от старта, что бы ни
+# делали источники. Арифметика ответа глубокого прогона:
+#   разбор запроса ≤ 30 + сбор и извлечение (сбор ≤ `DEEP_HARVEST_S`,
+#   извлечение ≤ `EXTRACT_BUDGET_S`, ожидание гипотез ≤ `HYP_WAIT_S`)
+#   + признаки и подтверждения — всё это до `DEEP_PIPELINE_S` = 940 с от старта
+#   + терминность 0 (после дедлайна индексы не спрашиваются)
+#   + канонизация ≤ 60 (под отметкой отмены `llm.cancel_after`)
+#   + карточки ≤ `CARD_BUDGET_S` = 150
+#   + хвост ≤ 10 (ранг, разделы, счётчики)
+#   = 940 + 60 + 150 + 10 = 1160 с < `WS_QUERY_TIMEOUT_S` = 1260 (app.py):
+# запас 100 с до «ошибки по таймауту», худший ответ 19,3 мин — в пределах
+# обещанных «до 20 минут». Ожидаемый холодный глубокий прогон — 15–17 мин:
+# канонизация обычно 3–60 с, карточки 10–20 с. С 25.09.2026 глубокий режим —
 # режим по умолчанию (`WS_DEEP_DEFAULT`, app.py); обычный остаётся для
 # явного `deep=false`.
 DEEP_DEPTH = float(os.getenv("WS_DEEP_DEPTH") or 2.0)
-DEEP_PIPELINE_S = float(os.getenv("WS_DEEP_PIPELINE_S") or 1000)
+DEEP_PIPELINE_S = float(os.getenv("WS_DEEP_PIPELINE_S") or 940)
 DEEP_HARVEST_S = float(os.getenv("WS_DEEP_HARVEST_S") or 600)
-CARD_BUDGET_S = float(os.getenv("WS_CARD_BUDGET_S") or 90)
+CARD_BUDGET_S = float(os.getenv("WS_CARD_BUDGET_S") or 150)
 # Потоков на шаге карточек. Квота каталога Yandex AI Studio — 10 одновременных
 # сессий генерации на все модели сразу, а стенд считает `WS_QUERY_WORKERS` = 2
 # запроса параллельно: 5 × 2 = 10, шесть потоков на два прогона давали 429 и
@@ -1436,11 +1485,20 @@ MERGE_DROP = {
 def _stem(w: str) -> str:
     """Грубая основа слова для сравнения имён: «robotic», «robots», «robot» →
     «robot»; «payments» → «payme»; «foundation» → «found». Для склейки двойников
-    точность не нужна, нужна устойчивость к словоформам."""
+    точность не нужна, нужна устойчивость к словоформам.
+
+    Множественное число снимается ДО обрезания основы, а не после: иначе
+    семибуквенное «markets» обрезалось до «marke», а шестибуквенное «market»
+    оставалось целым, и одно слово давало два разных стема. Ровно так
+    «prediction markets» и «prediction market platform» заняли два места в
+    ТОП финтеха 24.09.2026 — правило вложенности ядер (`select_top`) не
+    увидело общего слова. Для слов длиннее семи букв порядок ничего не
+    меняет (обрезание до пяти букв съедает окончание), для шестибуквенных —
+    тоже; правка касается только семибуквенных форм на «-s»."""
+    if len(w) > 4 and w.endswith("s") and not w.endswith("ss"):
+        w = w[:-1]
     if len(w) > 6:
         return w[:5]
-    if len(w) > 4 and w.endswith("s") and not w.endswith("ss"):
-        return w[:-1]
     return w
 
 
@@ -3234,6 +3292,21 @@ MATURE_PREFIXES = ("зрелая технология", "массовый про
                    "массовая технология", "давно в науке")
 
 
+def insufficient_evidence(docs: list[SourceDoc]) -> str | None:
+    """Первое правило исключения — документов мало; оно не смотрит ни на
+    признаки, ни на модель, поэтому вынесено отдельно: по нему гипотеза
+    аналитика без документов снимается ДО расчёта признаков (`run_query`),
+    не тратя на заведомо снятую позицию обращений к источникам."""
+    solid = [d for d in docs if d.trust_level <= 2]
+    if len(docs) < 2 or (not solid and len(docs) < 3):
+        return "недостаточно подтверждений: нет двух независимых источников (соцсети и блоги не считаются)"
+    # Абзац отчёта совпадает по общим словам направления; сигнал должен быть
+    # виден и в первичных источниках — новостях, коде, статьях, патентах.
+    if all(d.source_type == REPORT for d in docs):
+        return "недостаточно подтверждений: только цитаты из аналитических отчётов, нет первичных источников"
+    return None
+
+
 def exclusion_reason(name: str, pred, feats: dict, docs: list[SourceDoc],
                      name_stats: dict | None = None, today: date | None = None,
                      core_stats: dict | None = None,
@@ -3257,13 +3330,9 @@ def exclusion_reason(name: str, pred, feats: dict, docs: list[SourceDoc],
     хоть что-то из выдачи, снимает и сигналы организаторов — они считают
     слабым сигналом и swarm robotics со статьёй 2004 года.
     """
-    solid = [d for d in docs if d.trust_level <= 2]
-    if len(docs) < 2 or (not solid and len(docs) < 3):
-        return "недостаточно подтверждений: нет двух независимых источников (соцсети и блоги не считаются)"
-    # Абзац отчёта совпадает по общим словам направления; сигнал должен быть
-    # виден и в первичных источниках — новостях, коде, статьях, патентах.
-    if all(d.source_type == REPORT for d in docs):
-        return "недостаточно подтверждений: только цитаты из аналитических отчётов, нет первичных источников"
+    too_few = insufficient_evidence(docs)
+    if too_few:
+        return too_few
 
     # 0а. Независимость подтверждений: страница самого вендора в разделе
     # продуктов — это его реклама. Нужен хотя бы один документ, написанный
@@ -4092,8 +4161,64 @@ def blank_card(reason: str = "") -> dict:
     return card
 
 
+# Карточка по данным — когда модель к концу бюджета шага (`CARD_BUDGET_S`)
+# своей не написала. Заглушка «модель не ответила» во всех пяти полях
+# (`blank_card`) честна, но для жюри позиция ТОП без единого слова о
+# технологии выглядит как брак: на холодном прогоне 24.09.2026 после обрыва
+# соединения с основной моделью так остались все пятнадцать позиций. Теперь
+# поля собираются из того, что у позиции уже есть: имя, стадия и тренд по
+# методике, числовые факты о динамике, документы-подтверждения и их издания.
+# Это не текст модели, и карточка говорит об этом прямо (`card_warnings`);
+# понижение «кейс без организации-исполнителя» к ней не применяется — как и к
+# заглушке, `card_failed` остаётся, и `card_is_written` отвечает «нет».
+CARD_DATA_WARNING = ("карточка собрана по данным без языковой модели (модель не ответила "
+                     "в отведённое время); поля — по документам-подтверждениям, стадии, "
+                     "тренду и числовым фактам, не по тексту модели")
+
+
+def data_card(row: dict, reason: str = "") -> dict:
+    """Краткая карточка из имеющихся данных позиции: пять непустых полей."""
+    docs = list(row.get("documents") or [])
+    name_en, name_ru = row.get("name_en", ""), row.get("name_ru") or row.get("name_en", "")
+    feats = row.get("features") or {}
+    издания = list(dict.fromkeys(str(_doc_get(d, "source_name", "")).split(" · ")[0]
+                                 for d in docs if _doc_get(d, "source_name", "")))
+    типы = list(dict.fromkeys(str(_doc_get(d, "source_type", "")) for d in docs
+                              if _doc_get(d, "source_type", "")))
+    первичных = int(row.get("primary_sources") or 0)
+
+    def год(d) -> str:
+        return str(_doc_get(d, "published", "") or "")
+
+    свежий = max(docs, key=год) if docs else None
+    description = (f"{name_ru} ({name_en}). По открытым источникам найдено {len(docs)} "
+                   f"документов" + (f" — {', '.join(издания[:6])}" if издания else "")
+                   + (f"; типы: {', '.join(типы)}" if типы else "") + ". "
+                   f"Стадия по методике — {row.get('stage_ru', 'не определена')}, тренд — "
+                   f"{row.get('trend_ru', 'не определён')}. Факты о динамике: {facts_line(feats)}.")
+    advantage = ("Потенциальное преимущество моделью не сформулировано: карточка собрана по "
+                 "данным; о применении судить по документам-подтверждениям ниже.")
+    if свежий is not None:
+        case = (f"Кейс моделью не выделен. Самое свежее подтверждение — "
+                f"«{str(_doc_get(свежий, 'title', ''))[:160]}» "
+                f"({str(_doc_get(свежий, 'source_name', ''))}, {год(свежий) or 'дата неизвестна'}).")
+    else:
+        case = CASE_ABSENT_NODOCS
+    explanation = (f"Позиция отобрана методикой без текста модели: вероятность слабого сигнала "
+                   f"по классификатору {float(row.get('probability', 0.0)):.2f}; подтверждений "
+                   f"{len(docs)}, из них первичных {первичных}; {facts_line(feats)}.")
+    card = {"description": description, "advantage": advantage, "case": case,
+            "explanation": explanation, "reports_assessment": "",
+            "card_warnings": [CARD_DATA_WARNING + (f"; {reason}" if reason else "")]}
+    if row.get("report_sources"):
+        card["reports_assessment"] = (f"Среди подтверждений {row['report_sources']} аналитических "
+                                      "отчётов; их оценка моделью не пересказана.")
+    return card
+
+
 def card_is_written(row: dict) -> bool:
-    """Написана ли карточка позиции моделью (а не подставлена заглушкой)."""
+    """Написана ли карточка позиции моделью (а не подставлена заглушкой или
+    собрана по данными, `data_card`)."""
     return not bool(row.get("card_failed"))
 
 
@@ -5226,49 +5351,155 @@ def evidence_order(cands: list[dict], priority: dict[str, float]) -> list[dict]:
     return kb + rest
 
 
-def features_within(extractor: FeatureExtractor, names: list[str], progress,
-                    deadline: float | None = None,
-                    workers: int | None = None) -> tuple[dict[str, dict], list[str]]:
-    """Признаки по кандидатам с общим бюджетом времени.
+class FeatureQueue:
+    """Очередь терминов на расчёт признаков — с приоритетной вставкой.
 
-    Возвращает `(признаки, не посчитанные имена)`.
-
-    Зачем пачками. `extract_many` считает весь список одним пулом и возвращает
-    результат только целиком: если шаг затянулся (наблюдалось 1001 секунда на
-    одной области из шести), прервать его нечем и отдать частичный результат
-    тоже нечем. Пачками бюджет проверяется между ними, и всё, что посчитано до
-    исчерпания, остаётся в ответе. Дробление почти ничего не стоит по времени:
-    темп шага задают ОБЩИЕ на процесс паузы источников (TechCrunch — 0,35 с
-    между запросами, GitHub — 2,1 с), а не число потоков, поэтому простаивающий
-    в конце пачки поток всё равно стоял бы в той же очереди.
-
-    Строки прогресса перенумеровываются в сквозной счёт: жюри видит
-    «признаки: 34/56», а не счётчик внутри пачки. Если `extract_many` когда-
-    нибудь изменит формат строки, она уйдёт в лог как есть — счётчик
-    перестанет быть сквозным, но ничего не сломается.
+    Потоки-исполнители берут термины по одному с головы; `prepend` ставит
+    имена В ГОЛОВУ очереди (так гипотеза аналитика, под которую поиск
+    подтверждений только что нашёл документы, считается следующей, а не после
+    двухсот живых кандидатов); `seal` говорит, что вставок больше не будет
+    (пустая запечатанная очередь — конец работы; пустая незапечатанная —
+    исполнители ждут); `stop` закрывает очередь и отдаёт то, до чего не
+    дошли. Один термин попадает в очередь один раз.
     """
+
+    def __init__(self, names: list[str], sealed: bool = False) -> None:
+        self._cond = threading.Condition()
+        self._todo: deque[str] = deque(dict.fromkeys(names))
+        self._seen: set[str] = set(self._todo)
+        self.total = len(self._todo)
+        self.sealed = sealed
+        self.stopped = False
+
+    def prepend(self, names: list[str]) -> int:
+        """Поставить имена в голову очереди; вернуть, сколько из них новых."""
+        with self._cond:
+            if self.stopped:
+                return 0
+            new = [n for n in dict.fromkeys(names) if n not in self._seen]
+            for n in reversed(new):
+                self._todo.appendleft(n)
+            self._seen.update(new)
+            self.total += len(new)
+            self._cond.notify_all()
+            return len(new)
+
+    def seal(self) -> None:
+        """Вставок больше не будет: пустая очередь означает конец работы."""
+        with self._cond:
+            self.sealed = True
+            self._cond.notify_all()
+
+    def next(self, timeout: float = 0.25) -> str | None:
+        """Следующий термин; None — очередь закрыта либо пуста (если она
+        ещё не запечатана, перед ответом ждём вставки до `timeout` секунд)."""
+        with self._cond:
+            if self.stopped:
+                return None
+            if not self._todo and not self.sealed:
+                self._cond.wait(timeout)
+            if self.stopped or not self._todo:
+                return None
+            return self._todo.popleft()
+
+    def drained(self) -> bool:
+        """Работы больше не будет: очередь закрыта либо пуста и запечатана."""
+        with self._cond:
+            return self.stopped or (not self._todo and self.sealed)
+
+    def stop(self) -> list[str]:
+        """Закрыть очередь; вернуть имена, до которых не дошли."""
+        with self._cond:
+            self.stopped = True
+            rest = list(self._todo)
+            self._todo.clear()
+            self._cond.notify_all()
+            return rest
+
+    def __len__(self) -> int:
+        with self._cond:
+            return len(self._todo)
+
+
+def features_within(extractor: FeatureExtractor, names, progress,
+                    deadline: float | None = None,
+                    workers: int | None = None,
+                    grace: float | None = None) -> tuple[dict[str, dict], list[str]]:
+    """Признаки по кандидатам с ЖЁСТКИМ бюджетом времени.
+
+    Возвращает `(признаки, не посчитанные имена)`. `names` — список имён либо
+    готовая `FeatureQueue` (в неё параллельный шаг подтверждений подставляет
+    гипотезы аналитика, нашедшие документы).
+
+    Как соблюдается дедлайн. Термины считаются по одному в `workers` потоков
+    (`extractor.extract_one`; двойник без него получает `extract_many` на
+    один термин). За `grace` секунд до дедлайна (`PHASE_GRACE_S`) потоки
+    перестают брать новые термины — начатому даётся ровно столько, чтобы
+    закончиться к дедлайну; в дедлайн очередь закрывается, а начатые, но не
+    законченные термины считаются непосчитанными, их потоки доканчивают в
+    фоне (сетевой слой после отметки `runctx.stop_after` в сеть уже не ходит,
+    поэтому фон короткий). До 25.09.2026 бюджет проверялся только между
+    пачками по двенадцать терминов, а пачка ждала самый медленный термин:
+    на холодном прогоне это было 521 с после дедлайна.
+
+    Строки прогресса — сквозной счёт «признаки: N/M»; M растёт, когда в
+    очередь вставляют гипотезы.
+    """
+    queue = names if isinstance(names, FeatureQueue) else FeatureQueue(list(names), sealed=True)
     out: dict[str, dict] = {}
-    if not names:
+    if not queue.total and queue.sealed:
         return out, []
-    workers = FEATURE_WORKERS if workers is None else int(workers)
-    step = max(1, workers * 2)
-    total = len(names)
+    workers = max(1, FEATURE_WORKERS if workers is None else int(workers))
+    grace = PHASE_GRACE_S if grace is None else max(float(grace), 0.0)
+    soft = None if deadline is None else deadline - grace
+    one = getattr(extractor, "extract_one", None)
+    if one is None:
+        def one(term: str) -> dict:          # двойники старого образца
+            return extractor.extract_many([term], workers=1).get(term, {})
+    lock = threading.Lock()
+    in_flight: set[str] = set()
+    closed = False
+    done_n = 0
 
-    def relay(base: int):
-        def say_chunk(message: str) -> None:
-            m = _FEATURE_LINE_RX.match(message or "")
-            if m:
-                progress(f"признаки: {base + int(m.group(1))}/{total}{m.group(3) or ''}")
-            else:
-                progress(message)
-        return say_chunk
+    def worker() -> None:
+        nonlocal done_n
+        while True:
+            if soft is not None and time.time() >= soft:
+                return
+            term = queue.next()
+            if term is None:
+                if queue.drained():
+                    return
+                continue                # очередь пуста, но вставки ещё возможны
+            with lock:
+                in_flight.add(term)
+            try:
+                feats = one(term)
+            except Exception as e:      # noqa: BLE001 — `extract_one` и так безопасен
+                log.warning("признаки «%s» не посчитаны: %s", term, e)
+                feats = {}
+            with lock:
+                in_flight.discard(term)
+                if closed:
+                    return              # ответ после дедлайна никому не нужен
+                out[term] = feats
+                done_n += 1
+                n = done_n
+            progress(f"признаки: {n}/{queue.total} — {term}")
 
-    for start in range(0, total, step):
-        if deadline is not None and time.time() >= deadline:
-            return out, names[start:]
-        chunk = names[start:start + step]
-        out.update(extractor.extract_many(chunk, workers=workers, progress=relay(start)))
-    return out, []
+    ex = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="ws-term")
+    try:
+        lanes = workers if not queue.sealed else min(workers, max(queue.total, 1))
+        futures = [ex.submit(runctx.bind(worker)) for _ in range(lanes)]
+        left = None if deadline is None else max(0.0, deadline - time.time())
+        wait(futures, timeout=left)
+        rest = queue.stop()
+        with lock:
+            closed = True
+            abandoned = sorted(in_flight)
+    finally:
+        ex.shutdown(wait=False)
+    return out, rest + abandoned
 
 
 def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
@@ -5363,6 +5594,9 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
                                     "generated": 0, "checked": 0}
     hyp_pool: ThreadPoolExecutor | None = None
     hyp_future = None
+    hyp_sink = hyp_channel.Partial()
+    hyp_calls_before = len(llm.calls)
+    t_hyp_start = time.time()
     hyp_yandex_reserve = hypotheses_yandex_reserve()
     if hyp_on:
         hyp_pool = ThreadPoolExecutor(max_workers=1)
@@ -5371,21 +5605,15 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
             "технологий по названию темы — параллельно сбору; каждая будет проверена живым поиском")
 
         def _generate() -> dict:
-            t_gen = time.time()
-            before = len(llm.calls)
             out: dict = {"items": [], "seconds": 0.0}
             try:
                 out["items"] = hyp_channel.generate(llm, q.get("topic_ru") or text,
-                                                    q.get("topic_en") or "", text, limit=hyp_limit)
+                                                    q.get("topic_en") or "", text, limit=hyp_limit,
+                                                    sink=hyp_sink)
             except Exception as exc:      # noqa: BLE001 — канал не важнее ответа
                 log.warning("гипотезы аналитика: генерация не удалась — %s", exc)
                 out["error"] = str(exc)[:200]
-            out["seconds"] = round(time.time() - t_gen, 1)
-            # Кто ответил на самом деле: при отказе основной модели шаг уходит на
-            # запасную (`LLM.complete`), и жюри должно видеть это в счётчиках, а
-            # не только в `model_log`.
-            out["models_used"] = sorted({c.model for c in list(llm.calls)[before:]
-                                         if str(c.step).startswith(hyp_channel.STEP)})
+            out["seconds"] = round(time.time() - t_hyp_start, 1)
             return out
 
         hyp_future = hyp_pool.submit(runctx.bind(_generate))
@@ -5415,7 +5643,11 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
 
     say(f"Извлекаю названия технологий из {len(docs)} документов")
     llm_docs = [{"title": d.title, "snippet": d.snippet, "source_type": d.source_type} for d in docs]
-    cands = llm.extract_technologies(q.get("topic_ru") or text, llm_docs)
+    # Потолок шага — предохранитель (`EXTRACT_BUDGET_S`): не начатые к нему
+    # пакеты в модель не идут, их документы остаются в пуле для подтверждений.
+    extract_deadline = min(deadline, time.time() + EXTRACT_BUDGET_S) if EXTRACT_BUDGET_S > 0 else deadline
+    cands = llm.extract_technologies(q.get("topic_ru") or text, llm_docs,
+                                     deadline=extract_deadline if extract_deadline != float("inf") else None)
     # Двойники одного понятия из разных пакетов извлечения склеиваем сразу:
     # слова направления и обёртки в имени не считаются.
     area_words_early = set(re.findall(r"[a-z0-9]+", (q.get("topic_en", "") + " " + q.get("area", "") + " " + text).lower()))
@@ -5485,17 +5717,36 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
     hyp_matched: list[str] = []
     if hyp_future is not None:
         t_wait = time.time()
-        got = hyp_future.result()
+        # Ждём генерацию не дольше `HYP_WAIT_S`: срезы, которые успели, берём
+        # из копилки, опоздавшие допишутся только в кэш модели (см. константу).
+        try:
+            got = hyp_future.result(timeout=max(HYP_WAIT_S, 0.0))
+        except FuturesTimeout:
+            got = {"items": hyp_channel.finish(hyp_sink, q.get("topic_en") or "", text),
+                   "seconds": round(time.time() - t_hyp_start, 1),
+                   "late": len(hyp_channel.LENSES) - hyp_sink.answered - hyp_sink.failed}
+            log.warning("гипотезы аналитика: за %.0f с ответили %d срезов из %d — беру их, "
+                        "остальные допишутся в кэш", HYP_WAIT_S, hyp_sink.answered,
+                        len(hyp_channel.LENSES))
         if hyp_pool is not None:
             hyp_pool.shutdown(wait=False)
         raw = list(got.get("items") or [])
         hyp_all = [hyp_channel.candidate(h, hyp_stats.get("model") or "") for h in raw[:hyp_limit]]
+        # Кто ответил на самом деле: при отказе основной модели шаг уходит на
+        # запасную (`LLM.complete`), и жюри должно видеть это в счётчиках, а
+        # не только в `model_log`.
+        models_used = sorted({c.model for c in list(llm.calls)[hyp_calls_before:]
+                              if str(c.step).startswith(hyp_channel.STEP)})
         hyp_stats.update({"generated": len(raw), "checked": len(hyp_all),
                           "cut_by_budget": max(len(raw) - len(hyp_all), 0),
                           "seconds": got.get("seconds", 0.0),
-                          "models_used": list(got.get("models_used") or [])})
+                          "models_used": models_used})
         if got.get("error"):
             hyp_stats["error"] = got["error"]
+        if got.get("late"):
+            hyp_stats["lenses_late"] = int(got["late"])
+            say(f"Гипотезы аналитика: за {int(HYP_WAIT_S)} с ответили {hyp_sink.answered} "
+                f"срезов из {len(hyp_channel.LENSES)} — беру их, опоздавшие допишутся в кэш")
         запасные = [m for m in hyp_stats["models_used"]
                     if not str(m).startswith(str(hyp_stats.get("model") or "\0"))]
         if запасные:
@@ -5745,19 +5996,32 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
     # Резервы новостных бюджетов (лента, Яндекс, резерв под сигналы базы
     # знаний) снимаются здесь: подтверждения — тот шаг, ради которого они
     # отложены; сигналы базы идут в нём первыми, остальные — по приоритету.
-    # Резерв под гипотезы аналитика остаётся до их фазы (см. `all_evidence`):
-    # они идут второй очередью, и живые кандидаты не должны выбрать
-    # отложенное под них.
+    # Резерв под гипотезы аналитика держится до конца их фазы — первой фазы
+    # шага (см. `all_evidence`): пока она идёт, живые кандидаты не должны
+    # выбрать отложенное под гипотезы.
     reserve_news_for_evidence(False)
     hyp_in_queue = [c for c in cands if c.get("hypothesis") and not c.get("knowledge_base")]
     if hyp_in_queue:
         runctx.reserve(GNEWS_BUDGET_KEY, hyp_channel.HYP_GNEWS_RESERVE)
         runctx.reserve(YANDEX_BUDGET_KEY, hyp_yandex_reserve)
     names = [c["name_en"] for c in cands]
+    # Дедлайн фазы жёсткий (см. `PHASE_GRACE_S`): за `PHASE_GRACE_S` до него
+    # новых кандидатов ни в признаки, ни в поиск не берём (`soft_deadline`),
+    # а в сам дедлайн ставится отметка прогона — коннекторы в сеть не ходят,
+    # начатые задания доканчиваются по кэшу, что не успело — непосчитано.
+    soft_deadline = deadline - PHASE_GRACE_S if deadline != float("inf") else deadline
+    runctx.stop_after(deadline if deadline != float("inf") else None)
+    # Гипотезы аналитика — первая фаза подтверждений со своим потолком: они
+    # дёшевы, и дедлайн должен срезать хвост живых кандидатов, а не канал.
+    hyp_phase_deadline = min(soft_deadline,
+                             time.time() + (HYP_PHASE_S if deep else HYP_PHASE_NORMAL_S))
     ev_done = 0
     ev_lock = threading.Lock()
     over_budget: list[str] = []          # признаки не посчитаны: истёк бюджет
     no_evidence: list[str] = []          # прямой поиск подтверждений пропущен
+    hyp_fresh_names = {c["name_en"] for c in hyp_fresh}
+    hyp_unconfirmed: dict[str, str] = {}  # гипотеза без документов → причина
+    hyp_unchecked: list[str] = []         # гипотезы, до которых фаза не дошла
 
     def ev_say(message: str) -> None:
         """Прогресс подтверждений: доля по кандидатам, а не по длине лога."""
@@ -5778,10 +6042,10 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
 
     def ev(c):
         base = candidate_docs(c, docs)
-        # Общий бюджет исчерпан — в сеть больше не идём, но первоисточники
+        # Мягкий дедлайн прошёл — в сеть больше не идём, но первоисточники
         # кандидата остаются при нём: без них позиция выглядела бы как
         # «недостаточно подтверждений», то есть причина была бы неверная.
-        живой = time.time() < deadline
+        живой = time.time() < soft_deadline
         if not живой:
             no_evidence.append(c["name_en"])
         kb_pass = c.get("knowledge_base")
@@ -5796,72 +6060,171 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
         # на платные и дефицитные источники — два обращения веб-поиска и одно
         # к ленте на гипотезу (`ws.hypotheses`). Ссылок разметки у неё нет.
         hyp_pass = c.get("hypothesis") if not kb_pass else None
-        return c["name_en"], evidence_for(sources, c["name_en"], base,
-                                          aliases=c.get("aliases"), companies=c.get("companies"),
-                                          progress=ev_say, search=живой,
-                                          ru_terms=c.get("aliases_ru"),
-                                          wide=bool(kb_pass or hyp_pass),
-                                          web_terms=hyp_channel.HYP_YANDEX_TERMS if hyp_pass else None,
-                                          feed_terms=hyp_channel.HYP_GNEWS_TERMS if hyp_pass else None,
-                                          pool=ev_pool)
+        found = evidence_for(sources, c["name_en"], base,
+                             aliases=c.get("aliases"), companies=c.get("companies"),
+                             progress=ev_say, search=живой,
+                             ru_terms=c.get("aliases_ru"),
+                             wide=bool(kb_pass or hyp_pass),
+                             web_terms=hyp_channel.HYP_YANDEX_TERMS if hyp_pass else None,
+                             feed_terms=hyp_channel.HYP_GNEWS_TERMS if hyp_pass else None,
+                             pool=ev_pool)
+        return c["name_en"], found, живой
 
     # Признаки и подтверждения — независимые сетевые задачи; считаем их
-    # одновременно, а не друг за другом.
-    evidence: dict[str, list[SourceDoc]] = {}
-    try:
-        with ThreadPoolExecutor(max_workers=1) as bg:
-            def all_evidence():
-                # Очередь (`evidence_order`): сигналы базы знаний — первыми,
-                # под них отложен резерв ленты; остальные — по приоритету.
-                # Гипотезы аналитика — второй фазой, после живых кандидатов:
-                # под них стоит свой резерв ленты и веб-поиска, который
-                # снимается только когда очередь доходит до них, — так живые
-                # кандидаты не выбирают отложенное, а при исчерпании бюджета
-                # времени без подтверждений остаются гипотезы, а не находки.
-                очередь = evidence_order(cands, priority)
-                первые = [c for c in очередь if not (c.get("hypothesis") and not c.get("knowledge_base"))]
-                вторые = [c for c in очередь if c.get("hypothesis") and not c.get("knowledge_base")]
-                with ThreadPoolExecutor(max_workers=4) as pool:
-                    out = dict(pool.map(runctx.bind(ev), первые))
-                    runctx.reserve(GNEWS_BUDGET_KEY, 0)
-                    runctx.reserve(YANDEX_BUDGET_KEY, 0)
-                    out.update(pool.map(runctx.bind(ev), вторые))
-                    return out
+    # одновременно, а не друг за другом. Очередь признаков: обязательные и
+    # живые по приоритету; гипотезы аналитика без документов в пуле в неё
+    # НЕ входят — их вставляет первая фаза подтверждений, когда под гипотезу
+    # найдены документы (`FeatureQueue.prepend`), а гипотеза без документов
+    # снимается без расчёта признаков: без документа позиции нет, и тратить
+    # на неё обращения к источникам незачем.
+    feature_queue = FeatureQueue([n for n in names if n not in kb_feats and n not in hyp_fresh_names])
+    evidence_store: dict[str, list[SourceDoc]] = {}
+    store_lock = threading.Lock()
 
-            # Оба пула привязаны к прогону: иначе подтверждения (это больше
-            # половины обращений к источникам за запрос) списывались бы с
-            # общего процессного бюджета, а не со счёта своего запроса.
-            ev_future = bg.submit(runctx.bind(all_evidence))
-            # Шесть потоков вместо четырёх: лимиты держат сами коннекторы
-            # (GitHub — общий замок на 30 запросов/мин с токеном), а на тёплом
-            # кэше потоки почти не ходят в сеть.
-            feats_all, over_budget = features_within(
-                extractor, [n for n in names if n not in kb_feats], say, deadline)
-            feats_all.update(kb_feats)
-            evidence = ev_future.result()
+    def took(name: str, ed: list[SourceDoc], searched: bool) -> None:
+        with store_lock:
+            evidence_store[name] = ed
+        if name not in hyp_fresh_names:
+            return
+        if not searched and not ed:
+            # Поиск пропущен по времени, в кэше ответа нет: гипотеза не
+            # проверена, а не «без документов».
+            hyp_unchecked.append(name)
+            return
+        # Абзац отчёта без названия технологии подтверждением не считается —
+        # та же поправка, что в цикле строк ниже.
+        docs_ok = [d for d in ed if not (d.source_type == REPORT and not report_confirms(name, d))]
+        too_few = insufficient_evidence(docs_ok)
+        if too_few:
+            hyp_unconfirmed[name] = too_few
+        else:
+            feature_queue.prepend([name])
+
+    def collect(futs: dict, until: float) -> list:
+        """Забрать готовые до `until`; вернуть незавершённые (запущенные или снятые)."""
+        pending = set(futs)
+        while pending:
+            left = None if until == float("inf") else max(0.0, until - time.time())
+            done, pending = wait(pending, timeout=left, return_when=FIRST_COMPLETED)
+            for f in done:
+                name, ed, searched = f.result()
+                took(name, ed, searched)
+            if not done:
+                break                   # срок вышел
+        return [f for f in futs if not f.done()]
+
+    def all_evidence() -> None:
+        # Очередь (`evidence_order`): сигналы базы знаний — первыми, под них
+        # отложен резерв ленты; остальные — по приоритету. Гипотезы аналитика
+        # идут ПЕРВОЙ фазой со своим потолком (`HYP_PHASE_S`): под них стоит
+        # свой резерв ленты и веб-поиска, который снимается по концу фазы, и
+        # при исчерпании бюджета времени без подтверждений остаётся хвост
+        # живых кандидатов с низким приоритетом, а не канал целиком.
+        очередь = evidence_order(cands, priority)
+        гипотезы = [c for c in очередь if c.get("hypothesis") and not c.get("knowledge_base")]
+        живые = [c for c in очередь if not (c.get("hypothesis") and not c.get("knowledge_base"))]
+        pool = ThreadPoolExecutor(max_workers=4)
+        try:
+            futs = {pool.submit(runctx.bind(ev), c): c["name_en"] for c in гипотезы}
+            late = collect(futs, hyp_phase_deadline)
+            # Потолок фазы вышел: не начатые гипотезы — «не проверено по
+            # времени»; начатым (их не больше четырёх) даём дописаться
+            # параллельно живым кандидатам, до общего дедлайна.
+            running = {}
+            for f in late:
+                if f.cancel():
+                    hyp_unchecked.append(futs[f])
+                else:
+                    running[f] = futs[f]
+            runctx.reserve(GNEWS_BUDGET_KEY, 0)
+            runctx.reserve(YANDEX_BUDGET_KEY, 0)
+            futs2 = {pool.submit(runctx.bind(ev), c): c["name_en"] for c in живые}
+            for f in collect({**running, **futs2}, deadline):
+                if f in running:
+                    hyp_unchecked.append(running[f])
+                f.cancel()
+        finally:
+            # Вставок в очередь признаков больше не будет: пустая очередь —
+            # конец работы её потоков.
+            feature_queue.seal()
+            pool.shutdown(wait=False)
+
+    evidence: dict[str, list[SourceDoc]] = {}
+    bg = ThreadPoolExecutor(max_workers=1)
+    try:
+        # Оба пула привязаны к прогону: иначе подтверждения (это больше
+        # половины обращений к источникам за запрос) списывались бы с
+        # общего процессного бюджета, а не со счёта своего запроса.
+        ev_future = bg.submit(runctx.bind(all_evidence))
+        feats_all, over_budget = features_within(extractor, feature_queue, say, deadline)
+        feats_all.update(kb_feats)
+        try:
+            # Пара секунд сверх дедлайна — на то, чтобы поток подтверждений
+            # закрыл свои очереди: он останавливается по тому же дедлайну.
+            ev_future.result(timeout=max(2.0, deadline - time.time())
+                             if deadline != float("inf") else None)
+        except FuturesTimeout:
+            log.warning("подтверждения: фаза не завершилась к жёсткому дедлайну — берём собранное")
+        with store_lock:
+            evidence = dict(evidence_store)
     finally:
-        ev_pool.shutdown()
+        # Не ждём брошенные задания: после отметки дедлайна они в сеть не
+        # ходят и заканчиваются сами, а ответ жюри задерживать нельзя.
+        bg.shutdown(wait=False)
+        ev_pool.shutdown(wait=False)
 
     timings["признаки и подтверждения"] = round(time.time() - t0 - sum(timings.values()), 1)
+    # Кандидат, до которого фаза подтверждений не дошла: первоисточники при
+    # нём, прямой поиск не делался — причина в выдаче остаётся честной.
+    for c in cands:
+        if c["name_en"] not in evidence:
+            if c["name_en"] in hyp_fresh_names:
+                if c["name_en"] not in hyp_unchecked:
+                    hyp_unchecked.append(c["name_en"])
+                continue
+            evidence[c["name_en"]] = candidate_docs(c, docs)
+            no_evidence.append(c["name_en"])
     # Гипотеза, до которой поиск подтверждений не дошёл по времени, — не
     # «не подтверждена документами» (их никто не искал), а «не проверена»:
     # у неё нет первоисточников, судить её не по чему, и причина обязана
     # называть время, а не документы.
     # Ответ из кэша подтверждений при пропущенном поиске — всё же ответ: такая
     # гипотеза судится по нему, а не уходит в «не проверена».
-    hyp_unchecked = {n for n in no_evidence
-                     if not evidence.get(n)
-                     and any(c["name_en"] == n and c.get("hypothesis") and not c.get("knowledge_base")
-                             and not c["hypothesis"].get("found_by_search") for c in cands)}
-    if hyp_unchecked:
+    hyp_unchecked_set = {n for n in no_evidence
+                         if not evidence.get(n)
+                         and any(c["name_en"] == n and c.get("hypothesis") and not c.get("knowledge_base")
+                                 and not c["hypothesis"].get("found_by_search") for c in cands)}
+    hyp_unchecked_set.update(n for n in hyp_unchecked if n in hyp_fresh_names)
+    hyp_unchecked_set -= set(hyp_unconfirmed)
+    if hyp_unchecked_set:
         noise.extend({"name_en": c["name_en"], "name_ru": c.get("name_ru") or c["name_en"],
                       "probability": 0.0, "score": 0, "hypothesis": c["hypothesis"],
                       "exclusion_reason": hyp_channel.UNCHECKED}
-                     for c in cands if c["name_en"] in hyp_unchecked)
-        cands = [c for c in cands if c["name_en"] not in hyp_unchecked]
+                     for c in cands if c["name_en"] in hyp_unchecked_set)
+        cands = [c for c in cands if c["name_en"] not in hyp_unchecked_set]
         names = [c["name_en"] for c in cands]
-        over_budget = [n for n in over_budget if n not in hyp_unchecked]
-        say(f"Гипотез аналитика не проверено по времени: {len(hyp_unchecked)} — названы в исключённых")
+        over_budget = [n for n in over_budget if n not in hyp_unchecked_set]
+        say(f"Гипотез аналитика не проверено по времени: {len(hyp_unchecked_set)} — названы в исключённых")
+    # Гипотеза с документами, до признаков которой очередь не дошла (она
+    # закрылась по дедлайну раньше, чем поиск нашёл под гипотезу документы),
+    # — непосчитана, как живой кандидат за дедлайном: причина называет время.
+    for n in hyp_fresh_names:
+        if (n not in feats_all and n not in over_budget and n not in hyp_unconfirmed
+                and n not in hyp_unchecked_set and any(c["name_en"] == n for c in cands)):
+            over_budget.append(n)
+    # Гипотеза, под которую живой поиск не нашёл документов, снята без
+    # расчёта признаков: без документа позиции нет — причина та же, что
+    # дало бы правило подтверждений в цикле строк.
+    if hyp_unconfirmed:
+        noise.extend({"name_en": c["name_en"], "name_ru": c.get("name_ru") or c["name_en"],
+                      "probability": 0.0, "score": 0, "hypothesis": c["hypothesis"],
+                      "exclusion_reason": hyp_channel.UNCONFIRMED + hyp_unconfirmed[c["name_en"]]}
+                     for c in cands if c["name_en"] in hyp_unconfirmed)
+        cands = [c for c in cands if c["name_en"] not in hyp_unconfirmed]
+        names = [c["name_en"] for c in cands]
+        over_budget = [n for n in over_budget if n not in hyp_unconfirmed]
+        say(f"Гипотез аналитика без документов: {len(hyp_unconfirmed)} — сняты до расчёта "
+            "признаков, названы в исключённых")
     # Проверка названия гипотезы — по объединению пула сбора и найденных
     # подтверждений: см. `name_evidence_with_docs` в цикле строк ниже.
     if over_budget:
@@ -6192,12 +6555,12 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
             d["auto_translated"] = d.get("language") != "ru"
         r["report_sources"] = sum(1 for d in r["documents"] if d.get("source_type") == REPORT)
         if not c:
-            # Пустая строка недопустима ни в одном из пяти полей: ставим явный
-            # текст и предупреждение, а понижение «кейс без организации» к этой
-            # позиции не применяем (см. `blank_card`).
+            # Пустая строка недопустима ни в одном из пяти полей: карточка
+            # собирается по данным позиции с предупреждением, а понижение
+            # «кейс без организации» к ней не применяем (см. `data_card`).
             r["card_failed"] = True
-            r["card"] = blank_card("истёк бюджет времени шага карточек"
-                                   if r["name_en"] in late else "модель не ответила")
+            r["card"] = data_card(r, "истёк бюджет времени шага карточек"
+                                  if r["name_en"] in late else "модель не ответила")
             no_card += 1
             continue
         r["card"] = {k: c.get(k, "") for k in CARD_FIELDS}
@@ -6211,8 +6574,8 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
         say(f"Пустых обязательных полей в карточках: {empty_fields} — "
             f"заполнены явной строкой «{CARD_FIELD_EMPTY}»")
     if no_card:
-        say(f"Карточек не написано: {no_card} из {len(top_rows)} — "
-            f"поля заполнены явной строкой «{CARD_NOT_WRITTEN}»")
+        say(f"Карточек моделью не написано: {no_card} из {len(top_rows)} — "
+            "собраны краткие карточки по документам и признакам, с пометкой")
 
     # Кейс без организации-исполнителя чистим уже по написанной карточке и
     # понижаем позицию: ранг обязан отражать то, что в карточке осталось.
@@ -6347,7 +6710,7 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
     # деления пакета останавливается на трёх документах и возвращает пустой
     # список, поэтому без этой строки в отчёте следов не остаётся вовсе.
     extract_stats = dict(getattr(llm, "extract_stats", {}) or {})
-    if extract_stats.get("документов потеряно"):
+    if extract_stats.get("документов потеряно") or extract_stats.get("документов не извлечено по времени"):
         stats["извлечение"] = extract_stats
     # Отметка о бюджете времени: ответ ограничен сверху, и жюри должно видеть,
     # что именно в нём урезано, а не гадать.
@@ -6365,6 +6728,10 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
         limits["карточек не написано"] = no_card
     if hyp_stats.get("cut_by_deadline"):
         limits["гипотез не проверено"] = int(hyp_stats["cut_by_deadline"])
+    if hyp_stats.get("lenses_late"):
+        limits["срезов гипотез не дождались"] = int(hyp_stats["lenses_late"])
+    if extract_stats.get("документов не извлечено по времени"):
+        limits["документов не извлечено"] = int(extract_stats["документов не извлечено по времени"])
     if limits:
         limits["бюджет_конвейера_с"] = int(pipeline_s)
         limits["бюджет_карточек_с"] = int(CARD_BUDGET_S)

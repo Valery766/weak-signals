@@ -62,6 +62,30 @@ def test_core_words_ignores_wrappers_and_word_forms():
         stage2._core_words("agentic payments", set())
 
 
+def test_stem_snimaet_mnozhestvennoe_chislo_do_obrezaniya_osnovy():
+    """«markets» и «market» — одно слово. Раньше семибуквенное «markets»
+    обрезалось до «marke», а «market» оставалось целым, и «prediction markets»
+    с «prediction market platform» стояли в ТОП финтеха вдвоём (24.09.2026)."""
+    assert stage2._stem("markets") == stage2._stem("market") == "market"
+    assert stage2._stem("systems") == stage2._stem("system")
+    assert stage2._stem("devices") == stage2._stem("device")
+    # Длинные слова и прежние примеры — как были.
+    assert stage2._stem("robotics") == stage2._stem("robots") == stage2._stem("robot") == "robot"
+    assert stage2._stem("payments") == stage2._stem("payment") == "payme"
+    assert stage2._stem("foundation") == "found" and stage2._stem("process") == "proce"
+    core = set(stage2._core_words("prediction markets", set()))
+    assert core < set(stage2._core_words("prediction market platform", set())), "ядра вложены"
+
+
+def test_select_top_defers_prediction_market_platform_after_prediction_markets():
+    rows = [{"name_en": "prediction markets", "rank_score": 0.9},
+            {"name_en": "prediction market platform", "rank_score": 0.8},
+            {"name_en": "tokenized deposits", "rank_score": 0.7}]
+    top = stage2.select_top(rows, top=2, area_words={"fintech"})
+    assert [r["name_en"] for r in top] == ["prediction markets", "tokenized deposits"]
+    assert rows[1]["duplicate_of"] == "prediction markets"
+
+
 def test_merge_similar_glues_twins_and_keeps_shortest_name():
     """Три формулировки одного понятия — один кандидат с самым коротким именем."""
     cands = [

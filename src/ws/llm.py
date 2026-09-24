@@ -66,6 +66,12 @@ TRANSPORT_OPENAI = "openai"
 # ограничен сверху. Медленный ответ при этом не теряется: 60 с втрое больше
 # наблюдаемого максимума.
 TIMEOUT_S = float(os.getenv("WS_LLM_TIMEOUT_S") or 60)
+# Таймаут УСТАНОВКИ соединения — отдельно и короче: рукопожатие TLS с
+# каталогом занимает 150–300 мс, и если оно не состоялось за десять секунд,
+# ждать оставшиеся пятьдесят бессмысленно. На холодном глубоком прогоне
+# 24.09.2026 «The handshake operation timed out» на шаге карточек стоил по
+# 60 с на попытку — и карточки не уложились в бюджет шага.
+CONNECT_TIMEOUT_S = float(os.getenv("WS_LLM_CONNECT_TIMEOUT_S") or 10)
 # Пауза между попытками (attempt+1 умножается на неё). Вынесена в модуль,
 # чтобы тесты не ждали сеть по-настоящему.
 RETRY_SLEEP_S = 2.0
@@ -104,7 +110,7 @@ def client() -> httpx.Client:
     with _CLIENT_LOCK:
         c = _CLIENT
         if c is None or _CLIENT_MADE_BY is not httpx.Client or getattr(c, "is_closed", False):
-            c = httpx.Client(timeout=TIMEOUT_S)
+            c = httpx.Client(timeout=httpx.Timeout(TIMEOUT_S, connect=CONNECT_TIMEOUT_S))
             _CLIENT, _CLIENT_MADE_BY = c, httpx.Client
         return c
 
@@ -1701,6 +1707,12 @@ def verify_terms(terms: list[str], probe=None, workers: int = 8) -> list[dict]:
         return list(ex.map(runctx.bind(one), terms))
 
 
+class StepCancelled(RuntimeError):
+    """Шаг отменён по времени (`LLM.cancel_after` или `cancel_at` вызова):
+    новых обращений к модели не делаем. Отдельный тип — вызывающий обязан
+    отличать «модель не ответила» от «мы не стали спрашивать»."""
+
+
 @dataclass
 class CallLog:
     step: str
@@ -1808,12 +1820,26 @@ class LLM:
 
     def complete(self, step: str, system: str, user: str, max_tokens: int = 3000,
                  temperature: float = 0.0, use_cache: bool = True,
-                 valid=None, timeout: float | None = None) -> str:
+                 valid=None, timeout: float | None = None,
+                 cancel_at: float | None = None, retry_transport: bool = True) -> str:
         """Один вызов модели с кэшем, повторами и переходом на запасную модель.
 
         `timeout` — предел ожидания ответа на ЭТОМ шаге вместо общего
         `WS_LLM_TIMEOUT_S`: шагу гипотез аналитика крупная модель отвечает
         несколькими тысячами токенов, и минутного предела карточек ему мало.
+
+        `cancel_at` — отметка отмены ЭТОГО вызова (`time.time()`), в дополнение
+        к общей `cancel_after`: после неё ни повтора, ни перехода на запасную
+        модель не будет (`StepCancelled`). Нужна шагу извлечения, который идёт
+        параллельно генерации гипотез и общей отметкой пользоваться не может.
+
+        `retry_transport` — повторять ли ту же модель после ошибки транспорта
+        (обрыв соединения, таймаут рукопожатия или чтения). По умолчанию да:
+        обычно это протухшее соединение из пула, и повтор по новому соединению
+        помогает. Шаг карточек ставит False: у него бюджет времени, а обрыв
+        на холодном прогоне 24.09.2026 («Connection reset by peer», «handshake
+        timed out») повторялся и на второй попытке — переход на запасную
+        модель сразу дешевле повтора, который стоит до `WS_LLM_TIMEOUT_S`.
 
         `valid` — проверка полезности ответа (`текст → bool`). Нужна, чтобы
         НЕГОДНЫЙ ответ не попадал в кэш и не брался из него: ответ, прошедший
@@ -1867,8 +1893,9 @@ class LLM:
                 # вызов: отменённый шаг не должен ни повторять попытку, ни
                 # переходить на запасную модель. Кэш при этом читается и после
                 # отмены (он выше и стоит миллисекунды, а не сессию каталога).
-                if self.cancel_after is not None and time.time() >= self.cancel_after:
-                    raise RuntimeError(f"шаг «{step}» отменён: бюджет времени шага исчерпан")
+                marks = [m for m in (self.cancel_after, cancel_at) if m is not None]
+                if marks and time.time() >= min(marks):
+                    raise StepCancelled(f"шаг «{step}» отменён: бюджет времени шага исчерпан")
                 try:
                     r = client().post(url, json=body,
                                       headers={"Authorization": f"Api-Key {self.api_key}"},
@@ -1907,6 +1934,10 @@ class LLM:
                     # сервиса (429, 5xx) клиента не портит и его не трогает.
                     if isinstance(e, (httpx.TransportError, RuntimeError)):
                         reset_client(str(e)[:80])
+                    if isinstance(e, httpx.TransportError) and not retry_transport:
+                        # Обрыв соединения на шаге с бюджетом времени: не
+                        # повторяем, а сразу идём к следующей модели цепочки.
+                        break
                     if attempt + 1 < RETRIES:
                         time.sleep(RETRY_SLEEP_S * (attempt + 1))
         if junk:
@@ -1917,7 +1948,8 @@ class LLM:
         raise RuntimeError(f"LLM недоступна на шаге «{step}»: {last}")
 
     def complete_json(self, step: str, system: str, user: str, max_tokens: int = 3000,
-                      use_cache: bool = True, valid=None, timeout: float | None = None):
+                      use_cache: bool = True, valid=None, timeout: float | None = None,
+                      cancel_at: float | None = None, retry_transport: bool = True):
         """Ответ модели, разобранный как JSON.
 
         Проверка разбора передаётся в `complete`: негодный ответ не должен ни
@@ -1929,7 +1961,8 @@ class LLM:
             return is_json_answer(text) and (valid is None or bool(valid(text)))
 
         text = self.complete(step, system, user, max_tokens, use_cache=use_cache,
-                             valid=годен, timeout=timeout)
+                             valid=годен, timeout=timeout, cancel_at=cancel_at,
+                             retry_transport=retry_transport)
         try:
             return json_of(text)
         except ValueError as e:
@@ -2418,7 +2451,8 @@ infrastructure, market, industry, innovation, trends, management, tools);
     TERM_IN_DOC_MAX_WORDS = 8
 
     def extract_technologies(self, topic: str, docs: list[dict], batch: int = 20,
-                             workers: int = EXTRACT_WORKERS) -> list[dict]:
+                             workers: int = EXTRACT_WORKERS,
+                             deadline: float | None = None) -> list[dict]:
         """docs: [{title, snippet}] — возвращает [{name_en, name_ru, docs:[индексы]}].
 
         Пакеты независимы, поэтому уходят в модель параллельно: десять пакетов
@@ -2429,10 +2463,20 @@ infrastructure, market, industry, innovation, trends, management, tools);
         Потоков не больше `EXTRACT_WORKERS`: у каталога квота на одновременные
         сессии генерации (10 на каталог), а воркеров стенда два, и превышение
         квоты возвращается как 429 на всех попытках сразу.
+
+        `deadline` — потолок времени шага (`time.time()`): после него пакеты,
+        которые ещё не начались, в модель не идут, начатым не даётся ни
+        повтора, ни запасной модели (`cancel_at`), а самих их ждём не дольше
+        одного таймаута вызова. Документы непрочитанных пакетов не теряются:
+        они остаются в пуле и участвуют в подтверждениях и проверке названий,
+        а их число видно в `extract_stats["документов не извлечено по времени"]`.
+        Это предохранитель, а не рабочий режим: штатное извлечение занимает
+        30–50 с (`stage2.EXTRACT_BUDGET_S`).
         """
         found: dict[str, dict] = {}
         starts = list(range(0, len(docs), batch))
         lost: list[int] = []         # документы, не дошедшие до извлечения
+        skipped: list[int] = []      # документы пакетов, не начатых по времени
         lost_lock = threading.Lock()
 
         def extract(start: int, size: int):
@@ -2450,9 +2494,18 @@ infrastructure, market, industry, innovation, trends, management, tools);
                 kind = d.get("source_type") or ""
                 lines.append(f"{i}. [{kind}] {d.get('title', '')[:200]}\n   {snippet}")
             try:
+                # Отметка отмены передаётся только при потолке: без него вызов
+                # прежний (замеры и двойники модели знают старую сигнатуру).
                 answer = self.complete_json("извлечение технологий",
                                             self.EXTRACT_SYSTEM.format(topic=topic),
-                                            "\n".join(lines), max_tokens=3000)
+                                            "\n".join(lines), max_tokens=3000,
+                                            **({"cancel_at": deadline} if deadline is not None else {}))
+            except StepCancelled:
+                # Потолок времени шага: пакет не прочитан, но и не потерян —
+                # документы остаются в пуле (см. docstring).
+                with lost_lock:
+                    skipped.extend(range(start, start + len(chunk)))
+                return []
             except Exception as e:
                 if len(chunk) > 3:
                     half = len(chunk) // 2
@@ -2485,9 +2538,36 @@ infrastructure, market, industry, innovation, trends, management, tools);
                     lost.extend(range(start, min(start + batch, len(docs))))
                 return []
 
-        from concurrent.futures import ThreadPoolExecutor
-        with ThreadPoolExecutor(max_workers=max(1, int(workers))) as ex:
-            results = list(ex.map(one, starts))
+        from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+        ex = ThreadPoolExecutor(max_workers=max(1, int(workers)))
+        results: list = []
+        try:
+            futures = {ex.submit(one, start): start for start in starts}
+            pending = set(futures)
+            while pending:
+                left = None if deadline is None else max(0.0, deadline - time.time())
+                done, pending = wait(pending, timeout=left, return_when=FIRST_COMPLETED)
+                for f in done:
+                    results.append(f.result())
+                if deadline is not None and not done and pending:
+                    # Потолок вышел: не начатые пакеты снимаем, начатым даём
+                    # один таймаут вызова — дальше их ответ никому не нужен.
+                    running = [f for f in pending if not f.cancel()]
+                    with lost_lock:
+                        for f in pending:
+                            if f.cancelled():
+                                s = futures[f]
+                                skipped.extend(range(s, min(s + batch, len(docs))))
+                    done, late = wait(running, timeout=TIMEOUT_S)
+                    for f in done:
+                        results.append(f.result())
+                    with lost_lock:
+                        for f in late:
+                            s = futures[f]
+                            skipped.extend(range(s, min(s + batch, len(docs))))
+                    pending = set()
+        finally:
+            ex.shutdown(wait=False)
         self.extract_stats = {
             "пакетов": len(starts),
             # Провалом считается не всякое деление пакета пополам, а только
@@ -2495,6 +2575,11 @@ infrastructure, market, industry, innovation, trends, management, tools);
             "не разобрано пакетов": len({i // batch for i in lost}),
             "документов потеряно": len(set(lost)),
         }
+        if skipped:
+            self.extract_stats["документов не извлечено по времени"] = len(set(skipped))
+            log.warning("извлечение технологий: потолок времени шага — %d документов из %d "
+                        "не извлечены (остаются в пуле для подтверждений)",
+                        len(set(skipped)), len(docs))
         if lost:
             log.warning("извлечение технологий: не разобрано %d документов из %d",
                         len(set(lost)), len(docs))
@@ -2666,7 +2751,10 @@ infrastructure, market, industry, innovation, trends, management, tools);
         trend = trend_from_facts(facts) if trend is None else int(trend)
         name = f"{name_en} {name_ru}".strip()
         user = self._card_user(name_en, name_ru, docs, facts, stage_ru, trend_ru, trend)
-        data = clean_card(self.complete_json("карточка", self.CARD_SYSTEM, user, max_tokens=1500),
+        # `retry_transport=False`: у шага бюджет времени (`stage2.CARD_BUDGET_S`),
+        # обрыв соединения с основной моделью — сразу запасная, без повтора.
+        data = clean_card(self.complete_json("карточка", self.CARD_SYSTEM, user, max_tokens=1500,
+                                             retry_transport=False),
                           docs, name_en)
         problems = card_problems(data, docs, trend, name, name_en)
         if problems:
@@ -2676,7 +2764,7 @@ infrastructure, market, industry, innovation, trends, management, tools);
                     "карточка (повтор)", self.CARD_SYSTEM,
                     user + "\n\nВ предыдущем ответе были ошибки:\n- " + "\n- ".join(problems)
                          + "\nПерепиши карточку целиком, устранив их.",
-                    max_tokens=1500), docs, name_en)
+                    max_tokens=1500, retry_transport=False), docs, name_en)
             except Exception as e:
                 # Отказ повтора не должен стоить карточки: остаётся первый ответ,
                 # а его дефекты попадут в card_warnings.

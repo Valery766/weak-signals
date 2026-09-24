@@ -264,7 +264,7 @@ def test_тождество_счётчиков_канала():
 
 
 def прогон_с_гипотезами(monkeypatch, *, гипотезы=ГИПОТЕЗЫ, флаг=None, top: int = 15,
-                        лишние_кандидаты=(), llm=None, **env):
+                        лишние_кандидаты=(), llm=None, генерация=None, **env):
     """Запрос по теме «Финтех»: одна живая находка, четыре гипотезы модели.
 
     Пул сбора содержит документы о живой находке и о «purpose bound money»
@@ -288,11 +288,12 @@ def прогон_с_гипотезами(monkeypatch, *, гипотезы=ГИП
                for i in range(2)]
     вызовы: list[tuple] = []
 
-    def генерация(llm_, topic_ru, topic_en, text, limit=60):
+    def стандартная(llm_, topic_ru, topic_en, text, limit=60, sink=None):
         вызовы.append((topic_ru, topic_en, text, limit))
         return [dict(h) for h in гипотезы]
 
-    monkeypatch.setattr(hypotheses, "generate", генерация)
+    # `генерация` — своя заглушка генерации (тесты ожидания срезов).
+    monkeypatch.setattr(hypotheses, "generate", генерация or стандартная)
 
     class ЛЛМПоиска(ЛЛМ):
         def extract_technologies(self, topic, docs_, **kw):

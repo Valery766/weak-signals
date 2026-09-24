@@ -62,6 +62,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
@@ -387,7 +388,54 @@ def _round_robin(lists: list[list]) -> list:
     return out
 
 
-def generate(llm, topic_ru: str, topic_en: str, text: str, limit: int = HYP_MAX) -> list[dict]:
+class Partial:
+    """Копилка ответов срезов: конвейер забирает то, что пришло к его сроку.
+
+    Зачем. Генерация идёт в своём потоке параллельно сбору документов, и до
+    25.09.2026 конвейер ждал её результата целиком: на холодном глубоком
+    прогоне по робототехнике два среза ответили за 58 и 117 с, третий —
+    за 237 с (обрыв соединения, повтор, таймаут чтения), и шаг «извлечение и
+    фильтр» простоял 182 с в ожидании (`stage2.HYP_WAIT_S`). Теперь каждый
+    срез кладёт ответ сюда сразу, как ответил; когда ожидание конвейера
+    вышло, он берёт накопленное (`finish`), а опоздавший срез дописывается
+    только в кэш модели — на повторе той же темы он уже будет.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._answers: dict[int, list] = {}
+        self.failures: list[str] = []
+
+    def put(self, index: int, items: list | None) -> None:
+        with self._lock:
+            if items is None:
+                self.failures.append(str(index))
+            else:
+                self._answers[index] = list(items)
+
+    @property
+    def answered(self) -> int:
+        with self._lock:
+            return len(self._answers)
+
+    @property
+    def failed(self) -> int:
+        with self._lock:
+            return len(self.failures)
+
+    def items(self) -> list:
+        """Ответы срезов вперемежку, в порядке `LENSES`, без чистки."""
+        with self._lock:
+            return _round_robin([self._answers.get(i, []) for i in range(len(LENSES))])
+
+
+def finish(sink: Partial, topic_en: str, text: str) -> list[dict]:
+    """Очищенный список гипотез из того, что срезы успели положить в копилку."""
+    return clean(sink.items(), _topic_words(topic_en, text), topic_en)
+
+
+def generate(llm, topic_ru: str, topic_en: str, text: str, limit: int = HYP_MAX,
+             sink: Partial | None = None) -> list[dict]:
     """Гипотезы по названию темы: три параллельных вызова модели роли `ROLE_HYP`.
 
     Каждый вызов — свой срез подобластей (`LENSES`) и треть списка; ответы
@@ -399,27 +447,35 @@ def generate(llm, topic_ru: str, topic_en: str, text: str, limit: int = HYP_MAX)
     те же гипотезы — демо повторяемо. Пустой ответ среза негоден: в кэш не
     идёт, вызов уходит на запасную модель. Отказ одного среза не роняет шаг;
     отказ всех — исключение, которое конвейер превращает в `stats.hypotheses.error`.
+
+    `sink` — копилка (`Partial`): каждый срез кладёт туда ответ, как только
+    он получен, и конвейер, не дождавшийся всех срезов за свой срок, берёт
+    накопленное через `finish`, а не ждёт самый медленный.
     """
     if not getattr(llm, "available", False):
         return []
     ask = min(80, int(limit) + HYP_ASK_EXTRA)
     per = -(-ask // len(LENSES))
     failures: list[str] = []
+    sink = sink if sink is not None else Partial()
 
-    def one(lens: str) -> list | None:
+    def one(job: tuple[int, str]) -> list | None:
+        index, lens = job
         try:
             data = llm.complete_json(STEP, HYP_SYSTEM, _user(topic_ru, topic_en, text, per, lens),
                                      max_tokens=HYP_MAX_TOKENS, valid=answer_is_useful,
                                      timeout=HYP_TIMEOUT_S)
             items = _items(data)
-            return items if isinstance(items, list) else []
+            items = items if isinstance(items, list) else []
         except Exception as exc:      # noqa: BLE001 — отказ среза не важнее остальных
             log.warning("гипотезы аналитика, срез «%s…»: %s", lens[:28], exc)
             failures.append(str(exc)[:160])
-            return None
+            items = None
+        sink.put(index, items)
+        return items
 
     with ThreadPoolExecutor(max_workers=HYP_LENS_WORKERS) as ex:
-        answers = list(ex.map(one, LENSES))
+        answers = list(ex.map(one, list(enumerate(LENSES))))
     if all(a is None for a in answers):
         raise RuntimeError("модель не ответила ни по одному срезу: " + "; ".join(failures))
     return clean(_round_robin([a or [] for a in answers]), _topic_words(topic_en, text), topic_en)

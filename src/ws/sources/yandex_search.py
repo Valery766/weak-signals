@@ -405,6 +405,12 @@ class YandexSearch:
             return hit
         if not self.enabled:
             return []
+        if runctx.stopped():
+            # Прогон вышел за жёсткий дедлайн: оплачиваемый слот не занимаем,
+            # отказом источника это не считаем.
+            if runctx.stop_logged_once():
+                log.warning("Яндекс.Поиск: прогон вышел за жёсткий дедлайн — обращения не делались")
+            return []
         slot = self._take_slot(term)
         if not slot:
             return []

@@ -61,6 +61,27 @@ sys.path.insert(0, str(ROOT / "src"))
 from ws.sources.base import NEWS, SourceDoc  # noqa: E402  (импорт после настройки окружения)
 
 
+# --- ключей нет ни у одного теста --------------------------------------------
+
+@pytest.fixture(autouse=True)
+def no_real_keys():
+    """Настоящие ключи не должны дожить ни до одного теста.
+
+    `app.py` при импорте читает `.env` разработчика и кладёт ключи в окружение
+    (`os.environ.setdefault`): после первого `import app` в прогоне тестов
+    классификатор и модель считали себя доступными, и тесты конвейера
+    (`Classifier(...)` внутри `run_query`) шли в сеть — упирались в запрет
+    `no_network`, но тратили на это время и повторы и меняли состав
+    кандидатов. Тест, которому нужен ключ, ставит его сам через `monkeypatch`.
+    """
+    keys = ("YC_API_KEY", "YC_FOLDER_ID", "OPENALEX_API_KEY", "GITHUB_TOKEN", "DATABASE_URL")
+    for var in keys:
+        os.environ.pop(var, None)
+    yield
+    for var in keys:
+        os.environ.pop(var, None)
+
+
 # --- запрет сети ----------------------------------------------------------
 
 @pytest.fixture(autouse=True)

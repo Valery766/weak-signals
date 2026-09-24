@@ -28,6 +28,8 @@ import time
 
 import httpx
 
+from . import runctx
+
 # Контакт в User-Agent обязателен: Wikimedia без него отдаёт 403,
 # Crossref переводит в polite pool, EPO и arXiv считают запросы по нему.
 USER_AGENT = "weak-signals/0.1 (https://digital-projects.tech; valeracerevko766@gmail.com)"
@@ -70,6 +72,21 @@ def reset_client() -> None:
         _client = None
 
 
+# Прогон вышел за жёсткий дедлайн (`runctx.stop_after`): в сеть не ходим.
+# Это не отказ источника — реестр здоровья не трогаем, в лог пишем одной
+# строкой на прогон, а не по строке на каждое непошедшее обращение.
+STOP_REASON = "прогон вышел за жёсткий дедлайн — обращение к источнику не делалось"
+
+
+def refused_by_deadline(url: str, log: logging.Logger | None = None) -> bool:
+    """True — прогон остановлен по времени, обращение делать не нужно."""
+    if not runctx.stopped():
+        return False
+    if runctx.stop_logged_once():
+        (log or logging.getLogger(__name__)).warning("%s: %s", url.split("?")[0], STOP_REASON)
+    return True
+
+
 def get(url: str, params: dict | None = None, *,
         headers: dict | None = None,
         timeout: float = TIMEOUT,
@@ -92,6 +109,8 @@ def get(url: str, params: dict | None = None, *,
     без ответа.
     """
     log = log or logging.getLogger(__name__)
+    if refused_by_deadline(url, log):
+        return None
     last = ""
     for attempt in range(retries):
         ua = user_agents[min(attempt, len(user_agents) - 1)]
@@ -126,6 +145,8 @@ def post(url: str, data: dict, *,
          log: logging.Logger | None = None) -> httpx.Response | None:
     """POST с теми же правилами (нужен для длинных SPARQL-запросов EPO)."""
     log = log or logging.getLogger(__name__)
+    if refused_by_deadline(url, log):
+        return None
     last = ""
     for attempt in range(retries):
         h = {"User-Agent": USER_AGENT, "Accept-Encoding": "gzip"}

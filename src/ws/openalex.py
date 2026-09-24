@@ -446,6 +446,14 @@ class OpenAlex:
         self._revive_if_due()
         if self.unavailable:
             raise OpenAlexUnavailable(f"OpenAlex {path} не ответил: {self.unavailable}")
+        if runctx.stopped():
+            # Прогон вышел за жёсткий дедлайн (`runctx.stop_after`). Тип — как у
+            # исчерпанного бюджета: источник исправен, нули писать нельзя,
+            # недоступным его не объявляем.
+            if runctx.stop_logged_once():
+                log.warning("OpenAlex: прогон вышел за жёсткий дедлайн — обращения не делались")
+            raise OpenAlexBudgetSpent(f"OpenAlex {path}: прогон вышел за жёсткий дедлайн, "
+                                      "обращение не делалось")
         last = None
         # Счётчик попыток ведём вручную: смена режима на анонимный пул —
         # это не неудачная попытка, а другой способ задать тот же вопрос,

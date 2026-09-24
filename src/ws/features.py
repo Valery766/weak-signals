@@ -721,6 +721,16 @@ class FeatureExtractor:
                     progress(f"признаки: {len(out)}/{len(terms)} — {term}")
         return out
 
+    def extract_one(self, term: str) -> dict[str, float]:
+        """Один термин для очереди конвейера (`stage2.features_within`).
+
+        Та же защита от отказа, что у `_safe_extract`; отдельное имя — потому
+        что это публичный вход: конвейер с 25.09.2026 подаёт термины по одному
+        (очередь с жёстким дедлайном и приоритетной вставкой), а не пачками
+        через `extract_many`, и двойники экстрактора в тестах реализуют его.
+        """
+        return self._safe_extract(term)
+
     def _safe_extract(self, term: str) -> dict[str, float]:
         """Один термин так, чтобы его отказ не ронял весь шаг признаков.
 

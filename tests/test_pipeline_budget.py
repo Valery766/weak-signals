@@ -21,6 +21,7 @@
 
 from __future__ import annotations
 
+import threading
 import time
 from concurrent.futures import TimeoutError as FuturesTimeout
 from dataclasses import dataclass, field
@@ -209,7 +210,10 @@ def чистый_кэш_подтверждений(monkeypatch):
 # --------------------------------------------------------------------------
 
 
-def test_признаки_считаются_пачками_и_доходят_до_конца():
+def test_признаки_считаются_по_одному_и_доходят_до_конца():
+    """Термины идут по одному: дедлайн проверяется перед каждым, а не между
+    пачками по двенадцать (пачка ждала самый медленный термин — 521 с после
+    дедлайна на холодном прогоне 24.09.2026)."""
     ex = Экстрактор()
     лог: list[str] = []
     имена = [f"term {i}" for i in range(7)]
@@ -217,7 +221,7 @@ def test_признаки_считаются_пачками_и_доходят_д
     feats, не_успели = stage2.features_within(ex, имена, лог.append, None, workers=2)
 
     assert set(feats) == set(имена) and не_успели == []
-    assert [len(c) for c in ex.calls] == [4, 3], "пачка — вдвое больше числа потоков"
+    assert sorted(len(c) for c in ex.calls) == [1] * 7, "каждый термин — своё задание"
 
 
 def test_счётчик_прогресса_сквозной_а_не_внутри_пачки():
@@ -237,11 +241,49 @@ def test_после_дедлайна_признаки_не_считаются():
     имена = [f"term {i}" for i in range(12)]
 
     feats, не_успели = stage2.features_within(ex, имена, lambda m: None,
-                                              time.time() + 0.05, workers=2)
+                                              time.time() + 0.08, workers=2, grace=0.03)
 
     assert не_успели, "бюджет не сработал"
+    assert feats, "до мягкого дедлайна термины считаются"
     assert set(feats) | set(не_успели) == set(имена)
     assert set(feats).isdisjoint(не_успели)
+
+
+def test_дедлайн_признаков_жёсткий_начатое_бросается_в_срок():
+    """Термин, который считается дольше запаса, не задерживает фазу: в
+    дедлайн он объявляется непосчитанным, а его поток доканчивает в фоне."""
+    ex = Экстрактор(pause=0.6)
+    имена = [f"term {i}" for i in range(4)]
+    t0 = time.time()
+
+    feats, не_успели = stage2.features_within(ex, имена, lambda m: None,
+                                              time.time() + 0.3, workers=2, grace=0.1)
+
+    assert time.time() - t0 < 0.5, "фаза вышла за жёсткий дедлайн"
+    assert feats == {} and sorted(не_успели) == имена
+
+
+def test_очередь_признаков_ставит_вставленное_в_голову_и_ждёт_вставок():
+    """Гипотеза, под которую поиск нашёл документы, считается следующей, а
+    не после всех живых кандидатов; пустая незапечатанная очередь ждёт."""
+    ex = Экстрактор(pause=0.02)
+    очередь = stage2.FeatureQueue([f"term {i}" for i in range(6)])
+    порядок: list[str] = []
+
+    def вставка():
+        time.sleep(0.03)
+        очередь.prepend(["hypothesis a", "hypothesis b"])
+        time.sleep(0.08)
+        очередь.seal()
+
+    threading.Thread(target=вставка).start()
+    feats, не_успели = stage2.features_within(ex, очередь, порядок.append, None, workers=1)
+
+    имена = [s.split("— ")[1] for s in порядок]
+    assert не_успели == [] and set(feats) == set(имена) and len(имена) == 8
+    a, b = имена.index("hypothesis a"), имена.index("hypothesis b")
+    assert a < b < 6, "вставленные считаются раньше хвоста очереди"
+    assert очередь.prepend(["hypothesis a"]) == 0, "повторная вставка не дублирует термин"
 
 
 def test_без_дедлайна_ничего_не_пропускается():
@@ -251,17 +293,15 @@ def test_без_дедлайна_ничего_не_пропускается():
     assert не_успели == [] and len(feats) == 6
 
 
-def test_чужой_формат_строки_прогресса_проходит_насквозь():
-    """`extract_many` — чужой файл: если строка изменится, ломаться нечему."""
-    class Свой(Экстрактор):
-        def extract_many(self, terms, workers=4, progress=None):
-            if progress:
-                progress("источник openalex молчит")
-            return {t: {} for t in terms}
-
+def test_счётчик_прогресса_растёт_вместе_с_очередью():
+    """Вставка гипотез увеличивает знаменатель: «признаки: 3/8», а не «3/6»."""
+    очередь = stage2.FeatureQueue(["a", "b"], sealed=False)
+    очередь.prepend(["c"])
+    очередь.seal()
     лог: list[str] = []
-    stage2.features_within(Свой(), ["a"], лог.append, None)
-    assert лог == ["источник openalex молчит"]
+    stage2.features_within(Экстрактор(), очередь, лог.append, None, workers=1)
+    assert [s.split(":")[1].split("—")[0].strip() for s in лог] == ["1/3", "2/3", "3/3"]
+    assert лог[0].endswith("— c"), "вставленное — в голове очереди"
 
 
 # --------------------------------------------------------------------------
@@ -269,18 +309,25 @@ def test_чужой_формат_строки_прогресса_проходи�
 # --------------------------------------------------------------------------
 
 
-def test_при_отказе_модели_все_пять_полей_заполнены(monkeypatch, два_кандидата):
-    """Пустая строка недопустима ни в одном из пяти полей."""
+def test_при_отказе_модели_карточка_собирается_по_данным(monkeypatch, два_кандидата):
+    """Пустая строка недопустима ни в одном из обязательных полей, а позиция
+    ТОП без единого слова о технологии для жюри выглядит как брак: поля
+    собираются из документов, стадии, тренда и фактов — с пометкой."""
     res, лог = прогон(monkeypatch, ЛЛМ(два_кандидата, карточка=None),
                       [c["name_en"] for c in два_кандидата])
 
     assert res["trends"], "позиции обязаны остаться в ТОП"
     for r in res["trends"]:
         card = r["card"]
-        for поле in stage2.CARD_FIELDS:
-            assert card[поле] == stage2.CARD_NOT_WRITTEN, поле
-        assert any("карточка не написана" in w for w in card["card_warnings"])
-    assert any("Карточек не написано" in s for s in лог)
+        for поле in stage2.CARD_REQUIRED + ("case",):
+            assert card[поле].strip() and card[поле] != stage2.CARD_NOT_WRITTEN, поле
+        assert r["name_en"] in card["description"] and r["stage_ru"] in card["description"]
+        assert "RSS" in card["description"], "издания-подтверждения названы"
+        assert "launches in production" in card["case"], "кейс — свежее подтверждение"
+        assert any("собрана по данным" in w for w in card["card_warnings"])
+        assert r["card_failed"] is True and not stage2.card_is_written(r)
+    assert any("Карточек моделью не написано" in s for s in лог)
+    assert res["stats"]["ограничение_времени"]["карточек не написано"] == 2
 
 
 def test_позиция_без_карточки_не_получает_чужого_понижения(monkeypatch, два_кандидата):
@@ -314,8 +361,9 @@ def test_отказ_одной_карточки_не_трогает_соседн
     res, _ = прогон(monkeypatch, llm, имена)
 
     по_имени = {r["name_en"]: r for r in res["trends"]}
-    assert по_имени[имена[0]]["card"]["description"] == stage2.CARD_NOT_WRITTEN
+    assert по_имени[имена[0]]["card_failed"] and имена[0] in по_имени[имена[0]]["card"]["description"]
     assert по_имени[имена[1]]["card"]["description"] == ХОРОШАЯ_КАРТОЧКА["description"]
+    assert not по_имени[имена[1]].get("card_failed")
 
 
 def test_пустое_обязательное_поле_написанной_карточки_заполняется(monkeypatch, два_кандидата):
@@ -372,7 +420,7 @@ def test_шаг_карточек_ограничен_сверху(monkeypatch, д
     assert time.time() - t0 < 4, "шаг не уложился в бюджет"
     assert any("Бюджет шага карточек исчерпан" in s for s in лог)
     for r in res["trends"]:
-        assert r["card"]["description"] == stage2.CARD_NOT_WRITTEN
+        assert r["card_failed"] and r["name_en"] in r["card"]["description"]
         assert any("бюджет" in w for w in r["card"]["card_warnings"])
     assert res["stats"]["ограничение_времени"]["карточек не написано"] == len(res["trends"])
 

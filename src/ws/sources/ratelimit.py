@@ -151,6 +151,16 @@ class RateLimiter:
                     return self._skip(f"лимит источника закрыт ещё на {int(blocked_for)} с — "
                                       f"дольше {int(skip_after)} с в запросе не ждём")
                 pause = max(self._last_start + self.min_interval, self._blocked_until) - now
+                # Жёсткий дедлайн прогона (`runctx.stop_after`): ожидание,
+                # которое закончится за отметкой, не начинаем, и после отметки
+                # в очередь не встаём вовсе. Это не «ограничен» и не отказ —
+                # источник ни при чём, кончилось время запроса.
+                if runctx.stopped(max(pause, 0.0)):
+                    self.skipped += 1
+                    if runctx.stop_logged_once():
+                        log.warning("%s: прогон вышел за жёсткий дедлайн — в очередь к "
+                                    "источнику не встаём", self.name)
+                    return False
                 if pause <= 0:
                     # Очередь подошла: занимаем её и уходим в сеть.
                     self._last_start = now
