@@ -45,6 +45,8 @@ def main() -> None:
     ap.add_argument("--top", type=int, default=15)
     ap.add_argument("--out", default="")
     ap.add_argument("--model", default="", help="файл модели (по умолчанию data/model/stage1.joblib)")
+    ap.add_argument("--deep", action="store_true",
+                    help="глубокий поиск: бюджеты документов и кандидатов ×2, до 20 минут (режим стенда по умолчанию)")
     args = ap.parse_args()
 
     t0 = time.time()
@@ -68,7 +70,7 @@ def main() -> None:
         print(f"[{time.time() - t0:6.1f} c] {msg}")
 
     res = stage2.run_query(args.text, llm, ex.sources, ex, model, top=args.top, progress=say,
-                           model_info=info)
+                           model_info=info, deep=args.deep)
 
     print("\n" + "=" * 78)
     print(f"Запрос: {res['query']}   Область: {res['parsed'].get('area')}   Модель: {res['model']}")
