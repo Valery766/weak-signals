@@ -38,8 +38,9 @@ from .llm import (ENDPOINT, ENDPOINT_OPENAI, MODELS, TRANSPORT_YANDEX, model_id,
 
 __all__ = ["Classifier", "ENDPOINT", "ENDPOINT_OPENAI", "MAX_TOKENS", "TIMEOUT_S",
            "TECH", "METHOD", "FIELD", "GENERIC", "OFFTOPIC",
-           "PROMPT_TERMS", "PEER_WORDS_MIN", "WRAPPER_WORDS",
-           "industry_roots", "topic_vocabulary", "offtopic_overruled"]
+           "PROMPT_TERMS", "VOCAB_TERMS", "PEER_WORDS_MIN", "WRAPPER_WORDS",
+           "DOUBT_DROP", "DOUBT_KEEP",
+           "industry_roots", "topic_vocabulary", "offtopic_overruled", "method_overruled"]
 
 # Категории. В выдачу пускаем только TECH.
 TECH = "технология"
@@ -77,11 +78,27 @@ SYSTEM = """Ты эксперт по технологическому скаут
   индустриальный ИИ (это оборона и сервисная робототехника, а не производство);
   «space solar arrays» в запросе про финтех; «protein folding» в запросе
   про периферийные вычисления.
-  Если сомневаешься, относится термин к направлению или нет, — ставь
-  "не_по_направлению": лишний кандидат в выдаче дороже пропущенного.
+  {doubt}
 
 Отвечай ТОЛЬКО JSON-массивом без пояснений, в том же порядке, что и вход:
 [{{"t":"термин","c":"категория"}}, ...]"""
+
+# Правило сомнения — две редакции, по одной на пакет. Строгая — для имён,
+# которые пул сбора пишет не больше чем в одном документе: там лишний
+# кандидат действительно дороже пропущенного. Мягкая — для имён, которые пул
+# повторяет в нескольких документах, собранных по направлению: аудит
+# финальных прогонов 23.09.2026 — модель ставила «не по направлению» 218
+# именам на шесть тем, среди них кандидаты шести сигналов методологов
+# («orbital data centers» в теме об инфраструктуре ИИ), и треть таких
+# вердиктов снимало правило относимости. Для метрики жюри (ТОП-15 против
+# разметки) пропущенный сигнал дороже лишнего кандидата: лишнего снимут
+# правила зрелости и ранг, пропущенного не вернёт ничто.
+DOUBT_DROP = ("Если сомневаешься, относится термин к направлению или нет, — ставь "
+              "\"не_по_направлению\": лишний кандидат в выдаче дороже пропущенного.")
+DOUBT_KEEP = ("Каждый термин этого списка встречается в нескольких документах, собранных "
+              "по направлению. Если сомневаешься, относится термин к направлению или "
+              "нет, — ставь \"технология\": пропущенный сигнал дороже лишнего кандидата, "
+              "лишнего отсеют следующие проверки.")
 
 
 # Потолок ответа: 25 терминов в формате {"t":…,"c":…} — это около 600 токенов,
@@ -145,10 +162,21 @@ def _merge_cache(path: Path, fresh: dict[str, str]) -> None:
             tmp.unlink(missing_ok=True)
 
 
-# Сколько подобластей направления показывается модели в промпте. Правило
-# относимости ниже сверяется ровно с этим списком: спорить с моделью можно
-# только тем, что ей самой было показано.
-PROMPT_TERMS = 20
+# Сколько подобластей направления показывается модели в промпте: узкий список
+# запроса и за ним широкий (`terms_wide`, в нём стартовые фразы направления по
+# механизмам — SMR, orbital, MCP, speculative decoding). При двадцати фразах
+# модель не видела фраз-механизмов и считала их чужой отраслью. Шестьдесят
+# фраз — это около 500 токенов на пакет, при 8–10 пакетах на прогон — 5 тыс.
+# токенов, единицы рублей.
+PROMPT_TERMS = 60
+# Сколько первых фраз из показанных модели образуют словарь правила
+# относимости по ОДНОМУ слову (`topic_vocabulary`): только узкий список.
+# Спорить с моделью можно лишь тем, что ей самой было показано, — и это
+# выполнено (узкий список стоит в промпте первым); но брать в словарь весь
+# широкий список нельзя: по одному общему слову с девяноста фразами вердикт
+# снимался бы у 49 из 218 «не по направлению», включая настоящих чужаков.
+# Широкий список сверяется по двум словам — `ws.stage2.shares_query_phrase`.
+VOCAB_TERMS = 20
 # Сколько значимых слов имени должны встретиться в уже принятых технологиях
 # направления, чтобы это считалось доводом. Одного слова мало: «billing»
 # в «ai hospital billing» совпадает со словом принятого платёжного термина,
@@ -230,14 +258,48 @@ def industry_roots(area: str) -> set[str]:
 def topic_vocabulary(area: str, search_terms: list[str] | None = None) -> set[str]:
     """Основы слов, которыми направление описано само: тег плюс подобласти.
 
-    Подобласти берутся ровно те, что показаны модели в промпте, — не шире:
-    правило снимает вердикт модели только её же собственным условием
-    «проверяй буквально по списку подобластей».
+    Подобласти берутся из показанных модели в промпте, — не шире, и только
+    первые `VOCAB_TERMS` (узкий список): правило снимает вердикт модели
+    только её же собственным условием «проверяй буквально по списку
+    подобластей», а по одному слову широкого списка спорить нельзя.
     """
     voc = _key_stems(area)
-    for t in (search_terms or [])[:PROMPT_TERMS]:
+    for t in (search_terms or [])[:VOCAB_TERMS]:
         voc |= _key_stems(t)
     return voc
+
+
+def _phrase_key(text: str) -> str:
+    """Фраза для сравнения имени с фразой запроса: буквы и цифры, единственное
+    число, дефис — пробел. «Teleoperation data-collection» и «teleoperation
+    data collection» — одна фраза."""
+    words = re.findall(r"[a-z0-9]+", str(text).lower().replace("-", " "))
+    return " ".join(_stem(w) for w in words)
+
+
+def method_overruled(name: str, search_terms: list[str] | None) -> bool:
+    """Вердикт «метод исследования» не может стоять на фразе самого запроса.
+
+    Аудит финального прогона по роботам 23.09.2026: «teleoperation data
+    collection» — фраза узкого списка запроса (по ней шёл сбор), а модель
+    отнесла имя «vr teleoperation data collection» к методам исследования;
+    сигнал методологов pos-014 остался без кандидата. Совпадением считается
+    фраза запроса целиком внутри имени (имя равно ей или уточняет её), а не
+    общее слово: «physical ai data collection» словом «collection» с фразой
+    запроса совпадает, но фразой запроса не является — вердикт остаётся.
+    Фраза из одного слова не считается: одно слово уточняет что угодно.
+    """
+    own = _phrase_key(name).split()
+    if not own:
+        return False
+    for t in search_terms or []:
+        phrase = _phrase_key(t).split()
+        n = len(phrase)
+        if n < 2 or n > len(own):
+            continue
+        if any(own[i:i + n] == phrase for i in range(len(own) - n + 1)):
+            return True
+    return False
 
 
 def offtopic_overruled(name: str, area: str, vocabulary: set[str],
@@ -313,6 +375,8 @@ class Classifier:
         # видеть, как часто, а не узнавать об этом из кода.
         self.overruled = 0
         self.overruled_terms: list[str] = []
+        # Сколько вердиктов «метод исследования» снято у фраз самого запроса.
+        self.method_overruled = 0
         # Счётчики правит несколько потоков (пакеты идут параллельно):
         # `self.calls += 1` — чтение, сложение и запись, а не одна операция.
         self._counter_lock = threading.Lock()
@@ -321,11 +385,18 @@ class Classifier:
     def available(self) -> bool:
         return bool(self.api_key and self.folder)
 
-    def _system(self, area: str, topic_ru: str = "", search_terms: list[str] | None = None) -> str:
-        """Промпт с описанием направления: без него «не_по_направлению» почти не срабатывает."""
-        lines = ("\n".join(f"  - {t}" for t in (search_terms or [])[:PROMPT_TERMS])
-                 or "  - (не заданы)")
-        return SYSTEM.format(area=area, topic_ru=topic_ru or area, terms=lines)
+    def _system(self, area: str, topic_ru: str = "", search_terms: list[str] | None = None,
+                wide_terms: list[str] | None = None, doubt_keep: bool = False) -> str:
+        """Промпт с описанием направления: без него «не_по_направлению» почти не срабатывает.
+
+        Узкий список (`search_terms`) стоит первым, широкий (`wide_terms`) —
+        за ним, вместе не больше `PROMPT_TERMS`. `doubt_keep` — редакция
+        правила сомнения для пакета имён, поддержанных пулом (`DOUBT_KEEP`).
+        """
+        shown = list(dict.fromkeys(list(search_terms or []) + list(wide_terms or [])))[:PROMPT_TERMS]
+        lines = "\n".join(f"  - {t}" for t in shown) or "  - (не заданы)"
+        return SYSTEM.format(area=area, topic_ru=topic_ru or area, terms=lines,
+                             doubt=DOUBT_KEEP if doubt_keep else DOUBT_DROP)
 
     def _payload(self, system: str, terms: list[str]) -> tuple[str, dict]:
         """(эндпоинт, тело запроса) для транспорта выбранной модели.
@@ -389,30 +460,52 @@ class Classifier:
         return out
 
     def classify(self, area: str, terms: list[str], cache_file: Path,
-                 progress=None, topic_ru: str = "", search_terms: list[str] | None = None) -> dict[str, str]:
+                 progress=None, topic_ru: str = "", search_terms: list[str] | None = None,
+                 wide_terms: list[str] | None = None,
+                 supported: set[str] | None = None) -> dict[str, str]:
+        """Вердикты по именам: из кэша, недостающие — у модели.
+
+        `search_terms` — узкий список запроса (словарь правила относимости и
+        первые строки промпта), `wide_terms` — широкий список, показывается
+        модели следом. `supported` — имена, которые пул сбора пишет в
+        нескольких документах: они идут отдельными пакетами с мягким правилом
+        сомнения (`DOUBT_KEEP`), остальные — со строгим (`DOUBT_DROP`). У двух
+        редакций промпта разные отпечатки, поэтому и в кэше их вердикты не
+        смешиваются.
+        """
         cache_file.parent.mkdir(parents=True, exist_ok=True)
         with _CACHE_LOCK:
             cache = _read_cache(cache_file)
 
-        system = self._system(area, topic_ru, search_terms)
         # В ключ кэша входят отпечаток промпта и модель. Промпт — иначе после
         # правки описания направления вернулись бы старые вердикты, снятые по
         # старому тексту. Модель — иначе после её смены на этом шаге вернулись
         # бы вердикты другой модели, и замер моделей сравнивал бы кэш сам
         # с собой. Ключи прежнего формата (модель не указана) после этой
         # правки не читаются: вердикты пересчитываются один раз.
-        stamp = hashlib.sha1(system.encode("utf-8")).hexdigest()[:8]
         mid = model_id(self.model).lower()
-        ckey = lambda t: f"{area}|{stamp}|{mid}|{t}"  # noqa: E731
-        todo = [t for t in terms if ckey(t) not in cache]
+        supported = set(supported or ())
+        groups: list[tuple[str, list[str]]] = []      # (промпт, имена этой редакции)
+        for keep in (False, True):
+            names = [t for t in terms if (t in supported) == keep]
+            if names:
+                groups.append((self._system(area, topic_ru, search_terms, wide_terms, keep), names))
+        ckeys: dict[str, str] = {}
+        for system, names in groups:
+            stamp = hashlib.sha1(system.encode("utf-8")).hexdigest()[:8]
+            for t in names:
+                ckeys[t] = f"{area}|{stamp}|{mid}|{t}"
+        todo = [(system, [t for t in names if ckeys[t] not in cache]) for system, names in groups]
+        n_todo = sum(len(names) for _, names in todo)
 
-        if todo and self.available:
-            chunks = [todo[i:i + self.batch] for i in range(0, len(todo), self.batch)]
+        if n_todo and self.available:
+            chunks = [(system, names[i:i + self.batch])
+                      for system, names in todo for i in range(0, len(names), self.batch)]
             fresh: dict[str, str] = {}          # что добавилось в кэш этим запросом
             done = 0
             guard = threading.Lock()
 
-            def ask_chunk(chunk: list[str], c: httpx.Client) -> dict[str, str]:
+            def ask_chunk(system: str, chunk: list[str], c: httpx.Client) -> dict[str, str]:
                 """Один пакет с повторами на СЕТЕВОЙ сбой.
 
                 Повторы нужны потому, что отказ пакета стоит дорого: 25
@@ -439,8 +532,8 @@ class Classifier:
 
             def one(job) -> None:
                 nonlocal done
-                chunk, c = job
-                got = ask_chunk(chunk, c)
+                system, chunk, c = job
+                got = ask_chunk(system, chunk, c)
                 with guard:
                     done += len(chunk)
                     if got:
@@ -452,8 +545,8 @@ class Classifier:
                             # и в кэше это осталось бы навсегда. Такой термин
                             # просто не кэшируем — спросим в следующий раз.
                             if verdict:
-                                cache[ckey(t)] = verdict
-                                fresh[ckey(t)] = verdict
+                                cache[ckeys[t]] = verdict
+                                fresh[ckeys[t]] = verdict
                     else:
                         # Отказ пакета (429, таймаут, нечитаемый ответ) — не
                         # данные: в кэш он не идёт, иначе один сбой навсегда
@@ -462,18 +555,18 @@ class Classifier:
                         # кандидат едет дальше и попадёт под остальные правила.
                         self.failed_batches += 1
                     if progress:
-                        progress(f"    классификация: {min(done, len(todo))}/{len(todo)}")
+                        progress(f"    классификация: {min(done, n_todo)}/{n_todo}")
 
             with httpx.Client() as c:
                 if len(chunks) == 1 or WORKERS <= 1:
-                    for chunk in chunks:
-                        one((chunk, c))
+                    for system, chunk in chunks:
+                        one((system, chunk, c))
                 else:
                     with ThreadPoolExecutor(max_workers=min(WORKERS, len(chunks))) as ex:
-                        list(ex.map(one, [(chunk, c) for chunk in chunks]))
+                        list(ex.map(one, [(system, chunk, c) for system, chunk in chunks]))
             _merge_cache(cache_file, fresh)
 
-        verdicts = {t: cache.get(ckey(t), "") for t in terms}
+        verdicts = {t: cache.get(ckeys[t], "") for t in terms}
         return self._apply_relevance(area, verdicts, search_terms, progress)
 
     def _apply_relevance(self, area: str, verdicts: dict[str, str],
@@ -498,6 +591,16 @@ class Classifier:
                 peers |= _key_stems(t)
         fixed = dict(verdicts)
         for t, cat in verdicts.items():
+            # Фраза самого запроса — технология по определению запроса, а не
+            # метод исследования (`method_overruled`); правило одно и то же
+            # на любом прогоне и в кэш, как и относимость, не пишется.
+            if cat == METHOD and method_overruled(t, search_terms):
+                fixed[t] = TECH
+                self.method_overruled += 1
+                if progress:
+                    progress(f"    относимость: «{t}» — вердикт «метод исследования» снят "
+                             f"(фраза запроса)")
+                continue
             if cat != OFFTOPIC:
                 continue
             why = offtopic_overruled(t, area, vocabulary, peers)
