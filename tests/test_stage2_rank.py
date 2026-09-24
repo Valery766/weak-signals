@@ -1189,3 +1189,107 @@ def test_shares_query_phrase_needs_two_meaningful_words():
     assert stage2.shares_query_phrase("event based vision sensors", ["event-based vision sensor", "edge AI chip"])
     assert not stage2.shares_query_phrase("vision transformer", ["event-based vision sensor"])
     assert not stage2.shares_query_phrase("ai", ["ai agent"])
+
+
+# --- гипотеза аналитика уступает находке ------------------------------------
+
+def test_rank_multiplier_applies_only_to_pure_hypotheses(doc):
+    """Множитель `HYP_RANK` получает только чистая гипотеза аналитика.
+
+    Круг R1 25.09.2026 («Защита ИИ»): восемь позиций ТОП из пятнадцати — имена,
+    предложенные моделью, с вероятностью ≈ 0,98, ни одно не совпало с сигналом
+    датасета. Имя из головы модели при прочих равных уступает имени из
+    документа. Три одинаковые строки, различаются только происхождением:
+    находка живого поиска, чистая гипотеза, гипотеза, слившаяся с находкой;
+    четвёртая — строка старого прогона без поля `origin`, но с паспортом.
+    """
+    from ws import hypotheses
+
+    def row(origin=None):
+        docs = [doc("Secure aggregation for inference launched", source_name="RSS · Издание А",
+                    published="2026-08-01"),
+                doc("Secure aggregation for inference in production", source_name="RSS · Издание Б",
+                    published="2026-08-02")]
+        r = _row("secure aggregation for inference", docs, probability=0.98, score=5)
+        if origin:
+            r["origin"] = origin
+        return r
+
+    находка, чистая, слитая, старая = row(), row(hypotheses.ORIGIN_HYP), row(hypotheses.ORIGIN_BOTH), row()
+    старая["hypothesis"] = {"name_en": "secure aggregation for inference"}
+    stage2.rank_included([находка, чистая, слитая, старая], {}, {"ai", "security"}, TODAY)
+
+    assert чистая["rank_score"] == pytest.approx(находка["rank_score"] * stage2.HYP_RANK, abs=2e-4)
+    assert чистая["rank_score"] < находка["rank_score"]
+    assert stage2.HYP_RANK_NOTE in чистая["rank_penalty"]
+    for r in (находка, слитая, старая):
+        assert r["rank_score"] == находка["rank_score"]
+        assert stage2.HYP_RANK_NOTE not in (r.get("rank_penalty") or "")
+
+
+def test_hypothesis_multiplier_is_not_bounded_by_the_penalty_floor(doc):
+    """Претензия к имени, а не к подтверждениям: предел понижений её не касается."""
+    from ws import hypotheses
+    docs = [doc("Статья", source_type=PUBLICATION, source_name="OpenAlex", published="2026-06-01",
+                trust_level=3),
+            doc("Препринт", source_type=PREPRINT, source_name="arXiv", published="2026-06-01",
+                trust_level=3)]
+    находка = _row("latent space anomaly detection", docs, probability=0.97, score=5)
+    чистая = dict(находка, origin=hypotheses.ORIGIN_HYP, documents=[dict(d) for d in находка["documents"]])
+    stage2.rank_included([находка, чистая], {}, {"ai", "security"}, TODAY)
+    assert находка["rank_multiplier"] >= stage2.RANK_PENALTY_FLOOR
+    assert чистая["rank_multiplier"] == pytest.approx(находка["rank_multiplier"] * stage2.HYP_RANK, abs=2e-3)
+
+
+def _hyp(name: str, rank_score: float, origin: str | None = "hyp") -> dict:
+    from ws import hypotheses
+    row = {"name_en": name, "rank_score": rank_score}
+    if origin == "hyp":
+        row["origin"] = hypotheses.ORIGIN_HYP
+    elif origin == "both":
+        row["origin"] = hypotheses.ORIGIN_BOTH
+    return row
+
+
+def test_select_top_caps_pure_hypotheses_in_the_top(monkeypatch):
+    """Четвёртая чистая гипотеза уступает место находке из документов.
+
+    Слившаяся с живой находкой гипотеза («живой поиск и гипотеза аналитика»)
+    в счёт потолка не идёт — это находка. Отложенная не исключается: уходит в
+    конец очереди с причиной и стоит сразу ниже ТОП.
+    """
+    monkeypatch.setattr(stage2, "HYP_TOP_CAP", 3)
+    rows = [_hyp("latent anomaly detection", 0.9),
+            _hyp("activation clustering defense", 0.8),
+            _hyp("model extraction prevention", 0.75, "both"),
+            _hyp("input sanitization layer", 0.7),
+            _hyp("gradient leakage prevention", 0.6),
+            _hyp("content watermarking", 0.5, None),
+            _hyp("red teaming", 0.4, None)]
+
+    top = stage2.select_top(rows, top=6, area_words={"ai", "security"}, name_stats={})
+
+    assert [r["name_en"] for r in top] == ["latent anomaly detection", "activation clustering defense",
+                                           "model extraction prevention", "input sanitization layer",
+                                           "content watermarking", "red teaming"]
+    assert rows[4]["rank_penalty"] == "в ТОП уже 3 гипотезы аналитика — приоритет у находок из документов"
+    assert all("rank_penalty" not in r for r in rows if r is not rows[4])
+
+
+def test_select_top_lets_a_capped_hypothesis_back_when_nothing_else_is_left(monkeypatch):
+    monkeypatch.setattr(stage2, "HYP_TOP_CAP", 1)
+    rows = [_hyp("latent anomaly detection", 0.9), _hyp("input sanitization layer", 0.7)]
+    top = stage2.select_top(rows, top=2, area_words={"ai"}, name_stats={})
+    assert [r["name_en"] for r in top] == ["latent anomaly detection", "input sanitization layer"]
+    assert "в ТОП уже 1 гипотеза аналитика" in rows[1]["rank_penalty"]
+
+
+def test_select_top_ignores_the_cap_for_rows_without_origin(monkeypatch):
+    """Старый прогон без поля `origin` (и без гипотез) потолка не замечает."""
+    monkeypatch.setattr(stage2, "HYP_TOP_CAP", 1)
+    rows = [{"name_en": "latent anomaly detection", "rank_score": 0.9, "hypothesis": {"name_en": "x"}},
+            {"name_en": "input sanitization layer", "rank_score": 0.7},
+            {"name_en": "content watermarking", "rank_score": 0.5}]
+    top = stage2.select_top(rows, top=2, area_words={"ai"}, name_stats={})
+    assert [r["name_en"] for r in top] == ["latent anomaly detection", "input sanitization layer"]
+    assert all("rank_penalty" not in r for r in rows)

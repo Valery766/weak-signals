@@ -232,16 +232,20 @@ def test_тождество_счётчиков_канала():
     def п(n, **kw):
         return {"name_en": n, "hypothesis": {"name_en": n, **kw}}
     top = [п("a"), {"name_en": "живая", "merged_names": ["b"]}, п("c", found_by_search=True)]
-    also = [п("d")]
+    # «k» стоит ниже ТОП, потому что её отложил потолок гипотез в ТОП: это
+    # часть «ниже ТОП», а `deferred_by_cap` — сверх тождества.
+    also = [п("d"), dict(п("k"), rank_penalty="подтверждения преимущественно научные; "
+                                                + hypotheses.CAP_NOTE.format(n=3, word="гипотезы"))]
     excluded = [dict(п("e"), exclusion_reason=hypotheses.UNCONFIRMED + "недостаточно подтверждений"),
                 dict(п("f"), exclusion_reason=hypotheses.FILTERED + "не по направлению"),
                 dict(п("g"), exclusion_reason=stage2.OVER_BUDGET_REASON),
                 dict(п("h"), exclusion_reason=hypotheses.UNCHECKED),
                 dict(п("i"), exclusion_reason="модель отнесла к зрелым")]
-    got = hypotheses.ledger(list("abcdefghij"), ["j"], top, also, excluded, stage2.OVER_BUDGET_REASON)
-    assert got == {"merged": 3, "in_top": 1, "below_top": 1, "not_confirmed": 1, "filtered": 1,
-                   "rejected": 1, "cut_by_deadline": 2, "confirmed": 2}
-    assert sum(v for k, v in got.items() if k != "confirmed") == 10, "каждая гипотеза учтена ровно раз"
+    got = hypotheses.ledger(list("abcdefghijk"), ["j"], top, also, excluded, stage2.OVER_BUDGET_REASON)
+    assert got == {"merged": 3, "in_top": 1, "below_top": 2, "not_confirmed": 1, "filtered": 1,
+                   "rejected": 1, "cut_by_deadline": 2, "confirmed": 3, "deferred_by_cap": 1}
+    assert sum(v for k, v in got.items() if k not in ("confirmed", "deferred_by_cap")) == 11, \
+        "каждая гипотеза учтена ровно раз"
     потеря = hypotheses.ledger(["a", "z"], [], top, [], [], stage2.OVER_BUDGET_REASON)
     assert потеря["lost"] == ["z"]
 

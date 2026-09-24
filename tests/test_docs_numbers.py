@@ -213,3 +213,22 @@ def test_база_всё_сигнал_в_отчёте_о_метриках(m1):
     assert cells[1:] == [ru(round(p, 3), 3), ru(round(p, 3), 3), "1,000", ru(round(f1, 3), 3), "0,500"]
     # Та же база названа и в тексте под таблицей, тем же числом.
     assert f"F1 {ru(round(f1, 3), 3)}" in text(DOCS / "metrics-report.md")
+
+
+def test_множитель_и_потолок_гипотез_совпадают_с_кодом():
+    """Множитель ранга чистой гипотезы и потолок гипотез в ТОП — одни и те же числа
+    в методологии, описании API, README и `.env.example`, что и в `stage2`."""
+    from ws import stage2
+    meth, api = text(DOCS / "methodology.md"), text(DOCS / "api.md")
+    readme, env = text(ROOT / "README.md"), text(ROOT / ".env.example")
+    assert f"`HYP_RANK` = {ru(stage2.HYP_RANK, 2)}" in meth
+    assert f"`HYP_TOP_CAP` = {stage2.HYP_TOP_CAP}" in meth
+    # Пометка в текстах переносится по строкам — сравниваем без переносов.
+    гладко = lambda body: re.sub(r"\s+", " ", body)   # noqa: E731
+    assert stage2.HYP_RANK_NOTE in гладко(meth) and stage2.HYP_RANK_NOTE in гладко(api)
+    assert f"×{ru(stage2.HYP_RANK, 2)}, `WS_HYP_RANK`" in api
+    assert f"`WS_HYP_TOP_CAP` = {stage2.HYP_TOP_CAP}" in api
+    assert "`deferred_by_cap`" in api
+    assert f"×{ru(stage2.HYP_RANK, 2)}, `WS_HYP_RANK`" in readme and "`WS_HYP_TOP_CAP`" in readme
+    assert f"# WS_HYP_RANK={stage2.HYP_RANK}" in env
+    assert f"# WS_HYP_TOP_CAP={stage2.HYP_TOP_CAP}" in env

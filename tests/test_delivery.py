@@ -158,3 +158,11 @@ def test_документы_на_русском_и_без_служебных_п�
     assert re.search(r"[а-яА-Я]", body), f"{path.name}: нет русского текста"
     for служебное in ("TODO", "FIXME", "XXX", "ЗАГЛУШКА"):
         assert служебное not in body, f"{path.name}: осталась пометка {служебное}"
+
+
+def test_архитектура_называет_понижение_и_потолок_гипотез():
+    """Множитель ранга чистой гипотезы и потолок гипотез в ТОП в архитектуре — из кода."""
+    from ws import stage2
+    body = text(ARCH)
+    assert f"`HYP_RANK` = {ru(stage2.HYP_RANK, 2)}" in body
+    assert f"`HYP_TOP_CAP` = {stage2.HYP_TOP_CAP}" in body

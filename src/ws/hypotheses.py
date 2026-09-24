@@ -54,7 +54,14 @@ transaction tag»), и каждая стоила платного поиска. 
 полем запроса `hypotheses=false`. Счётчики — `stats.hypotheses` в ответе,
 с тождеством: предложено = проверено + срезано бюджетом, а проверено =
 слилось с живыми + в ТОП + ниже ТОП + не подтверждено + снято фильтром +
-снято правилами + не проверено по времени.
+снято правилами + не проверено по времени. Отдельно `deferred_by_cap` —
+сколько из стоящих ниже ТОП отложил потолок чистых гипотез в ТОП
+(`stage2.HYP_TOP_CAP`); это часть «ниже ТОП», в тождество не входит.
+
+Преимуществ у гипотезы нет, а имя её — из головы модели, не из документа,
+поэтому в ранге она при прочих равных уступает находке (`stage2.HYP_RANK`),
+а в ТОП-15 чистых гипотез не больше `stage2.HYP_TOP_CAP`: ТОП — прежде всего
+находки из документов.
 """
 
 from __future__ import annotations
@@ -76,6 +83,11 @@ TITLE = "гипотезы аналитика"
 SOURCE = "гипотеза аналитика"
 ORIGIN_HYP = "гипотеза аналитика, подтверждена поиском"
 ORIGIN_BOTH = "живой поиск и гипотеза аналитика"
+# Пометка ранга у чистой гипотезы, которую `stage2.select_top` отложил ниже ТОП
+# потолком `stage2.HYP_TOP_CAP`; по хвосту пометки `ledger` считает
+# `deferred_by_cap`. Позиция не исключается — уступает место находке.
+CAP_NOTE = "в ТОП уже {n} {word} аналитика — приоритет у находок из документов"
+CAP_NOTE_TAIL = "аналитика — приоритет у находок из документов"
 # Название шага для лога модели; по его началу `ws.llm.step_role` выбирает роль.
 STEP = "гипотезы аналитика"
 
@@ -598,6 +610,9 @@ def ledger(checked: list[str], matched: list[str], top_rows: list[dict],
     нет», снята правилами или моделью, не проверена по времени. Что не
     нашлось нигде — `lost`: это признак дефекта, а не режим, и молчать о
     нём нельзя (замер реестра 22.09.2026 нашёл именно такую потерю).
+    Сверх тождества — `deferred_by_cap`: сколько из «ниже ТОП» отложил
+    потолок чистых гипотез (`stage2.HYP_TOP_CAP`); узнаётся по пометке
+    ранга `CAP_NOTE`, которую ставит `stage2.select_top`.
     """
     names = {n for n in checked}
     placed: dict[str, str] = {}
@@ -637,6 +652,10 @@ def ledger(checked: list[str], matched: list[str], top_rows: list[dict],
     for where in placed.values():
         out[where] += 1
     out["confirmed"] = out["in_top"] + out["below_top"]
+    out["deferred_by_cap"] = sum(
+        1 for r in also_rows
+        if placed.get(_passport_name(r)) == "below_top"
+        and CAP_NOTE_TAIL in str(r.get("rank_penalty") or ""))
     lost = [n for n in checked if n not in placed]
     if lost:
         out["lost"] = lost
