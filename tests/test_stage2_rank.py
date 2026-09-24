@@ -106,11 +106,16 @@ def test_name_narrowness(name, narrow, why):
 # --- ранг позиции ----------------------------------------------------------
 
 def test_rank_weights_sum_to_one_and_perfect_row_scores_one(doc):
-    """Ранг остаётся долей: понижения-множители сохраняют смысл «во столько раз ниже»."""
+    """Ранг остаётся долей: понижения-множители сохраняют смысл «во столько раз ниже».
+
+    Одиннадцать слагаемых в сумме дают ровно 1,0, и строка, у которой все
+    они насыщены, — в том числе шесть первичных документов
+    (`RANK_PRIMARY_FULL`), — получает ранг 1,0 без единого понижения.
+    """
     weights = (stage2.RANK_W_PROB + stage2.RANK_W_SCORE + stage2.RANK_W_KINDS
                + stage2.RANK_W_PUBS + stage2.RANK_W_FRESH + stage2.RANK_W_VENTURE
                + stage2.RANK_W_NARROW + stage2.RANK_W_POOL + stage2.RANK_W_TRACE
-               + stage2.RANK_W_EVENT)
+               + stage2.RANK_W_EVENT + stage2.RANK_W_PRIMARY)
     assert weights == pytest.approx(1.0)
 
     docs = [doc("Новость", source_type=NEWS, source_name=f"RSS · Издание {i}",
@@ -130,8 +135,94 @@ def test_rank_weights_sum_to_one_and_perfect_row_scores_one(doc):
 
     stage2.rank_included([row], stats, {"fintech"}, TODAY)
 
+    # четыре заметки уровня 2, патент, заметный репозиторий и карточка компании —
+    # первичных документов не меньше `RANK_PRIMARY_FULL`, слагаемое насыщено
+    assert len(stage2.real_primary_docs(row["name_en"], row["documents"],
+                                        row["companies"])) >= stage2.RANK_PRIMARY_FULL
     assert row["rank_score"] == pytest.approx(1.0)
     assert row.get("rank_penalty") is None
+
+
+def test_primary_documents_are_a_rank_term_saturating_at_six(doc):
+    """Число первичных документов — слагаемое ранга с насыщением на шести.
+
+    Слабый сигнал по определению методологов — узкая технология с научными
+    и практическими подтверждениями; число первичных документов (публикация,
+    патент, заметный репозиторий, заметка уровня 1–2) — прямая мера этого.
+    Вес взят из слагаемого вероятности, которое среди уже включённых строк
+    сигналы не различает (замер 24.09.2026: 0,504 против 0,60 у первичных).
+    Насыщение на `RANK_PRIMARY_FULL` = 6: объединённая канонизацией позиция
+    несёт до двенадцати документов, и без потолка слагаемое награждало бы
+    склейку, а не технологию.
+    """
+    def строка(n_primary: int) -> dict:
+        # Восемь заметок разных редакций; первичные — уровня доверия 2, остальные —
+        # пересказы уровня 4. Тип источника, число редакций, свежесть и практика
+        # у всех строк одни и те же, понижений нет: разница ранга — только
+        # слагаемое первичных документов.
+        docs = [doc(f"Заметка {i}", source_type=NEWS, trust_level=2 if i < n_primary else 4,
+                    source_name=f"RSS · Издание {i}", published="2026-06-01")
+                for i in range(8)]
+        return _row("tactile sensing skins", docs, probability=0.9, score=5)
+
+    rows = {n: строка(n) for n in (1, 3, 6, 8)}
+    stats = {"tactile sensing skins": {"doc_n": 4, "doc_pub": 3}}
+    stage2.rank_included(list(rows.values()), stats, {"robotics"}, TODAY)
+    assert all(r.get("rank_penalty") is None for r in rows.values())
+    шаг = stage2.RANK_W_PRIMARY / stage2.RANK_PRIMARY_FULL
+    assert rows[3]["rank_score"] - rows[1]["rank_score"] == pytest.approx(2 * шаг, abs=2e-4)
+    assert rows[6]["rank_score"] - rows[3]["rank_score"] == pytest.approx(3 * шаг, abs=2e-4)
+    # насыщение: седьмой и восьмой первичные документы ранга уже не прибавляют
+    assert rows[8]["rank_score"] == pytest.approx(rows[6]["rank_score"], abs=1e-4)
+
+
+@pytest.mark.parametrize("pubs, multiplier, why", [
+    (2, 0.6, "минимум ТЗ — две редакции: понижение самое сильное"),
+    (4, 0.7, "две редакции сверх минимума — по 0,05 за каждую"),
+    (7, 0.85, "потолок: пять редакций сверх минимума дали бы 0,85 ровно"),
+    (12, 0.85, "выше потолка множитель не растёт: пересказы не заменяют первичного документа"),
+])
+def test_lowered_trust_softens_with_independent_newsrooms(doc, pubs, multiplier, why):
+    """Отметка о пониженной доверенности остаётся, а её сила зависит от числа редакций.
+
+    ТЗ требует отметку при любом числе независимых редакций, но семь изданий,
+    независимо пишущих об одном и том же, — не то же самое, что два: множитель
+    растёт от `NO_PRIMARY_RANK` = 0,6 при минимуме ТЗ на `NO_PRIMARY_STEP` = 0,05
+    за каждую редакцию сверх него до потолка `NO_PRIMARY_SOFT` = 0,85.
+    Замер 24.09.2026 на шести сохранённых прогонах: +1 сигнал методологов
+    в ТОП («ai red teaming», семь редакций), потерянных нет.
+    """
+    assert stage2.AGGREGATOR_MIN_PUBS == 2, "тест написан для минимума ТЗ в две редакции"
+    docs = [doc(f"Заметка {i}", source_type=NEWS, trust_level=3,
+                source_name=f"Google News · Издание {i}", url=f"https://news.google.com/{i}",
+                published="2026-06-01") for i in range(pubs)]
+    row = _row("ai red teaming", docs, probability=0.9, score=5)
+    stage2.rank_included([row], {"ai red teaming": {"doc_n": 4, "doc_pub": 3}}, {"ai", "security"}, TODAY)
+
+    assert "пониженная доверенность" in row["rank_penalty"], why
+    assert f"{pubs} независимых редакций" in row["rank_penalty"]
+    assert f"множитель {multiplier:.2f}" in row["rank_penalty"]
+    # других понижений у строки нет: практика (заметки) есть, науки нет, имя узкое
+    assert row["rank_multiplier"] == pytest.approx(multiplier), why
+
+
+def test_lowered_trust_at_the_minimum_is_still_the_floor(doc):
+    """Мягкая доверенность не ослабляет предел понижений.
+
+    При минимуме ТЗ (две редакции) множитель доверенности — прежние 0,6, и
+    вместе с «нет практических подтверждений» (0,85) произведение упирается
+    в `RANK_PENALTY_FLOOR` = 0,6 ровно так же, как до смягчения: предел равен
+    самому сильному понижению, а не мягкому потолку.
+    """
+    docs = [doc(f"Статья {i}", source_type=PUBLICATION, trust_level=3,
+                source_name=f"OpenAlex · Журнал {i}", published="2026-06-01") for i in range(2)]
+    row = _row("agent identity verification", docs, probability=0.9, score=5)
+    stage2.rank_included([row], {"agent identity verification": {"doc_n": 4, "doc_pub": 3}},
+                         {"fintech"}, TODAY)
+    assert "нет практических подтверждений" in row["rank_penalty"]
+    assert "пониженная доверенность" in row["rank_penalty"]
+    assert "2 независимых редакций, множитель 0.60" in row["rank_penalty"]
+    assert row["rank_multiplier"] == pytest.approx(stage2.RANK_PENALTY_FLOOR)
 
 
 def test_fresh_signal_with_independent_newsrooms_outranks_a_stale_twin(doc):
