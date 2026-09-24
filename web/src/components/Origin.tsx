@@ -129,10 +129,22 @@ export function HypothesisBlock({ hyp }: { hyp?: HypothesisPassport | null }) {
             <span>{aliases.join(', ')}</span>
           </>
         )}
+        {hyp.anchor && (
+          <>
+            <span className="kb-block__k">Якорь для поиска (слова модели)</span>
+            <span>{hyp.anchor}</span>
+          </>
+        )}
         {firms.length > 0 && (
           <>
             <span className="kb-block__k">Компании (подсказка модели, не подтверждение)</span>
             <span>{firms.join(', ')}</span>
+          </>
+        )}
+        {typeof hyp.confidence === 'number' && (
+          <>
+            <span className="kb-block__k">Уверенность модели, что документы найдутся</span>
+            <span>{Math.round(hyp.confidence * 100)} %</span>
           </>
         )}
         {hyp.model && (
