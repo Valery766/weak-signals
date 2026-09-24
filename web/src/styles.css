@@ -942,6 +942,10 @@ h2 .pill--kb { font-size: 12px; font-weight: 500; }
 .kb-block__grid { display: grid; grid-template-columns: max-content 1fr; gap: 6px 14px; font-size: 13.5px; margin-top: 6px; }
 .kb-block__k { color: var(--muted); white-space: nowrap; }
 .kb-block__note { color: var(--muted); font-size: 12.5px; margin: 10px 0 0; line-height: 1.45; }
+/* Подпись о режиме поиска под полем запроса — на месте бывшего флажка
+   «Глубокий поиск»: те же отступы и кегль, чтобы форма не поехала. */
+.search-box__mode { margin: 0; padding: 10px 12px 4px; font-size: 14px; line-height: 1.4; }
+.search-box__mode small { display: block; color: var(--muted); font-size: 12px; line-height: 1.35; margin-top: 1px; }
 .kb-toggle { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px 4px; cursor: pointer; }
 .kb-toggle input { margin-top: 4px; }
 .kb-toggle span { font-size: 14px; }

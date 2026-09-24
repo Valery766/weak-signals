@@ -196,8 +196,11 @@ def _take_slot(term: str, cap: int) -> int:
     на всех.
     """
     # Резерв прогона (`runctx.reserve`) — обращения, отложенные под поздний шаг:
-    # ранние шаги видят потолок меньше на эту величину.
-    limit = max(min(cap, MAX_REQUESTS) - runctx.reserved(BUDGET_KEY), 0)
+    # ранние шаги видят потолок меньше на эту величину. Резерв считается от
+    # ОБЩЕГО потолка, а не от подбюджета экземпляра: у проверки фраз свой
+    # маленький коннектор (`llm.PROBE_NEWS_MAX` = 8), и вычитание резерва в 12
+    # обращений из него обнулило бы проверку фраз целиком.
+    limit = max(min(cap, MAX_REQUESTS, MAX_REQUESTS - runctx.reserved(BUDGET_KEY)), 0)
     if runctx.take(BUDGET_KEY, 1, run_limit=limit, cap=MAX_REQUESTS,
                    window_s=BUDGET_WINDOW_S):
         return 1

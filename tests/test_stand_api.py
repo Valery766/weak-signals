@@ -163,6 +163,55 @@ def test_запрос_из_интерфейса_получает_готовый_
     assert with_registry["job_id"] != deep["job_id"] and not with_registry["deduplicated"]
 
 
+def test_запрос_без_поля_deep_считается_глубоко_и_находит_сохранённый_глубокий_прогон(api):
+    """С 25.09.2026 глубокий режим — умолчание (WS_DEEP_DEFAULT). Шесть тем
+    датасета лежат на стенде под ключом с DEEP_MARK: запрос без поля `deep`
+    обязан получать их из базы так же, как запрос с `deep=true`."""
+    assert api.DEEP_DEFAULT is True, "умолчание кода — глубокий режим"
+    deep = submit(api, "перспективные технологии в робототехнике", deep=True)
+    wait_done(api, deep["job_id"])
+    без_поля = api.query(api.QueryRequest(text="Перспективные технологии в робототехнике"),
+                         FakeRequest())
+    assert без_поля["job_id"] == deep["job_id"] and без_поля["deduplicated"]
+    # Новый запрос без поля — глубокий прогон: параметр уходит в конвейер, а
+    # ключ дедупликации несёт отметку глубокого поиска.
+    новый = api.query(api.QueryRequest(text="инфраструктура для искусственного интеллекта"),
+                      FakeRequest())
+    with api.LOCK:
+        job = api.JOBS[новый["job_id"]]
+    assert job["params"].get("deep") is True
+    assert api.DEEP_MARK in job["norm"]
+    wait_done(api, новый["job_id"])
+    # Явное deep=false — обычный режим, но готовый глубокий ответ он берёт.
+    обычный = submit(api, "инфраструктура для искусственного интеллекта", deep=False)
+    assert обычный["job_id"] == новый["job_id"] and обычный["deduplicated"]
+
+
+def test_умолчание_глубокого_режима_выключается_переменной(api, monkeypatch):
+    monkeypatch.setattr(api, "DEEP_DEFAULT", False)
+    без_поля = api.query(api.QueryRequest(text="защита систем искусственного интеллекта от атак"),
+                         FakeRequest())
+    with api.LOCK:
+        job = api.JOBS[без_поля["job_id"]]
+    assert "deep" not in job["params"] and api.DEEP_MARK not in job["norm"]
+    # Явное deep=true сильнее переменной.
+    явный = submit(api, "защита систем искусственного интеллекта от атак", deep=True)
+    with api.LOCK:
+        assert api.JOBS[явный["job_id"]]["params"].get("deep") is True
+
+
+def test_адаптивная_глубина_зависит_от_занятости_второй_дорожки(api, monkeypatch):
+    """Прогон, который стартует рядом с другим живым прогоном, получает ×1."""
+    monkeypatch.setattr(api, "_live_pipelines", lambda: [("me", 1.0)])
+    assert api._pipeline_depth("me") == api.stage2.DEEP_DEPTH == 2.0
+    monkeypatch.setattr(api, "_live_pipelines", lambda: [("me", 1.0), ("other", 300.0)])
+    assert api._pipeline_depth("me") == 1.0
+    # Брошенный прогон старше предела с запасом дорожку уже не держит.
+    monkeypatch.setattr(api, "_live_pipelines",
+                        lambda: [("me", 1.0), ("stale", api.QUERY_TIMEOUT_S + api.ORPHAN_GRACE_S + 1)])
+    assert api._pipeline_depth("me") == 2.0
+
+
 def test_force_считает_заново(api):
     first = submit(api, "индустриальный искусственный интеллект")
     wait_done(api, first["job_id"])

@@ -39,9 +39,11 @@ export function SearchPage() {
   const [recent, setRecent] = useState<JobSummary[]>([]);
   // База знаний методологов — второй канал кандидатов; выбор помнит браузер.
   const [useKb, setUseKb] = useKnowledgeFlag();
-  // Глубокий поиск не запоминается между сеансами: каждый раз это осознанный
-  // выбор подождать дольше ради более полного ответа.
-  const [deep, setDeep] = useState(false);
+  // Режим поиска интерфейс не выбирает: с 25.09.2026 каждый живой запрос
+  // считается глубоко (сервис, WS_DEEP_DEFAULT) — организаторы готовы ждать
+  // до 20 минут, а глубокий режим находит больше. Флажок «Глубокий поиск»
+  // убран: выбор «побыстрее, но хуже» жюри не нужен, а шесть тем датасета
+  // лежат в базе готовыми и отдаются мгновенно.
   // Задание может ждать своей очереди — кнопку в это время тоже держим закрытой.
   const running = state.status === 'running' || state.status === 'queued';
   const result = state.result;
@@ -57,17 +59,19 @@ export function SearchPage() {
     };
   }, [state.status]);
 
-  // Флажок передаём явно, а не «как настроен сервис»: выключенный флажок — это
-  // осознанная проверка «что сервис находит сам», и результат под ней в кэше
-  // лежит отдельно от результата с базой знаний.
+  // Флажок сверки передаём явно, а не «как настроен сервис»: выключенный
+  // флажок — это осознанная проверка «что сервис находит сам», и результат под
+  // ней в кэше лежит отдельно от результата с базой знаний. Поле `deep` не
+  // шлём: режим выбирает сервис, и ключ дедупликации совпадает с сохранёнными
+  // глубокими прогонами шести тем.
   const submit = () => {
     const value = text.trim();
-    if (value && !running) void start(value, { useKnowledgeBase: useKb, deep });
+    if (value && !running) void start(value, { useKnowledgeBase: useKb });
   };
 
   const pick = (value: string) => {
     setText(value);
-    if (!running) void start(value, { useKnowledgeBase: useKb, deep });
+    if (!running) void start(value, { useKnowledgeBase: useKb });
   };
 
   return (
@@ -93,13 +97,12 @@ export function SearchPage() {
             rows={2}
             autoFocus
           />
-          <label className="kb-toggle" title="Тот же конвейер с бюджетами побольше: вдвое больше документов и кандидатов, все фразы в научные индексы. Ответ до 20 минут.">
-            <input type="checkbox" checked={deep} disabled={running} onChange={(e) => setDeep(e.target.checked)} />
-            <span>
-              Глубокий поиск
-              <small>{deep ? 'до 20 минут: вдвое больше документов и кандидатов' : 'выключен: обычный поиск, 4–9 минут'}</small>
-            </span>
-          </label>
+          {/* Подпись вместо флажка режима: время ответа названо честно, а
+              готовые прогоны шести тем датасета — рядом, кнопками ниже. */}
+          <p className="search-box__mode" title="Тот же конвейер с бюджетами побольше: вдвое больше документов и кандидатов, все фразы в научные индексы.">
+            Живой поиск по своей формулировке — до 20 минут (обычно 12–18).
+            <small>Шесть тем датасета уже посчитаны — кнопки ниже, ответ мгновенно; повтор любой формулировки отдаётся из базы.</small>
+          </p>
           <div className="search-box__row">
             <span className="search-box__hint">Ctrl / ⌘ + Enter — начать поиск</span>
             <button className="btn" onClick={submit} disabled={running || !text.trim()}>
@@ -112,8 +115,8 @@ export function SearchPage() {
           Сверка с реестром методологов — инструмент проверки, а не режим
           обычного запроса: по умолчанию она выключена, и на первом экране ей
           не место. Поэтому флажок убран под свёрнутый блок «Режим аналитика»
-          под формой; подпись у самого флажка прежняя. «Глубокий поиск»
-          остался в форме: это выбор, который делают при каждом запросе.
+          под формой; подпись у самого флажка прежняя. Флажка «Глубокий поиск»
+          в форме больше нет: глубокий режим — умолчание сервиса.
         */}
         <details className="details details--analyst">
           <summary>Режим аналитика</summary>
@@ -164,7 +167,6 @@ export function SearchPage() {
           <Progress
             stage={state.stage}
             log={state.log}
-            deep={deep}
             queuePosition={state.queuePosition}
             progress={state.progress}
             retry={state.retry}

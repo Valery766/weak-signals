@@ -88,7 +88,13 @@ def _env_flag(name: str) -> bool:
 
 QUERY_WORKERS = _env_int("WS_QUERY_WORKERS", 2, 1, 16)          # одновременных прогонов
 QUEUE_MAX = _env_int("WS_QUEUE_MAX", 20, 1, 500)                # сколько ждёт в очереди
-QUERY_TIMEOUT_S = _env_int("WS_QUERY_TIMEOUT_S", 600, 5, 7200)   # предел на задание
+# Предел времени на задание. 1260 с — это страховка от «ошибки по таймауту», а
+# не ожидаемое время ответа: глубокий прогон (режим по умолчанию с 25.09.2026)
+# в худшем случае занимает дедлайн конвейера `stage2.DEEP_PIPELINE_S` = 1000 с,
+# плюс канонизация под отметкой отмены ≤ 60 с, карточки ≤ `CARD_BUDGET_S` = 90 с
+# и хвост ≤ 10 с — 1160 с, запас 100 с. Ожидаемый худший случай ответа жюри
+# ≈ 19,3 мин — в пределах «до 20 минут», названных организаторами.
+QUERY_TIMEOUT_S = _env_int("WS_QUERY_TIMEOUT_S", 1260, 5, 7200)   # предел на задание
 # Окно дедупликации — сутки. Было шесть часов, и тогда результаты ночного
 # прогрева переставали отдаваться к 10:30 МСК, то есть ровно к началу рабочего
 # дня жюри: область считалась заново и уже на выбранном бюджете OpenAlex
@@ -118,6 +124,12 @@ MAX_QUERY_CHARS = _env_int("WS_MAX_QUERY_CHARS", 300, 10, 4000)
 # web/nginx.conf — здесь он на случай прямого обращения к :8000.
 MAX_BODY_BYTES = _env_int("WS_MAX_BODY_KB", 256, 16, 8192) * 1024
 FAKE_QUERY = _env_flag("WS_FAKE_QUERY")                          # заглушка для тестов очереди
+# Глубокий поиск — режим по умолчанию для запроса без поля `deep` (с 25.09.2026).
+# Организаторы готовы ждать до 20 минут, а на шести темах датасета глубокий
+# режим давал 29 сигналов в ТОП-15 против 25 у обычного; шесть тем при этом
+# лежат в базе готовыми и дорожек не занимают. Ноль возвращает прежнее
+# умолчание — обычный режим; явное поле `deep` в запросе сильнее переменной.
+DEEP_DEFAULT = (os.getenv("WS_DEEP_DEFAULT") or "1").strip().lower() in ("1", "true", "yes", "on")
 FAKE_QUERY_S = _env_int("WS_FAKE_QUERY_SECONDS", 5, 0, 600)
 JOBS_IN_MEMORY = 40                                              # хвост истории в памяти
 LOG_TAIL = 200                                                   # строк лога на задание
@@ -512,11 +524,13 @@ def _run_pipeline(job_id: str) -> None:
                 # Цена этого запроса: обращения, кредиты и рубли по каждому
                 # источнику. Считается разницей показаний до и после прогона.
                 ledger = SpendLedger(rt["sources"])
+                deep = bool(params.get("deep"))
                 result = stage2.run_query(text, llm, rt["sources"], rt["extractor"], rt["model"],
                                           top=int(params.get("top", 15)), progress=progress,
                                           model_info=rt["query_model_info"],
                                           knowledge_base=params.get("use_knowledge_base"),
-                                          deep=bool(params.get("deep")))
+                                          deep=deep,
+                                          depth=_pipeline_depth(job_id) if deep else None)
                 _attach_spend(result, ledger)
                 if isinstance(result, dict) and isinstance(result.get("stats"), dict):
                     result["stats"]["счётчики_изолированы"] = bool(isolated)
@@ -684,6 +698,29 @@ def _busy_slots() -> int:
     """
     grace = QUERY_TIMEOUT_S + ORPHAN_GRACE_S
     return sum(1 for _, age in _live_pipelines() if age < grace)
+
+
+def _pipeline_depth(job_id: str) -> float:
+    """Множитель бюджетов для глубокого прогона `job_id` — адаптивная глубина.
+
+    Ёмкость стенда задаёт общий на процесс шаг TechCrunch (0,35 с между
+    обращениями): два одновременных глубоких прогона по 250 кандидатов делят
+    его пополам, и на бюджетах ×2 пара упиралась в дедлайн конвейера
+    (Индустриальный ИИ 23.09.2026: 1100 с, 50 кандидатов без признаков).
+    Поэтому прогон, который стартует, когда другую дорожку уже занимает живой
+    прогон, получает бюджет пула и кандидатов ×1 вместо `stage2.DEEP_DEPTH`
+    — и оба укладываются в «до 20 минут». Дедлайн времени у него прежний.
+
+    Считаются только чужие живые конвейеры: собственный поток `ws-pipeline-*`
+    к этому моменту уже запущен и виден в `_live_pipelines`. Брошенные по
+    таймауту прогоны старше `QUERY_TIMEOUT_S + ORPHAN_GRACE_S` не считаются —
+    как и в `_busy_slots`. Если два прогона стартовали в одну секунду, оба
+    увидят соседа и оба получат ×1 — это честнее, чем оба ×2 в дедлайн.
+    Отметка о снижении попадает в `stats` ответа (`stage2.run_query`).
+    """
+    grace = QUERY_TIMEOUT_S + ORPHAN_GRACE_S
+    others = sum(1 for other, age in _live_pipelines() if other != job_id and age < grace)
+    return stage2.DEEP_DEPTH if others == 0 else 1.0
 
 
 def _orphan_pipelines() -> list[dict]:
@@ -1006,8 +1043,9 @@ class QueryRequest(BaseModel):
     use_knowledge_base: bool | None = None
     # Глубокий поиск: тот же конвейер с бюджетами побольше, до 20 минут
     # (`stage2.DEEP_*`). Результат хранится отдельно от обычного: в ключе
-    # дедупликации стоит своя отметка.
-    deep: bool = False
+    # дедупликации стоит своя отметка. Поле не задано — как настроен сервис
+    # (`WS_DEEP_DEFAULT`, по умолчанию глубокий); явное `false` — обычный режим.
+    deep: bool | None = None
 
 
 # Пометка режима в ключе дедупликации: результат «только живой поиск» и
@@ -1179,7 +1217,11 @@ def query(req: QueryRequest, request: Request) -> dict:
         params["openalex_max"] = int(req.openalex_max)
     if req.use_knowledge_base is not None:
         params["use_knowledge_base"] = bool(req.use_knowledge_base)
-    if req.deep:
+    # Режим решается ЗДЕСЬ, а не в `_submit`: ключ дедупликации строится по
+    # фактическому режиму прогона, и запрос без поля `deep` при включённом
+    # умолчании обязан находить шесть сохранённых глубоких прогонов стенда
+    # (их ключ несёт DEEP_MARK) так же, как запрос с явным `deep=true`.
+    if req.deep if req.deep is not None else DEEP_DEFAULT:
         params["deep"] = True
     return _submit("query", req.text, top, params, request, force=bool(req.force))
 
@@ -1994,7 +2036,9 @@ def health() -> JSONResponse:
         "настройки": {"воркеров": QUERY_WORKERS, "таймаут_с": QUERY_TIMEOUT_S,
                       "кэш_результата_мин": RESULT_TTL_MIN, "лимит_с_ip": RATE_PER_IP,
                       "окно_лимита_мин": RATE_WINDOW_S // 60,
-                      "максимум_символов": MAX_QUERY_CHARS},
+                      "максимум_символов": MAX_QUERY_CHARS,
+                      # Запрос без поля `deep` считается глубоко (WS_DEEP_DEFAULT).
+                      "глубокий_по_умолчанию": DEEP_DEFAULT},
     }
     return JSONResponse(body, status_code=200 if ok else 503)
 

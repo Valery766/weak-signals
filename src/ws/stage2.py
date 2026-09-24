@@ -247,12 +247,24 @@ NEWSY = ("gnews", "news", "techcrunch", "yandex", "yc")
 # лишним подтверждениях. Синонимы при этом никуда не делись — их получают все
 # бесплатные источники, которые и дают три четверти подтверждений.
 EVIDENCE_NAME_ONLY = ("openalex", "arxiv")
+# Кого спрашиваем названием и компаниями, но БЕЗ синонимов. TechCrunch — общий
+# на процесс шаг 0,35 с между обращениями (`sources/techcrunch.py`), и именно
+# он задаёт длительность фазы «признаки и подтверждения»: на холодном кэше
+# фаза равна 0,35 с × число обращений с точностью до минуты (замер по
+# двенадцати глубоким прогонам стенда 23.09.2026). Синонимы стоили ~2
+# обращения на кандидата — около 430 обращений и 150 секунд на прогон, —
+# а приносили меньше девяти подтверждений на 90 позиций ТОП-15: из 38
+# подтверждений TechCrunch 22 найдены по компании, 7 по полному названию.
+# Компании остаются: они дают втрое больше документов, чем синонимы.
+EVIDENCE_NAME_AND_FIRMS = ("techcrunch",)
 # Кому в широком режиме (`search_evidence(wide=True)`, сигналы базы знаний) достаются
 # все формулировки прессы: быстрые и дешёвые новостные индексы. TechCrunch с его
 # общим шагом 0,35 с и патенты EPO получают название и одну фразу.
 WIDE_FULL = ("news", "yandex")
 # Ключ бюджета ленты Google News в контексте прогона (`sources/gnews.BUDGET_KEY`).
 GNEWS_BUDGET_KEY = "gnews"
+# Ключ бюджета Яндекс.Поиска там же (`sources/yandex_search.BUDGET_KEY`).
+YANDEX_BUDGET_KEY = "yandex"
 
 # --- бюджеты времени -------------------------------------------------------
 # Ответ жюри обязан быть ограничен сверху. Два потолка, оба мягкие: по их
@@ -261,26 +273,39 @@ GNEWS_BUDGET_KEY = "gnews"
 # `PIPELINE_BUDGET_S` — общий бюджет прогона. После него признаки по
 # оставшимся кандидатам не считаются (кандидат уходит в исключённые с
 # названной причиной), подтверждения не ищутся, а карточки пишутся по тому,
-# что есть. 900 секунд выбраны так, чтобы вместе с бюджетом карточек
-# уложиться в `WS_QUERY_TIMEOUT_S=1200` стенда с запасом: медиана холодного
-# прогона 404 с, худший наблюдаемый нормальный — 471 с.
+# что есть. 900 секунд — обычный режим (явное `deep=false`): медиана
+# холодного прогона 404 с, худший наблюдаемый нормальный — 471 с.
 #
 # `CARD_BUDGET_S` — бюджет шага карточек, отдельный: шаг стоит после общего
 # дедлайна и обязан отработать даже тогда, когда общий бюджет уже исчерпан.
+# 90 секунд: фактически шаг занимает 8–14 с (замер по двенадцати глубоким
+# прогонам 23.09.2026), 90 покрывают шесть обрывов соединения с моделью подряд.
 PIPELINE_BUDGET_S = float(os.getenv("WS_PIPELINE_BUDGET_S") or 900)
 # Глубокий поиск — тот же конвейер с бюджетами побольше: организаторы назвали
 # приемлемым временем ответа «до 20 минут» (сессия вопросов и ответов
 # 16.09.2026), а обычный режим держит 4–9 минут. Множитель `DEEP_DEPTH`
 # поднимает потолок пула документов и бюджет кандидатов (`runctx.depth`),
-# научные индексы получают весь широкий список фраз, дедлайн конвейера —
-# `DEEP_PIPELINE_S` — 16 минут: карточки (до 120 с) и шаги без дедлайна сверх
-# него укладываются в предел задания стенда (`WS_QUERY_TIMEOUT_S` = 1200) с
-# запасом. Включается полем запроса `deep`.
+# научные индексы получают весь широкий список фраз. Дедлайн конвейера
+# `DEEP_PIPELINE_S` = 1000 с: он должен быть больше фазы «признаки и
+# подтверждения» ПАРНОГО прогона типичного размера — два одновременных
+# прогона по 250 кандидатов делят общий шаг TechCrunch, и их фаза после
+# отказа от синонимов (`EVIDENCE_NAME_AND_FIRMS`) занимает ≈ 760 с плюс сбор
+# 100–125 с и извлечение ≈ 50 с. Худший случай сверх дедлайна — канонизация
+# под отметкой отмены ≤ 60 с, карточки ≤ `CARD_BUDGET_S`, хвост ≤ 10 с:
+# 1000 + 60 + 90 + 10 = 1160 с < `WS_QUERY_TIMEOUT_S` = 1260 (app.py) — запас
+# 100 с до «ошибки по таймауту». Ожидаемый худший случай ответа ≈ 19,3 мин,
+# то есть в пределах обещанных «до 20 минут». С 25.09.2026 глубокий режим —
+# режим по умолчанию (`WS_DEEP_DEFAULT`, app.py); обычный остаётся для
+# явного `deep=false`.
 DEEP_DEPTH = float(os.getenv("WS_DEEP_DEPTH") or 2.0)
-DEEP_PIPELINE_S = float(os.getenv("WS_DEEP_PIPELINE_S") or 840)
+DEEP_PIPELINE_S = float(os.getenv("WS_DEEP_PIPELINE_S") or 1000)
 DEEP_HARVEST_S = float(os.getenv("WS_DEEP_HARVEST_S") or 600)
-CARD_BUDGET_S = float(os.getenv("WS_CARD_BUDGET_S") or 120)
-CARD_WORKERS = int(os.getenv("WS_CARD_WORKERS") or 6)
+CARD_BUDGET_S = float(os.getenv("WS_CARD_BUDGET_S") or 90)
+# Потоков на шаге карточек. Квота каталога Yandex AI Studio — 10 одновременных
+# сессий генерации на все модели сразу, а стенд считает `WS_QUERY_WORKERS` = 2
+# запроса параллельно: 5 × 2 = 10, шесть потоков на два прогона давали 429 и
+# повторы с паузами. Цена — около трёх секунд на шаге карточек.
+CARD_WORKERS = int(os.getenv("WS_CARD_WORKERS") or 5)
 # Признаки считаются пачками, а не одним списком: между пачками проверяется
 # общий бюджет. Пачка вдвое больше числа потоков — паузы источников всё равно
 # общие на процесс, поэтому дробление почти ничего не стоит, а проверка
@@ -351,7 +376,16 @@ CANDIDATE_STRONG = 0.55
 # заказчика, проигравшие по 0,02–0,10 приоритета. Сто (предел 140) закрывает
 # почти весь список кандидатов полного пула; цена — ещё ~330 кредитов OpenAlex
 # и до минуты на холодном кэше.
-MAX_CANDIDATES_WIDE = int(os.getenv("WS_MAX_CANDIDATES_WIDE", "120"))
+#
+# 24.09.2026: 120 → 140. В глубоком режиме (×2) это бюджет 280 и предел 392:
+# финальные прогоны 23.09 по инфраструктуре ИИ и роботам срезали потолком
+# 35–82 кандидата из 425–465, и среди срезанных были кандидаты трёх сигналов
+# датасета («self healing slime like artificial muscles», «ai enabled utility
+# grids», «virtual plc») — обязательные кандидаты занимали бюджет раньше более
+# сильных. Цена — +30…+40 кандидатов × ~1,7 с ≈ +50…+70 с одиночному прогону,
+# ровно то, что экономит отказ от синонимов в TechCrunch. Выше 140 при двух
+# дорожках стенда нельзя: парный прогон упрётся в `DEEP_PIPELINE_S`.
+MAX_CANDIDATES_WIDE = int(os.getenv("WS_MAX_CANDIDATES_WIDE", "140"))
 CAND_POOL_BASE = int(os.getenv("WS_CAND_POOL_BASE", "300"))
 CAND_POOL_WIDE = int(os.getenv("WS_CAND_POOL_WIDE", "600"))
 # Сколько независимых редакций за документами происхождения делает кандидата
@@ -2743,8 +2777,10 @@ def search_evidence(sources: dict, name: str, limit: int = 4,
     # и статьях «Ramp» или «Scoop» — это пандус и совок, а не финтех.
     # Научные индексы получают одно только название (см. EVIDENCE_NAME_ONLY):
     # их обращения платные, а синонимы дают меньше десятой доли подтверждений.
+    # TechCrunch — название и компании, без синонимов (EVIDENCE_NAME_AND_FIRMS):
+    # его общий шаг задаёт время прогона, а синонимы почти ничего не находят.
     def terms_for(k: str) -> list[str]:
-        if k in EVIDENCE_NAME_ONLY:
+        if k in EVIDENCE_NAME_ONLY or k in EVIDENCE_NAME_AND_FIRMS:
             return terms[:1]
         if wide and k not in WIDE_FULL:
             return terms[:2]
@@ -5059,6 +5095,40 @@ KB_NARROW_SHARE = 0.5
 # запроса есть сигналы базы знаний, и снимается перед шагом подтверждений;
 # сигналы базы знаний идут в этом шаге первыми.
 KB_GNEWS_RESERVE = int(os.getenv("WS_GNEWS_KB_RESERVE") or 8)
+# --- резерв новостных бюджетов под шаг подтверждений (24.09.2026) ----------
+# Разбор потерь по финальным прогонам 23.09: у десяти сигналов датасета
+# кандидат дошёл до шага подтверждений и был снят как «недостаточно
+# подтверждений» — при том, что оба новостных бюджета к этому шагу уже были
+# выбраны сбором, второй волной и проверкой фраз (Google News 30 из 30,
+# Яндекс 40/80 из 40/80). Подтверждения по 90–111 кандидатам шли без новостей
+# и веба вовсе. Поэтому ранним шагам достаётся не весь потолок, а часть:
+# лента — 18 из 30 обращений (12 отложены), Яндекс — 40 % (60 % отложены).
+# Резерв ставится сразу после разбора запроса (проверка фраз уже прошла — у
+# неё свои подбюджеты) и снимается перед шагом подтверждений, который идёт
+# по кандидатам в порядке приоритета: дефицитные обращения достаются сильным.
+GNEWS_EVIDENCE_RESERVE = int(os.getenv("WS_GNEWS_EVIDENCE_RESERVE") or 12)
+YANDEX_EVIDENCE_SHARE = float(os.getenv("WS_YANDEX_EVIDENCE_SHARE") or 0.6)
+
+
+def reserve_news_for_evidence(on: bool) -> None:
+    """Отложить часть новостных бюджетов под подтверждения или снять резерв.
+
+    Доля Яндекса считается от потолка ПРОГОНА (с учётом глубины: в глубоком
+    режиме потолок ×2), поэтому в обоих режимах сбору остаётся 40 %.
+    Без прогона (офлайновые скрипты, тесты без разбора запроса) `runctx.reserve`
+    ничего не делает — резерв нужен только живому запросу.
+    """
+    runctx.reserve(GNEWS_BUDGET_KEY, GNEWS_EVIDENCE_RESERVE if on else 0)
+    if not on:
+        runctx.reserve(YANDEX_BUDGET_KEY, 0)
+        return
+    try:
+        from .sources.yandex_search import MAX_REQUESTS as yandex_max
+    except Exception:       # noqa: BLE001 — без коннектора резервировать нечего
+        yandex_max = 0
+    runctx.reserve(YANDEX_BUDGET_KEY,
+                   int(round(yandex_max * runctx.depth() * YANDEX_EVIDENCE_SHARE)))
+
 KB_UNCONFIRMED = ("сигнал из базы знаний методологов не подтверждён живым поиском — ")
 KB_OFFTOPIC_REASON = ("сигнал из базы знаний методологов по теме «{area}», но к более узкому "
                       "направлению запроса не относится")
@@ -5076,6 +5146,22 @@ OVER_BUDGET_REASON = ("не проверено: истёк общий бюдже
 
 
 _FEATURE_LINE_RX = re.compile(r"^признаки: (\d+)/(\d+)( — .*)?$", re.S)
+
+
+def evidence_order(cands: list[dict], priority: dict[str, float]) -> list[dict]:
+    """Очередь шага подтверждений: сигналы базы знаний, затем по приоритету.
+
+    Сигналы базы знаний — первыми: под них отложен резерв ленты. Остальные —
+    по убыванию `candidate_priority`, а не «обязательные вперёд», как в списке
+    признаков: обращения к новостям и вебу на этом шаге в дефиците (см.
+    `GNEWS_EVIDENCE_RESERVE`), дедлайн режет хвост очереди, и достаться они
+    должны сильным кандидатам. При равном приоритете — по имени, чтобы порядок
+    выдачи оставался детерминированным.
+    """
+    kb = [c for c in cands if c.get("knowledge_base")]
+    rest = sorted((c for c in cands if not c.get("knowledge_base")),
+                  key=lambda c: (-priority.get(c["name_en"], 0.0), c["name_en"]))
+    return kb + rest
 
 
 def features_within(extractor: FeatureExtractor, names: list[str], progress,
@@ -5126,10 +5212,17 @@ def features_within(extractor: FeatureExtractor, names: list[str], progress,
 def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
               model: Stage1Model, top: int = 15, end_year: int | None = None,
               progress=None, model_info: dict | None = None,
-              knowledge_base: bool | None = None, deep: bool = False) -> dict:
+              knowledge_base: bool | None = None, deep: bool = False,
+              depth: float | None = None) -> dict:
     """Главная функция этапа 2. Возвращает словарь для API и интерфейса.
 
     `deep` — глубокий поиск: те же шаги с бюджетами `DEEP_*` (см. выше).
+    `depth` — множитель бюджетов глубокого прогона, если он должен быть меньше
+    `DEEP_DEPTH`: стенд передаёт 1.0, когда вторую дорожку уже занимает другой
+    глубокий прогон (адаптивная глубина, `app._pipeline_depth`). Дедлайн
+    времени при этом прежний — `DEEP_PIPELINE_S`: два одновременных прогона
+    делят общий шаг TechCrunch, и именно уменьшенный бюджет кандидатов
+    позволяет обоим уложиться в «до 20 минут». Без `deep` не действует.
 
     model — классификатор кандидатов (для этапа 2 — data/model/stage2.joblib,
     обученный на коротких канонических английских терминах). model_info —
@@ -5167,10 +5260,23 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
     q = llm.parse_query(text)
     # Прогон (`runctx.Run`) начинается внутри разбора запроса — глубина
     # ставится сразу после него и действует на сбор, кандидатов и подтверждения.
-    runctx.set_depth(DEEP_DEPTH if deep else 1.0)
-    if deep:
+    scale = DEEP_DEPTH if deep else 1.0
+    if deep and depth is not None:
+        # Ниже единицы глубины не бывает (`runctx.set_depth`), выше DEEP_DEPTH —
+        # не просили: стенд только понижает множитель занятого стенда.
+        scale = max(1.0, min(DEEP_DEPTH, float(depth)))
+    reduced = bool(deep and scale < DEEP_DEPTH)
+    runctx.set_depth(scale)
+    if reduced:
+        say(f"Глубокий поиск: стенд считает другой запрос, бюджеты ×{scale:g} вместо "
+            f"×{DEEP_DEPTH:g}, чтобы оба ответа уложились в срок; до "
+            f"{int(DEEP_PIPELINE_S // 60)} минут")
+    elif deep:
         say(f"Глубокий поиск: бюджеты ×{DEEP_DEPTH:g}, до {int(DEEP_PIPELINE_S // 60)} минут")
     timings["разбор запроса"] = round(time.time() - t0, 1)
+    # Часть новостных бюджетов откладывается под шаг подтверждений: сбор и
+    # вторая волна видят потолок меньше на резерв (см. GNEWS_EVIDENCE_RESERVE).
+    reserve_news_for_evidence(True)
     terms = [q.get("topic_en", "")] + list(q.get("terms_en", []))
     terms = [t for t in dict.fromkeys(t for t in terms if t)]
     say(f"Область: {q['area']}; термины: {', '.join(terms)}")
@@ -5256,7 +5362,7 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
     if kb_all:
         say(f"База знаний методологов, тема «{q.get('area')}»: сигналов {len(kb_all)}, "
             f"из них живой поиск уже нашёл сам {kb_matched}; остальные проверяю живым поиском")
-        runctx.reserve(GNEWS_BUDGET_KEY, KB_GNEWS_RESERVE)
+        runctx.reserve(GNEWS_BUDGET_KEY, max(KB_GNEWS_RESERVE, GNEWS_EVIDENCE_RESERVE))
 
     # Второй фильтр — «технология или нет»: извлечение иногда пропускает
     # области («generative AI», «embedded finance») и общие понятия; они
@@ -5430,9 +5536,10 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
             kb_feats[c["name_en"]] = ready
 
     say("Собираю подтверждения и считаю признаки")
-    # Резерв ленты под сигналы базы знаний снимается здесь: подтверждения —
-    # тот шаг, ради которого он отложен, и сигналы базы идут в нём первыми.
-    runctx.reserve(GNEWS_BUDGET_KEY, 0)
+    # Резервы новостных бюджетов (лента, Яндекс, резерв под сигналы базы
+    # знаний) снимаются здесь: подтверждения — тот шаг, ради которого они
+    # отложены; сигналы базы идут в нём первыми, остальные — по приоритету.
+    reserve_news_for_evidence(False)
     names = [c["name_en"] for c in cands]
     ev_done = 0
     ev_lock = threading.Lock()
@@ -5484,9 +5591,7 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
     try:
         with ThreadPoolExecutor(max_workers=1) as bg:
             def all_evidence():
-                # Сигналы базы знаний — первыми: под них отложен резерв ленты.
-                очередь = ([c for c in cands if c.get("knowledge_base")]
-                           + [c for c in cands if not c.get("knowledge_base")])
+                очередь = evidence_order(cands, priority)
                 with ThreadPoolExecutor(max_workers=4) as pool:
                     return dict(pool.map(runctx.bind(ev), очередь))
 
@@ -5936,7 +6041,15 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
         # бюджеты у него другие, и сравнивать его с обычным напрямую нельзя.
         "режим": "глубокий поиск" if deep else "обычный",
         "глубокий_поиск": bool(deep),
+        # Множитель бюджетов этого прогона: в глубоком режиме DEEP_DEPTH, а при
+        # занятой второй дорожке стенда — 1 (адаптивная глубина). Жюри должно
+        # видеть, что ответ считался на меньшем бюджете кандидатов, и почему.
+        "глубина": scale,
     }
+    if reduced:
+        stats["глубина_снижена"] = (f"стенд в это время считал другой глубокий запрос: бюджеты "
+                                   f"пула и кандидатов ×{scale:g} вместо ×{DEEP_DEPTH:g}, чтобы "
+                                   f"оба ответа уложились в отведённое время")
     # Провалы шага извлечения. Документ, не дошедший до извлечения, — это
     # потенциально не найденный сигнал, и терять его молча нельзя: рекурсия
     # деления пакета останавливается на трёх документах и возвращает пустой
