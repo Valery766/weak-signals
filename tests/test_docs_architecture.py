@@ -217,10 +217,12 @@ def test_диапазон_балла(arch):
 # ── Языковые модели по шагам ─────────────────────────────────────────────────
 
 def test_все_шаги_llm_названы_в_архитектуре(arch):
-    """Пять ролей ws.llm.ROLES — и каждая названа в документе."""
+    """Все роли ws.llm.ROLES — и каждая названа в документе."""
     from ws import llm
 
-    assert f"Шагов с языковой моделью {'пять' if len(llm.ROLES) == 5 else len(llm.ROLES)}" in arch, (
+    словом = {4: "четыре", 5: "пять", 6: "шесть", 7: "семь"}
+    число = словом.get(len(llm.ROLES), str(len(llm.ROLES)))
+    assert f"Шагов с языковой моделью {число}" in arch, (
         f"ролей стало {len(llm.ROLES)} — поправьте §3 architecture.md")
     for роль in llm.ROLES:
         assert f"«{роль}»" in arch, f"в architecture.md не назван шаг «{роль}»"

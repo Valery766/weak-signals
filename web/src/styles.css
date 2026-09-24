@@ -54,6 +54,11 @@
   --kb-soft: #e9ecfb;
   --kb-text: #2f3f96;
   --kb-line: #7183d6;
+  /* Гипотезы аналитика — свой оттенок (тёплый, терракота): третий путь
+     происхождения обязан читаться иначе, чем реестр методологов и живой поиск. */
+  --hyp-soft: #fbeee6;
+  --hyp-text: #8a3f1d;
+  --hyp-line: #d68a63;
   --placeholder: #9aa7bd;
 
   /* Радиусы: мелкие пометки — 6, элементы управления — 10, контейнеры — 14. */
@@ -111,6 +116,9 @@
   --kb-soft: #1d2a55;
   --kb-text: #a8bdff;
   --kb-line: #5069bb;
+  --hyp-soft: #3a2418;
+  --hyp-text: #f0b394;
+  --hyp-line: #a65f3c;
   --placeholder: #6f809c;
 
   --shadow: 0 1px 2px rgba(0, 0, 0, 0.5), 0 10px 26px rgba(0, 0, 0, 0.42);
@@ -952,6 +960,11 @@ h2 .pill--kb { font-size: 12px; font-weight: 500; }
 .kb-toggle small { display: block; color: var(--muted); font-size: 12px; line-height: 1.35; margin-top: 1px; }
 .doc-reference { font-size: 11.5px; color: var(--kb-text); margin-top: 2px; }
 .report__kb { border-left: 3px solid var(--kb-line); padding-left: 12px; }
+/* Гипотезы аналитика: та же сетка паспорта, свой цвет пометки и полосы. */
+.pill--hyp { color: var(--hyp-text); background: var(--hyp-soft); margin-left: 8px; vertical-align: 2px; font-weight: 500; }
+h2 .pill--hyp { font-size: 12px; font-weight: 500; }
+.hyp-block { border-left: 3px solid var(--hyp-line); padding-left: 12px; }
+.report__hyp { border-left: 3px solid var(--hyp-line); padding-left: 12px; }
 @media (max-width: 760px) {
   .kb-block__grid { grid-template-columns: 1fr; gap: 2px 0; }
   .kb-block__k { margin-top: 6px; }

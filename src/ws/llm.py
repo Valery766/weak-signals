@@ -185,7 +185,12 @@ ROLE_TERMS = "поисковые термины"
 ROLE_EXTRACT = "извлечение"
 ROLE_CLASSIFY = "классификация"
 ROLE_CARD = "карточка"
-ROLES = (ROLE_PARSE, ROLE_TERMS, ROLE_EXTRACT, ROLE_CLASSIFY, ROLE_CARD)
+# Гипотезы аналитика (`ws.hypotheses`): по названию темы модель называет узкие
+# технологии, которые затем проверяются живым поиском. Шагу нужна не скорость
+# и не короткий ответ, а широта памяти о нишах отрасли — здесь и только здесь
+# стоит самая крупная модель каталога из списка ТЗ (см. ROLE_DEFAULTS).
+ROLE_HYP = "гипотезы аналитика"
+ROLES = (ROLE_PARSE, ROLE_TERMS, ROLE_EXTRACT, ROLE_CLASSIFY, ROLE_CARD, ROLE_HYP)
 
 ROLE_ENV = {
     ROLE_PARSE: "WS_LLM_MODEL_PARSE",
@@ -193,6 +198,7 @@ ROLE_ENV = {
     ROLE_EXTRACT: "WS_LLM_MODEL_EXTRACT",
     ROLE_CLASSIFY: "WS_LLM_MODEL_CLASSIFY",
     ROLE_CARD: "WS_LLM_MODEL_CARD",
+    ROLE_HYP: "WS_LLM_MODEL_HYP",
 }
 # Пустая строка — «как базовая модель» (см. base_model).
 # Шаг «поисковые термины» отдан той же модели, что извлекает технологии из
@@ -215,12 +221,18 @@ ROLE_ENV = {
 # При двух параллельных запросах сервиса (WS_QUERY_WORKERS=2) шесть потоков
 # карточек с крупной моделью почти гарантированно перекрываются — отсюда
 # «429 Too Many Requests» в прогоне 18.09.
+# Гипотезы аналитика — Qwen3 235B A22B FP8: единственный шаг, где эта модель
+# стоит по умолчанию. На остальных шагах замер 20.09.2026 её не выбрал (она
+# проиграла по времени и не выиграла по качеству), но здесь критерий другой:
+# один вызов на запрос, параллельно сбору документов, и нужна широта памяти
+# о нишах направления — её у самой крупной модели каталога больше всего.
 ROLE_DEFAULTS = {
     ROLE_PARSE: "yandexgpt-5.1",
     ROLE_TERMS: "qwen3.6-35b-a3b",
     ROLE_EXTRACT: "qwen3.6-35b-a3b",
     ROLE_CLASSIFY: "yandexgpt-5.1",
     ROLE_CARD: "qwen3.6-35b-a3b",
+    ROLE_HYP: "qwen3-235b-a22b-fp8",
 }
 # Базовая модель: шаг классификации (его забирает ws.classifier) и все шаги
 # без своей роли — например перевод названий этапа 1.
@@ -237,6 +249,7 @@ _STEP_ROLES: tuple[tuple[str, str], ...] = (
     ("карточка", ROLE_CARD),
     ("классификация", ROLE_CLASSIFY),
     ("фильтр «технология или нет»", ROLE_CLASSIFY),
+    ("гипотезы аналитика", ROLE_HYP),
 )
 
 
@@ -1795,8 +1808,12 @@ class LLM:
 
     def complete(self, step: str, system: str, user: str, max_tokens: int = 3000,
                  temperature: float = 0.0, use_cache: bool = True,
-                 valid=None) -> str:
+                 valid=None, timeout: float | None = None) -> str:
         """Один вызов модели с кэшем, повторами и переходом на запасную модель.
+
+        `timeout` — предел ожидания ответа на ЭТОМ шаге вместо общего
+        `WS_LLM_TIMEOUT_S`: шагу гипотез аналитика крупная модель отвечает
+        несколькими тысячами токенов, и минутного предела карточек ему мало.
 
         `valid` — проверка полезности ответа (`текст → bool`). Нужна, чтобы
         НЕГОДНЫЙ ответ не попадал в кэш и не брался из него: ответ, прошедший
@@ -1854,7 +1871,8 @@ class LLM:
                     raise RuntimeError(f"шаг «{step}» отменён: бюджет времени шага исчерпан")
                 try:
                     r = client().post(url, json=body,
-                                      headers={"Authorization": f"Api-Key {self.api_key}"})
+                                      headers={"Authorization": f"Api-Key {self.api_key}"},
+                                      **({"timeout": float(timeout)} if timeout else {}))
                     r.raise_for_status()
                     text, tin, tout, version = read_answer(transport_of(current), r.json())
                     if version:
@@ -1899,14 +1917,19 @@ class LLM:
         raise RuntimeError(f"LLM недоступна на шаге «{step}»: {last}")
 
     def complete_json(self, step: str, system: str, user: str, max_tokens: int = 3000,
-                      use_cache: bool = True):
+                      use_cache: bool = True, valid=None, timeout: float | None = None):
         """Ответ модели, разобранный как JSON.
 
         Проверка разбора передаётся в `complete`: негодный ответ не должен ни
-        попасть в кэш, ни быть взятым из него (см. `complete`).
+        попасть в кэш, ни быть взятым из него (см. `complete`). `valid` —
+        дополнительная проверка поверх разбора (например, «список не пуст»):
+        ответ, прошедший JSON, но бесполезный по содержанию, — тоже не данные.
         """
+        def годен(text: str) -> bool:
+            return is_json_answer(text) and (valid is None or bool(valid(text)))
+
         text = self.complete(step, system, user, max_tokens, use_cache=use_cache,
-                             valid=is_json_answer)
+                             valid=годен, timeout=timeout)
         try:
             return json_of(text)
         except ValueError as e:

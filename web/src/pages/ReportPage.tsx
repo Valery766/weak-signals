@@ -6,7 +6,7 @@ import { ALSO_NOTE, AlsoIncludedTable, alsoHeading, alsoRows } from '../componen
 import { CardBlocks, CardWarningsBlock, SignalFacts } from '../components/CardBlocks';
 import { DocumentsTable } from '../components/DocumentsTable';
 import { ExcludedTable } from '../components/ExcludedTable';
-import { KB_NOTE, KnowledgeBlock, OriginBadge, knowledgeSummary } from '../components/Origin';
+import { HYP_NOTE, HypothesisBlock, KB_NOTE, KnowledgeBlock, OriginBadge, hypothesesSummary, knowledgeSummary } from '../components/Origin';
 import { Predictors } from '../components/Predictors';
 import { PrintFooter, PrintSheet } from '../components/PrintFooter';
 import { ReportTopTable } from '../components/ReportTopTable';
@@ -262,6 +262,28 @@ export function ReportPage() {
           </p>
         )}
 
+        {/* Гипотезы аналитика: что из названного моделью подтвердил документами живой поиск. */}
+        {hypothesesSummary(stats?.hypotheses) && (
+          <p className="report__summary report__hyp">
+            <b>Гипотезы аналитика:</b> {hypothesesSummary(stats?.hypotheses)}
+            {stats?.hypotheses?.in_top !== undefined && (
+              <>
+                {' '}— в ТОП <b>{stats.hypotheses.in_top}</b>, ниже ТОП{' '}
+                <b>{stats.hypotheses.below_top ?? 0}</b>, совпали с находками живого поиска{' '}
+                <b>{stats.hypotheses.merged ?? 0}</b>, не подтверждено документами{' '}
+                <b>{stats.hypotheses.not_confirmed ?? 0}</b>, снято фильтром и правилами{' '}
+                <b>{(stats.hypotheses.filtered ?? 0) + (stats.hypotheses.rejected ?? 0)}</b>
+                {(stats.hypotheses.cut_by_deadline ?? 0) > 0 && (
+                  <>
+                    , не проверено по времени <b>{stats.hypotheses.cut_by_deadline}</b>
+                  </>
+                )}
+              </>
+            )}
+            . {HYP_NOTE} Позиции из гипотез помечены в таблицах и разделах ниже.
+          </p>
+        )}
+
         <SourceNotice stats={stats} />
 
         <dl className="report__meta report__meta--wide">
@@ -312,6 +334,7 @@ export function ReportPage() {
             probabilityKind={t.probability_kind}
             featuresSource={t.features_source}
           />
+          <HypothesisBlock hyp={t.hypothesis} />
 
           <div className="block">
             <h4>Ключевые предикторы</h4>

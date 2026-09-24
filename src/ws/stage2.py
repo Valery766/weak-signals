@@ -129,6 +129,7 @@ from dataclasses import dataclass, replace
 from datetime import date
 from pathlib import Path
 
+from . import hypotheses as hyp_channel
 from . import knowledge
 from .classifier import Classifier, OFFTOPIC, TECH
 from .features import FEATURE_RU, FeatureExtractor
@@ -263,7 +264,9 @@ EVIDENCE_NAME_AND_FIRMS = ("techcrunch",)
 WIDE_FULL = ("news", "yandex")
 # Ключ бюджета ленты Google News в контексте прогона (`sources/gnews.BUDGET_KEY`).
 GNEWS_BUDGET_KEY = "gnews"
-# Ключ бюджета Яндекс.Поиска там же (`sources/yandex_search.BUDGET_KEY`).
+# Ключ бюджета Яндекс.Поиска там же (`sources/yandex_search.BUDGET_KEY`): на нём,
+# как и на ленте, стоит резерв под шаг подтверждений (`reserve_news_for_evidence`),
+# частью которого идёт резерв под подтверждения гипотез аналитика.
 YANDEX_BUDGET_KEY = "yandex"
 
 # --- бюджеты времени -------------------------------------------------------
@@ -2728,7 +2731,9 @@ def search_evidence(sources: dict, name: str, limit: int = 4,
                     ru_terms: list[str] | None = None,
                     wide: bool = False,
                     failures: list[str] | None = None,
-                    pool: ThreadPoolExecutor | None = None) -> list[SourceDoc]:
+                    pool: ThreadPoolExecutor | None = None,
+                    web_terms: int | None = None,
+                    feed_terms: int | None = None) -> list[SourceDoc]:
     """Прямой поиск подтверждений по названию, синонимам и компаниям.
 
     Ищем не только по названию, но и по синонимам и по компаниям из документов —
@@ -2754,6 +2759,13 @@ def search_evidence(sources: dict, name: str, limit: int = 4,
     пула на 4 потока — до 32 живых потоков к источникам); тот же дефект для
     признаков разобран и починен в `ws.features`. Состав и порядок результата
     от этого не меняются: `map` сохраняет порядок заданий.
+
+    `web_terms` и `feed_terms` — потолки обращений к платному веб-поиску и к
+    ленте Google News на этот вызов (гипотезы аналитика, `ws.hypotheses`): у
+    гипотезы нет готовых формулировок прессы, зато их несколько десятков на
+    запрос, и шесть оплачиваемых фраз на каждую не по карману. Веб-поиску
+    достаются имя, русская формулировка и синоним — первые `web_terms` из них;
+    компании модели в платный поиск при этом не идут.
     """
     # Пустой или односложный запрос вернул бы просто «самое свежее» из источника.
     n_terms, n_firms = (6, 4) if wide else (3, 2)
@@ -2782,15 +2794,27 @@ def search_evidence(sources: dict, name: str, limit: int = 4,
     def terms_for(k: str) -> list[str]:
         if k in EVIDENCE_NAME_ONLY or k in EVIDENCE_NAME_AND_FIRMS:
             return terms[:1]
+        if k == "yandex" and web_terms is not None:
+            # Платному веб-поиску — ровно `web_terms` обращений: имя, русская
+            # формулировка, затем синонимы. Русские фразы для него здесь же,
+            # а не в общем русском проходе ниже.
+            return (terms[:1] + russian + terms[1:])[:max(int(web_terms), 0)]
+        if k == "gnews" and feed_terms is not None:
+            return terms[:max(int(feed_terms), 0)]
         if wide and k not in WIDE_FULL:
             return terms[:2]
         return terms
 
     jobs = [(k, q, False) for k in EVIDENCE if k in sources for q in dict.fromkeys(terms_for(k))]
-    jobs += [(k, q, False) for k in HARVEST_RU if k in sources for q in dict.fromkeys(russian)]
+    jobs += [(k, q, False) for k in HARVEST_RU
+             if k in sources and not (k == "yandex" and web_terms is not None)
+             for q in dict.fromkeys(russian)]
     # Компании в широком режиме не идут в ленту Google News: её обращения — самый
     # дефицитный ресурс запроса, и на них стоит резерв (`KB_GNEWS_RESERVE`).
-    firm_sources = tuple(k for k in NEWSY if not (wide and k == "gnews"))
+    # При потолке на веб-поиск (`web_terms`) компании не идут и в него: это
+    # подсказка модели, а обращение оплачивается.
+    firm_sources = tuple(k for k in NEWSY if not (wide and k == "gnews")
+                         and not (web_terms is not None and k == "yandex"))
     jobs += [(k, q, True) for k in firm_sources if k in sources for q in dict.fromkeys(firms)]
     seen: set[str] = set()
     found: list[SourceDoc] = []
@@ -2825,7 +2849,9 @@ def evidence_for(sources: dict, name: str, base: list[SourceDoc], limit: int = 4
                  aliases: list[str] | None = None, companies: list[str] | None = None,
                  use_cache: bool = True, progress=None,
                  search: bool = True, ru_terms: list[str] | None = None,
-                 wide: bool = False, pool: ThreadPoolExecutor | None = None) -> list[SourceDoc]:
+                 wide: bool = False, pool: ThreadPoolExecutor | None = None,
+                 web_terms: int | None = None,
+                 feed_terms: int | None = None) -> list[SourceDoc]:
     """Документы-подтверждения кандидата: из общей выборки плюс прямой поиск.
 
     Результат прямого поиска кэшируется на сутки по ключу «название +
@@ -2861,6 +2887,10 @@ def evidence_for(sources: dict, name: str, base: list[SourceDoc], limit: int = 4
         # он лежит под своим ключом, не подменяя результат обычного поиска.
         key_parts.append({"wide": sorted((aliases or [])[:5]), "firms": sorted((companies or [])[:4]),
                           "ru": sorted((ru_terms or [])[:2])})
+    if web_terms is not None or feed_terms is not None:
+        # Поиск с потолками фраз ходит по меньшему числу источников — это
+        # другой ответ, и в кэше он лежит под своим ключом.
+        key_parts.append({"web_terms": web_terms, "feed_terms": feed_terms})
     key = json.dumps(key_parts, ensure_ascii=False)
     found: list[SourceDoc] | None = None
     from_cache = False
@@ -2883,7 +2913,8 @@ def evidence_for(sources: dict, name: str, base: list[SourceDoc], limit: int = 4
         сорвано: list[str] = []
         found = search_evidence(sources, name, limit, aliases, companies,
                                 ru_terms=ru_terms, wide=wide,
-                                failures=сорвано, pool=pool)
+                                failures=сорвано, pool=pool,
+                                web_terms=web_terms, feed_terms=feed_terms)
         отказ = "; ".join(dict.fromkeys(сорвано)) or window.refused()
         if use_cache and not отказ:
             EVIDENCE_CACHE.set(key, [d.to_dict() for d in found])
@@ -4825,6 +4856,17 @@ def canonize(rows: list[dict], area_words: set[str],
         elif donor is row and any(not rows[k].get("knowledge_base") for k in rest):
             row["knowledge_base"] = dict(row["knowledge_base"], found_by_search=True)
             row["origin"] = knowledge.ORIGIN_BOTH
+        # Паспорт гипотезы аналитика — так же, от любого из двойников. Группа с
+        # живой находкой означает, что технологию нашли оба пути; группа из
+        # одних гипотез остаётся гипотезой, подтверждённой поиском. Донором
+        # паспорта реестра гипотеза не является: происхождение реестра выше.
+        hyp_donor = next((rows[k] for k in [lead] + rest if rows[k].get("hypothesis")), None)
+        if hyp_donor is not None:
+            with_live = any(not rows[k].get("hypothesis") for k in [lead] + rest)
+            found = bool(hyp_donor["hypothesis"].get("found_by_search")) or with_live
+            row["hypothesis"] = dict(hyp_donor["hypothesis"], found_by_search=found)
+            if not row.get("knowledge_base"):
+                row["origin"] = hyp_channel.ORIGIN_BOTH if found else hyp_channel.ORIGIN_HYP
         # Склеенные до расчёта признаков имена (`merge_similar`) остаются в списке.
         earlier = [n for k in [lead] + rest for n in (rows[k].get("merged_names") or [])]
         row["merged_names"] = list(dict.fromkeys(earlier + [rows[k]["name_en"] for k in rest]))
@@ -5020,6 +5062,7 @@ def also_included_rows(included: list[dict], top_rows: list[dict]) -> list[dict]
             "primary_sources": r.get("primary_sources", 0),
             "origin": r.get("origin") or knowledge.ORIGIN_SEARCH,
             "knowledge_base": r.get("knowledge_base") or None,
+            "hypothesis": r.get("hypothesis") or None,
             # Имена, сведённые канонизацией в эту позицию, — как у ТОП: по ним
             # ищут в выдаче знакомую технологию, и ниже ТОП они пропадать не должны.
             **({"merged_names": list(r["merged_names"]),
@@ -5110,24 +5153,43 @@ GNEWS_EVIDENCE_RESERVE = int(os.getenv("WS_GNEWS_EVIDENCE_RESERVE") or 12)
 YANDEX_EVIDENCE_SHARE = float(os.getenv("WS_YANDEX_EVIDENCE_SHARE") or 0.6)
 
 
-def reserve_news_for_evidence(on: bool) -> None:
+def hypotheses_yandex_reserve() -> int:
+    """Сколько обращений Яндекс.Поиска отложено под подтверждения гипотез
+    аналитика в этом прогоне (`ws.hypotheses.HYP_YANDEX_RESERVE` × глубина)."""
+    return int(round(hyp_channel.HYP_YANDEX_RESERVE * runctx.depth()))
+
+
+def reserve_news_for_evidence(on: bool, kb: bool = False, hyp: bool = False) -> None:
     """Отложить часть новостных бюджетов под подтверждения или снять резерв.
 
     Доля Яндекса считается от потолка ПРОГОНА (с учётом глубины: в глубоком
     режиме потолок ×2), поэтому в обоих режимах сбору остаётся 40 %.
     Без прогона (офлайновые скрипты, тесты без разбора запроса) `runctx.reserve`
     ничего не делает — резерв нужен только живому запросу.
+
+    `kb` / `hyp` — в прогоне есть сигналы базы знаний / гипотезы аналитика.
+    Их резервы (`KB_GNEWS_RESERVE`; `ws.hypotheses.HYP_GNEWS_RESERVE` и
+    `HYP_YANDEX_RESERVE`) — ЧАСТЬ общего резерва под подтверждения, а не
+    добавка к нему: доля сбора (18 из 30 ленты, 40 % Яндекса) от каналов не
+    зависит, а берётся больший из резервов, когда каналам нужно больше
+    (реестр и гипотезы вместе — 18 обращений ленты). Резерв гипотез внутри
+    шага подтверждений держится до их фазы — см. `run_query`, `all_evidence`.
     """
-    runctx.reserve(GNEWS_BUDGET_KEY, GNEWS_EVIDENCE_RESERVE if on else 0)
     if not on:
+        runctx.reserve(GNEWS_BUDGET_KEY, 0)
         runctx.reserve(YANDEX_BUDGET_KEY, 0)
         return
+    runctx.reserve(GNEWS_BUDGET_KEY,
+                   max(GNEWS_EVIDENCE_RESERVE,
+                       (KB_GNEWS_RESERVE if kb else 0)
+                       + (hyp_channel.HYP_GNEWS_RESERVE if hyp else 0)))
     try:
         from .sources.yandex_search import MAX_REQUESTS as yandex_max
     except Exception:       # noqa: BLE001 — без коннектора резервировать нечего
         yandex_max = 0
     runctx.reserve(YANDEX_BUDGET_KEY,
-                   int(round(yandex_max * runctx.depth() * YANDEX_EVIDENCE_SHARE)))
+                   max(int(round(yandex_max * runctx.depth() * YANDEX_EVIDENCE_SHARE)),
+                       hypotheses_yandex_reserve() if hyp else 0))
 
 KB_UNCONFIRMED = ("сигнал из базы знаний методологов не подтверждён живым поиском — ")
 KB_OFFTOPIC_REASON = ("сигнал из базы знаний методологов по теме «{area}», но к более узкому "
@@ -5213,7 +5275,7 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
               model: Stage1Model, top: int = 15, end_year: int | None = None,
               progress=None, model_info: dict | None = None,
               knowledge_base: bool | None = None, deep: bool = False,
-              depth: float | None = None) -> dict:
+              depth: float | None = None, hypotheses: bool | None = None) -> dict:
     """Главная функция этапа 2. Возвращает словарь для API и интерфейса.
 
     `deep` — глубокий поиск: те же шаги с бюджетами `DEEP_*` (см. выше).
@@ -5223,6 +5285,9 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
     времени при этом прежний — `DEEP_PIPELINE_S`: два одновременных прогона
     делят общий шаг TechCrunch, и именно уменьшенный бюджет кандидатов
     позволяет обоим уложиться в «до 20 минут». Без `deep` не действует.
+    `hypotheses` — третий канал кандидатов, гипотезы аналитика
+    (`ws.hypotheses`): `None` — как настроен сервис (`WS_HYPOTHESES`, по
+    умолчанию включён), `False` — только извлечение из документов.
 
     model — классификатор кандидатов (для этапа 2 — data/model/stage2.joblib,
     обученный на коротких канонических английских терминах). model_info —
@@ -5276,10 +5341,54 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
     timings["разбор запроса"] = round(time.time() - t0, 1)
     # Часть новостных бюджетов откладывается под шаг подтверждений: сбор и
     # вторая волна видят потолок меньше на резерв (см. GNEWS_EVIDENCE_RESERVE).
-    reserve_news_for_evidence(True)
+    # Резерв под подтверждения гипотез аналитика — часть этого резерва и
+    # ставится тоже сейчас, ДО сбора: иначе сбор и вторая волна выбирают
+    # потолок ленты и веб-поиска раньше, чем очередь доходит до гипотез (та же
+    # беда, что у реестра, `KB_GNEWS_RESERVE`).
+    hyp_on = hyp_channel.enabled(hypotheses)
+    reserve_news_for_evidence(True, hyp=hyp_on)
     terms = [q.get("topic_en", "")] + list(q.get("terms_en", []))
     terms = [t for t in dict.fromkeys(t for t in terms if t)]
     say(f"Область: {q['area']}; термины: {', '.join(terms)}")
+
+    # Третий канал кандидатов — гипотезы аналитика (`ws.hypotheses`): языковая
+    # модель по НАЗВАНИЮ темы называет узкие технологии, каждая из которых
+    # затем проверяется живым поиском как строка реестра. Генерация не
+    # зависит от пула документов, поэтому идёт в своём потоке параллельно
+    # сбору; вход промпта — только тема и текст запроса, датасет и стартовые
+    # списки фраз на этом пути не читаются. Резерв новостных бюджетов под
+    # подтверждения гипотез уже стоит (`reserve_news_for_evidence`, выше).
+    hyp_limit = hyp_channel.limit(deep)
+    hyp_stats: dict[str, object] = {"enabled": hyp_on, "title": hyp_channel.TITLE,
+                                    "generated": 0, "checked": 0}
+    hyp_pool: ThreadPoolExecutor | None = None
+    hyp_future = None
+    hyp_yandex_reserve = hypotheses_yandex_reserve()
+    if hyp_on:
+        hyp_pool = ThreadPoolExecutor(max_workers=1)
+        hyp_stats["model"] = hyp_channel.model_name(llm)
+        say(f"Гипотезы аналитика: модель {hyp_stats['model'] or '—'} называет до {hyp_limit} узких "
+            "технологий по названию темы — параллельно сбору; каждая будет проверена живым поиском")
+
+        def _generate() -> dict:
+            t_gen = time.time()
+            before = len(llm.calls)
+            out: dict = {"items": [], "seconds": 0.0}
+            try:
+                out["items"] = hyp_channel.generate(llm, q.get("topic_ru") or text,
+                                                    q.get("topic_en") or "", text, limit=hyp_limit)
+            except Exception as exc:      # noqa: BLE001 — канал не важнее ответа
+                log.warning("гипотезы аналитика: генерация не удалась — %s", exc)
+                out["error"] = str(exc)[:200]
+            out["seconds"] = round(time.time() - t_gen, 1)
+            # Кто ответил на самом деле: при отказе основной модели шаг уходит на
+            # запасную (`LLM.complete`), и жюри должно видеть это в счётчиках, а
+            # не только в `model_log`.
+            out["models_used"] = sorted({c.model for c in list(llm.calls)[before:]
+                                         if str(c.step).startswith(hyp_channel.STEP)})
+            return out
+
+        hyp_future = hyp_pool.submit(runctx.bind(_generate))
 
     say("Собираю свежие документы из источников")
     # Русские формулировки передаём готовыми, а не даём сбору вывести их
@@ -5299,6 +5408,8 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
                    deadline=harvest_deadline if harvest_deadline != float("inf") else None)
     timings["сбор документов"] = round(time.time() - t0 - sum(timings.values()), 1)
     if not docs:
+        if hyp_pool is not None:
+            hyp_pool.shutdown(wait=False)
         return {"query": text, "parsed": q, "trends": [], "also_included": [], "excluded": [],
                 "stats": {"documents": 0}, "error": "источники не вернули документов"}
 
@@ -5362,7 +5473,52 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
     if kb_all:
         say(f"База знаний методологов, тема «{q.get('area')}»: сигналов {len(kb_all)}, "
             f"из них живой поиск уже нашёл сам {kb_matched}; остальные проверяю живым поиском")
-        runctx.reserve(GNEWS_BUDGET_KEY, max(KB_GNEWS_RESERVE, GNEWS_EVIDENCE_RESERVE))
+        reserve_news_for_evidence(True, kb=True, hyp=hyp_on)
+
+    # Гипотезы аналитика входят в поток здесь же — после реестра (находка с
+    # паспортом методологов вторую подсказку не берёт) и до классификатора:
+    # гипотеза не проверена экспертами, и «технология или нет» ей задаётся
+    # как живой находке. Сведение с находками — по имени и синонимам: гипотеза,
+    # которую живой поиск вынес сам, второй строки не заводит.
+    hyp_all: list[dict] = []
+    hyp_fresh: list[dict] = []
+    hyp_matched: list[str] = []
+    if hyp_future is not None:
+        t_wait = time.time()
+        got = hyp_future.result()
+        if hyp_pool is not None:
+            hyp_pool.shutdown(wait=False)
+        raw = list(got.get("items") or [])
+        hyp_all = [hyp_channel.candidate(h, hyp_stats.get("model") or "") for h in raw[:hyp_limit]]
+        hyp_stats.update({"generated": len(raw), "checked": len(hyp_all),
+                          "cut_by_budget": max(len(raw) - len(hyp_all), 0),
+                          "seconds": got.get("seconds", 0.0),
+                          "models_used": list(got.get("models_used") or [])})
+        if got.get("error"):
+            hyp_stats["error"] = got["error"]
+        запасные = [m for m in hyp_stats["models_used"]
+                    if not str(m).startswith(str(hyp_stats.get("model") or "\0"))]
+        if запасные:
+            say("Гипотезы аналитика: основная модель не ответила, часть срезов писала запасная — "
+                + ", ".join(запасные))
+        hyp_fresh, hyp_matched = hyp_channel.match(cands, hyp_all)
+        # Имя гипотезы совпало с именем, снятым бесплатным фильтром «название
+        # не подтверждено текстом документов»: извлечение выписало его не из
+        # тех документов, а гипотеза пройдёт полную проверку — с требованием
+        # двух независимых документов. Строку фильтра убираем, чтобы одно имя
+        # не стояло в выдаче дважды с разными вердиктами.
+        занято = {hyp_channel.key(n["name_en"]): n for n in noise}
+        for c in hyp_fresh:
+            hit = занято.get(hyp_channel.key(c["name_en"]))
+            if hit is not None and hit in noise:
+                noise.remove(hit)
+        say(f"Гипотезы аналитика: предложено {len(raw)}, взято в проверку {len(hyp_all)}"
+            + (f" (срезано бюджетом {len(raw) - len(hyp_all)})" if len(raw) > len(hyp_all) else "")
+            + f", из них живой поиск уже нашёл сам {len(hyp_matched)}; остальные проверяю живым поиском"
+            + (f"; ожидание генерации {time.time() - t_wait:.0f} с" if time.time() - t_wait >= 1 else ""))
+        # Резервы — по факту: гипотез нет — их часть резерва снята, есть —
+        # стоит вместе с резервом реестра и общим до шага подтверждений.
+        reserve_news_for_evidence(True, kb=bool(kb_all), hyp=bool(hyp_fresh or hyp_matched))
 
     # Второй фильтр — «технология или нет»: извлечение иногда пропускает
     # области («generative AI», «embedded finance») и общие понятия; они
@@ -5380,8 +5536,10 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
     # за то, что имя написано его языком. Одиночные имена — с прежним.
     # Разбор бесплатный (ни одного обращения к сети) и переиспользуется
     # приоритетом кандидатов и проверкой названия.
+    # Гипотезы аналитика считаются здесь же: в пуле сбора их обычно нет, но
+    # если пул пишет имя гипотезы точной фразой, довод тот же, что у живых.
     index = pool_index(docs)
-    pool_stats = {c["name_en"]: name_evidence(c["name_en"], index=index) for c in cands}
+    pool_stats = {c["name_en"]: name_evidence(c["name_en"], index=index) for c in cands + hyp_fresh}
     supported = {n for n, st in pool_stats.items() if st.get("doc_n", 0) >= CLASSIFY_SUPPORT_DOCS}
     # Широкий список фраз (с `SEED_TERMS_WIDE`) показывается модели после
     # узкого: без него в промпте нет фраз-механизмов (SMR, orbital, MCP,
@@ -5392,9 +5550,9 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
     # десятками чужаков (в прогоне по инфраструктуре их 96).
     terms_all = list(dict.fromkeys(terms + [str(t).strip() for t in (q.get("terms_wide") or [])
                                             if str(t).strip()]))
-    if clf.available and (cands or kb_fresh):
+    if clf.available and (cands or kb_fresh or hyp_fresh):
         cats = clf.classify(q.get("topic_en") or text,
-                            [c["name_en"] for c in cands + kb_fresh],
+                            [c["name_en"] for c in cands + kb_fresh + hyp_fresh],
                             DATA / "classify_cache.json",
                             topic_ru=q.get("topic_ru") or text, search_terms=terms,
                             wide_terms=terms_all[len(terms):], supported=supported)
@@ -5449,8 +5607,31 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
                 kept.append(c)
                 continue
             noise.append({"name_en": c["name_en"], "name_ru": c.get("name_ru") or c["name_en"],
-                          "probability": 0.0, "score": 0, "exclusion_reason": reason})
+                          "probability": 0.0, "score": 0, "exclusion_reason": reason,
+                          # Паспорт гипотезы остаётся при строке: совпавшая
+                          # гипотеза считается в «слилось с живыми», а не пропадает.
+                          **({"hypothesis": c["hypothesis"]} if c.get("hypothesis") else {})})
         cands = kept
+        # Гипотезы аналитика: вердикт классификатора действует как для живых
+        # находок, с тем же перекрытием по словам направления. Гипотеза не
+        # проверена экспертами, и «не по направлению» для неё — вердикт.
+        for c in list(hyp_fresh):
+            cat = cats.get(c["name_en"], "")
+            if cat == OFFTOPIC and (belongs_to_topic(c["name_en"], topic_words, q.get("area") or "")
+                                    or shares_query_phrase(c["name_en"], terms_all)):
+                cat = TECH
+            if cat == OFFTOPIC:
+                reason = hyp_channel.FILTERED + "не относится к запрошенному направлению"
+            elif cat and cat != TECH:
+                reason = hyp_channel.FILTERED + f"не технология, а {cat.replace('_', ' ')}"
+            elif is_generic_name(c["name_en"], area_words):
+                reason = hyp_channel.FILTERED + "общее понятие без конкретной технологии (только слова-обёртки)"
+            else:
+                continue
+            hyp_fresh.remove(c)
+            noise.append({"name_en": c["name_en"], "name_ru": c["name_ru"],
+                          "probability": 0.0, "score": 0, "hypothesis": c["hypothesis"],
+                          "exclusion_reason": reason})
         for c in list(kb_fresh):
             if c["name_en"] in kb_offtopic:
                 kb_fresh.remove(c)
@@ -5489,13 +5670,18 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
     # 138 обязательных при пределе 98, и сигнал разметки ушёл в «срез по
     # потолку» строкой без паспорта, то есть пропал из счётчиков базы.
     kb_hits = [c for c in cands if c.get("knowledge_base")]
-    cands = [c for c in cands if not c.get("knowledge_base")]
+    # Находки живого поиска, совпавшие с гипотезой аналитика, тоже за места
+    # под потолком не спорят — но не сверх бюджета, а в бюджете гипотез
+    # (`hyp_channel.limit`): совпавшая гипотеза занимает место в нём, как и
+    # свежая, и стоит тех же обращений широкого поиска подтверждений.
+    hyp_hits = [c for c in cands if c.get("hypothesis") and not c.get("knowledge_base")]
+    cands = [c for c in cands if not c.get("knowledge_base") and not c.get("hypothesis")]
     floor = {c["name_en"] for c in cands if candidate_floor(c, docs)}
     cands.sort(key=lambda c: (c["name_en"] not in floor, -priority[c["name_en"]], c["name_en"]))
     ranked = cands
     budget = candidate_budget(len(docs))
     kept, dropped = limit_candidates(cands, priority, limit=budget, floor=floor)
-    cands = kb_hits + kept
+    cands = kb_hits + hyp_hits + kept
     if dropped:
         # Срезанные потолком — такие же исключённые, как все остальные, и
         # называются поимённо: иначе самый массовый фильтр пайплайна остаётся
@@ -5505,7 +5691,9 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
             f"(бюджет {budget} по пулу из {len(docs)} документов, из них "
             f"{len(floor)} с событием или двумя редакциями в первоисточниках"
             + (f", {len(kb_hits)} — сигналы базы знаний, найденные поиском, сверх бюджета"
-               if kb_hits else "") + ")")
+               if kb_hits else "")
+            + (f", {len(hyp_hits)} — находки, совпавшие с гипотезами аналитика, в бюджете гипотез"
+               if hyp_hits else "") + ")")
     else:
         say(f"Кандидатов: {len(cands)}")
     # Сигналы базы знаний идут сверх бюджета кандидатов: бюджет ограничивает
@@ -5526,6 +5714,24 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
             pool_stats[c["name_en"]] = name_evidence(c["name_en"], index=index)
         cands = cands + kb_fresh
         say(f"Из базы знаний в расчёт добавлено: {len(kb_fresh)}")
+    # Гипотезы аналитика — своим бюджетом (`hyp_channel.limit`), не сверх
+    # бюджета живых кандидатов: признаки у них считаются по имени из сети и
+    # стоят тех же лимитов. Идут ПОСЛЕ живых кандидатов и реестра: при
+    # исчерпании общего бюджета времени срезаются они, а не находки живого
+    # поиска, и срез виден в счётчиках канала («не проверено по времени»).
+    if hyp_fresh:
+        занятые = {c["name_en"] for c in cands}
+        тёзки = [c for c in hyp_fresh if c["name_en"] in занятые]
+        if тёзки:
+            # Имя уже занято сигналом реестра или живой находкой под тем же
+            # именем: второй строки быть не может — гипотеза считается совпавшей.
+            hyp_matched.extend(c["name_en"] for c in тёзки)
+            say("Гипотезы аналитика не добавлены — имя уже занято другим кандидатом: "
+                + ", ".join(c["name_en"] for c in тёзки))
+        hyp_fresh = [c for c in hyp_fresh if c["name_en"] not in занятые]
+        # След имени в пуле у гипотез посчитан выше, перед классификатором.
+        cands = cands + hyp_fresh
+        say(f"Гипотез аналитика в расчёт добавлено: {len(hyp_fresh)}")
     # Готовые признаки из поставки — только у тех, кто пришёл из базы знаний
     # под своим термином: у находки живого поиска имя своё, и признаки
     # считаются по нему, как у всех.
@@ -5539,7 +5745,14 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
     # Резервы новостных бюджетов (лента, Яндекс, резерв под сигналы базы
     # знаний) снимаются здесь: подтверждения — тот шаг, ради которого они
     # отложены; сигналы базы идут в нём первыми, остальные — по приоритету.
+    # Резерв под гипотезы аналитика остаётся до их фазы (см. `all_evidence`):
+    # они идут второй очередью, и живые кандидаты не должны выбрать
+    # отложенное под них.
     reserve_news_for_evidence(False)
+    hyp_in_queue = [c for c in cands if c.get("hypothesis") and not c.get("knowledge_base")]
+    if hyp_in_queue:
+        runctx.reserve(GNEWS_BUDGET_KEY, hyp_channel.HYP_GNEWS_RESERVE)
+        runctx.reserve(YANDEX_BUDGET_KEY, hyp_yandex_reserve)
     names = [c["name_en"] for c in cands]
     ev_done = 0
     ev_lock = threading.Lock()
@@ -5579,10 +5792,17 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
             refs = knowledge.reference_docs(kb_pass)
             known = {d.url for d in base}
             base = base + [d for d in refs if d.url not in known]
+        # Гипотеза аналитика: тот же широкий поиск, что у реестра, но с потолками
+        # на платные и дефицитные источники — два обращения веб-поиска и одно
+        # к ленте на гипотезу (`ws.hypotheses`). Ссылок разметки у неё нет.
+        hyp_pass = c.get("hypothesis") if not kb_pass else None
         return c["name_en"], evidence_for(sources, c["name_en"], base,
                                           aliases=c.get("aliases"), companies=c.get("companies"),
                                           progress=ev_say, search=живой,
-                                          ru_terms=c.get("aliases_ru"), wide=bool(kb_pass),
+                                          ru_terms=c.get("aliases_ru"),
+                                          wide=bool(kb_pass or hyp_pass),
+                                          web_terms=hyp_channel.HYP_YANDEX_TERMS if hyp_pass else None,
+                                          feed_terms=hyp_channel.HYP_GNEWS_TERMS if hyp_pass else None,
                                           pool=ev_pool)
 
     # Признаки и подтверждения — независимые сетевые задачи; считаем их
@@ -5591,9 +5811,22 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
     try:
         with ThreadPoolExecutor(max_workers=1) as bg:
             def all_evidence():
+                # Очередь (`evidence_order`): сигналы базы знаний — первыми,
+                # под них отложен резерв ленты; остальные — по приоритету.
+                # Гипотезы аналитика — второй фазой, после живых кандидатов:
+                # под них стоит свой резерв ленты и веб-поиска, который
+                # снимается только когда очередь доходит до них, — так живые
+                # кандидаты не выбирают отложенное, а при исчерпании бюджета
+                # времени без подтверждений остаются гипотезы, а не находки.
                 очередь = evidence_order(cands, priority)
+                первые = [c for c in очередь if not (c.get("hypothesis") and not c.get("knowledge_base"))]
+                вторые = [c for c in очередь if c.get("hypothesis") and not c.get("knowledge_base")]
                 with ThreadPoolExecutor(max_workers=4) as pool:
-                    return dict(pool.map(runctx.bind(ev), очередь))
+                    out = dict(pool.map(runctx.bind(ev), первые))
+                    runctx.reserve(GNEWS_BUDGET_KEY, 0)
+                    runctx.reserve(YANDEX_BUDGET_KEY, 0)
+                    out.update(pool.map(runctx.bind(ev), вторые))
+                    return out
 
             # Оба пула привязаны к прогону: иначе подтверждения (это больше
             # половины обращений к источникам за запрос) списывались бы с
@@ -5610,6 +5843,27 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
         ev_pool.shutdown()
 
     timings["признаки и подтверждения"] = round(time.time() - t0 - sum(timings.values()), 1)
+    # Гипотеза, до которой поиск подтверждений не дошёл по времени, — не
+    # «не подтверждена документами» (их никто не искал), а «не проверена»:
+    # у неё нет первоисточников, судить её не по чему, и причина обязана
+    # называть время, а не документы.
+    # Ответ из кэша подтверждений при пропущенном поиске — всё же ответ: такая
+    # гипотеза судится по нему, а не уходит в «не проверена».
+    hyp_unchecked = {n for n in no_evidence
+                     if not evidence.get(n)
+                     and any(c["name_en"] == n and c.get("hypothesis") and not c.get("knowledge_base")
+                             and not c["hypothesis"].get("found_by_search") for c in cands)}
+    if hyp_unchecked:
+        noise.extend({"name_en": c["name_en"], "name_ru": c.get("name_ru") or c["name_en"],
+                      "probability": 0.0, "score": 0, "hypothesis": c["hypothesis"],
+                      "exclusion_reason": hyp_channel.UNCHECKED}
+                     for c in cands if c["name_en"] in hyp_unchecked)
+        cands = [c for c in cands if c["name_en"] not in hyp_unchecked]
+        names = [c["name_en"] for c in cands]
+        over_budget = [n for n in over_budget if n not in hyp_unchecked]
+        say(f"Гипотез аналитика не проверено по времени: {len(hyp_unchecked)} — названы в исключённых")
+    # Проверка названия гипотезы — по объединению пула сбора и найденных
+    # подтверждений: см. `name_evidence_with_docs` в цикле строк ниже.
     if over_budget:
         # Кандидаты без признаков не идут ни в ТОП, ни в модель: без признаков
         # вероятность считалась бы по нулям, и правила зрелости назвали бы
@@ -5637,8 +5891,10 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
                       "probability": 0.0, "score": 0,
                       "exclusion_reason": OVER_BUDGET_REASON,
                       # Паспорт остаётся при строке: сигнал базы, не проверенный
-                      # по времени, считается в «не подтверждено», а не пропадает.
-                      **({"knowledge_base": c["knowledge_base"]} if c.get("knowledge_base") else {})}
+                      # по времени, считается в «не подтверждено», а не пропадает;
+                      # гипотеза аналитика — в «не проверено по времени».
+                      **({"knowledge_base": c["knowledge_base"]} if c.get("knowledge_base") else {}),
+                      **({"hypothesis": c["hypothesis"]} if c.get("hypothesis") else {})}
                      for c in cands if c["name_en"] in skipped)
         cands = [c for c in cands if c["name_en"] not in skipped]
         names = [c["name_en"] for c in cands]
@@ -5694,8 +5950,16 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
         # подтверждениям. Засчитывается только полный ответ — два документа
         # двух независимых издателей с точной фразой имени; иначе статистика
         # остаётся прежней и правило A работает как работало.
-        if (ed and stats_name.get("doc_n", 0) <= 1
-                and pred.probability >= NAME_RECHECK_PROB and not c.get("knowledge_base")):
+        # Гипотезе аналитика пересчёт полагается всегда: в пуле сбора её
+        # обычно нет вовсе (для того канал и заведён), и правило «имя
+        # встречается только в одном документе» сняло бы её по определению;
+        # имя устоялось, если его точной фразой пишут два независимых
+        # документа — откуда бы они ни пришли. Имя при этом НЕ считается
+        # проверенным (`trusted_name`, как у реестра): правило работает,
+        # просто смотрит на все документы, которые есть.
+        if ed and not c.get("knowledge_base") and (
+                c.get("hypothesis")
+                or (stats_name.get("doc_n", 0) <= 1 and pred.probability >= NAME_RECHECK_PROB)):
             recount = name_evidence_with_docs(name, stats_name, index, ed, c.get("merged_from"))
             if recount is not stats_name:
                 stats_name = name_stats[name] = recount
@@ -5709,9 +5973,19 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
             # ТЗ: выдача не строится без подтверждённого поиска по открытым
             # источникам — разметка методологов сама по себе основанием не служит.
             reason = KB_UNCONFIRMED + reason
+        hyp_pass = c.get("hypothesis") if not kb_pass else None
+        if reason and hyp_pass and not hyp_pass.get("found_by_search") and reason.startswith(
+                ("недостаточно подтверждений", "нет первичного подтверждения",
+                 "подтверждение только со страниц")):
+            # Гипотеза — вход поиска, не выдача: без документов позиции нет,
+            # и причина называет это прямо.
+            reason = hyp_channel.UNCONFIRMED + reason
         if kb_pass:
             origin = (knowledge.ORIGIN_BOTH if kb_pass.get("found_by_search")
                       else knowledge.ORIGIN_KB)
+        elif hyp_pass:
+            origin = (hyp_channel.ORIGIN_BOTH if hyp_pass.get("found_by_search")
+                      else hyp_channel.ORIGIN_HYP)
         else:
             origin = knowledge.ORIGIN_SEARCH
         stage = estimate_stage(ed, feats)
@@ -5740,9 +6014,11 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
                               # След досчитан по найденным подтверждениям
                               # (`name_evidence_with_docs`), а не по одному пулу.
                               **({"with_evidence": True} if stats_name.get("with_evidence") else {})},
-            # Откуда позиция: живой поиск, база знаний методологов или оба пути.
+            # Откуда позиция: живой поиск, база знаний методологов, гипотеза
+            # аналитика или сочетание путей.
             "origin": origin,
             "knowledge_base": dict(kb_pass) if kb_pass else None,
+            "hypothesis": dict(c["hypothesis"]) if c.get("hypothesis") else None,
             # Имена, склеенные до расчёта признаков (`merge_similar`), — в выдаче.
             **({"merged_names": list(c["merged_from"]),
                 "merged_reason": "; ".join(f"«{n}» — одно ядро имени" for n in c["merged_from"])}
@@ -5979,6 +6255,19 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
             kb_stats["lost"] = потеряны
             log.warning("база знаний: сигналы не дошли ни до выдачи, ни до исключённых — %s", потеряны)
             say(f"База знаний: пропали из выдачи без причины {len(потеряны)} — " + ", ".join(потеряны))
+    if hyp_stats.get("checked"):
+        hyp_stats.update(hyp_channel.ledger([c["name_en"] for c in hyp_all], hyp_matched,
+                                            top_rows, also_rows, excluded, OVER_BUDGET_REASON))
+        say(f"Гипотезы аналитика: подтверждено документами {hyp_stats['confirmed']} из "
+            f"{hyp_stats['checked']} (в ТОП {hyp_stats['in_top']}, ниже ТОП {hyp_stats['below_top']}); "
+            f"слилось с живыми {hyp_stats['merged']}, не подтверждено {hyp_stats['not_confirmed']}, "
+            f"снято фильтром {hyp_stats['filtered']}, снято правилами {hyp_stats['rejected']}, "
+            f"не проверено по времени {hyp_stats['cut_by_deadline']}")
+        if hyp_stats.get("lost"):
+            log.warning("гипотезы аналитика: не дошли ни до выдачи, ни до исключённых — %s",
+                        hyp_stats["lost"])
+            say(f"Гипотезы аналитика: пропали из выдачи без причины {len(hyp_stats['lost'])} — "
+                + ", ".join(hyp_stats["lost"]))
     # Какие источники дали документы этой выдаче. Считаем по объединению пула
     # сбора и подтверждений всех показанных позиций, а не по одному пулу:
     # аналитические отчёты стоят в `EVIDENCE`, но не в `HARVEST`, то есть абзац
@@ -6037,6 +6326,9 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
         # Второй канал кандидатов: сколько сигналов базы знаний относится к
         # запросу, сколько из них подтвердил живой поиск и где они стоят.
         "knowledge_base": kb_stats,
+        # Третий канал: гипотезы аналитика — предложено, проверено, где стоят;
+        # тождество счётчиков — в `ws.hypotheses.ledger`.
+        "hypotheses": hyp_stats,
         # Режим поиска: жюри и отчёт должны видеть, что прогон глубокий —
         # бюджеты у него другие, и сравнивать его с обычным напрямую нельзя.
         "режим": "глубокий поиск" if deep else "обычный",
@@ -6071,6 +6363,8 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
         limits["подтверждений не искали"] = len(без_поиска)
     if no_card:
         limits["карточек не написано"] = no_card
+    if hyp_stats.get("cut_by_deadline"):
+        limits["гипотез не проверено"] = int(hyp_stats["cut_by_deadline"])
     if limits:
         limits["бюджет_конвейера_с"] = int(pipeline_s)
         limits["бюджет_карточек_с"] = int(CARD_BUDGET_S)
@@ -6092,7 +6386,8 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
         "also_included": also_rows,
         "excluded": [{**{k: r[k] for k in ("name_en", "name_ru", "probability",
                                            "exclusion_reason", "score")},
-                      **({"knowledge_base": True} if r.get("knowledge_base") else {})}
+                      **({"knowledge_base": True} if r.get("knowledge_base") else {}),
+                      **({"hypothesis": True} if r.get("hypothesis") else {})}
                      for r in excluded],
         "feature_names_ru": FEATURE_RU,
     }

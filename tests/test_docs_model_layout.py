@@ -20,7 +20,7 @@ from pathlib import Path
 import pytest
 
 from ws.llm import (MODELS, ROLE_CARD, ROLE_CLASSIFY, ROLE_DEFAULTS, ROLE_ENV,
-                    ROLE_EXTRACT, ROLE_PARSE, ROLE_TERMS, ROLES, display_name)
+                    ROLE_EXTRACT, ROLE_HYP, ROLE_PARSE, ROLE_TERMS, ROLES, display_name)
 
 ROOT = Path(__file__).resolve().parents[1]
 DOCS = ROOT / "docs"
@@ -32,10 +32,14 @@ STEP_ROW = {
     ROLE_EXTRACT: "извлечение технологий",
     ROLE_CLASSIFY: "классификация кандидатов",
     ROLE_CARD: "карточки",
+    ROLE_HYP: "гипотезы аналитика",
 }
-# Модель каталога, которая по итогам замера 20.09.2026 не стоит ни на одном
-# шаге: в документах она не должна выглядеть работающей.
-UNUSED = "qwen3-235b-a22b-fp8"
+# Модель каталога, которая по итогам замера 20.09.2026 проиграла на всех
+# сравнивавшихся шагах. С 25.09.2026 у неё ровно один шаг — гипотезы аналитика
+# (`ROLE_HYP`): там нужна широта памяти, а не скорость. На остальных шагах
+# документы не должны показывать её работающей.
+HEAVY = "qwen3-235b-a22b-fp8"
+HEAVY_ROLES = {ROLE_HYP}
 
 
 def text(path: Path) -> str:
@@ -98,23 +102,24 @@ def test_readme_называет_те_же_модели(readme):
     assert re.findall(r"`([a-z0-9.\-]+)`", умолчания) == [ROLE_DEFAULTS[r] for r in ROLES]
 
 
-def test_проигравшая_модель_не_выглядит_рабочей(methodology, env_example, readme):
-    """Qwen3 235B нигде не названа моделью шага: замер её не выбрал ни на одном.
+def test_крупная_модель_стоит_только_на_шаге_гипотез(methodology, env_example, readme):
+    """Qwen3 235B — модель ровно одного шага, гипотез аналитика.
 
-    Упоминать её можно и нужно — она остаётся в каталоге и в таблицах
-    сравнения, — но не в роли работающей модели: `.env.example` не должен
-    присваивать её рабочей переменной, а таблица раскладки — называть в
-    колонке модели.
+    На шагах замера 20.09.2026 она проиграла, и документы не должны показывать
+    её работающей там: таблица раскладки называет её только в строке гипотез,
+    `.env.example` не присваивает её рабочей переменной другого шага, README
+    называет её в строке переменных шагов (как умолчание `WS_LLM_MODEL_HYP`) и
+    там, где объясняется запас таймаута.
     """
-    assert UNUSED not in ROLE_DEFAULTS.values()
+    assert {r for r, m in ROLE_DEFAULTS.items() if m == HEAVY} == HEAVY_ROLES
     for role, name in STEP_ROW.items():
-        assert display_name(UNUSED) != table_row(methodology, name)[1]
+        стоит = display_name(HEAVY) == table_row(methodology, name)[1]
+        assert стоит == (role in HEAVY_ROLES), f"методика: «{name}» — {table_row(methodology, name)[1]}"
     for строка in env_example.splitlines():
         голая = строка.strip()
         if голая.startswith("#") or "=" not in голая:
             continue
-        assert UNUSED not in голая, f".env.example: {голая} включает проигравшую модель"
-    # README называет её только там, где объясняется запас таймаута.
+        assert HEAVY not in голая, f".env.example: {голая} включает крупную модель"
     for строка in readme.splitlines():
-        if "Qwen3 235B" in строка:
-            assert "WS_LLM_TIMEOUT_S" in строка, f"README: {строка[:60]}…"
+        if "Qwen3 235B" in строка or HEAVY in строка:
+            assert "WS_LLM_TIMEOUT_S" in строка or "WS_LLM_MODEL_HYP" in строка, f"README: {строка[:60]}…"

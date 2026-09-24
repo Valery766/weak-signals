@@ -17,12 +17,13 @@ import pytest
 
 from ws import llm as llm_mod
 from ws.llm import (ENDPOINT, ENDPOINT_OPENAI, LLM, MODELS, ROLE_CARD, ROLE_CLASSIFY,
-                    ROLE_EXTRACT, ROLE_PARSE, ROLE_TERMS, TRANSPORT_OPENAI, TRANSPORT_YANDEX,
+                    ROLE_EXTRACT, ROLE_HYP, ROLE_PARSE, ROLE_TERMS, TRANSPORT_OPENAI, TRANSPORT_YANDEX,
                     cache_key, display_name, model_id, read_answer, step_role,
                     strip_thinking, transport_of)
 
 MODEL_ENV = ("WS_LLM_MODEL", "WS_LLM_MODEL_PARSE", "WS_LLM_MODEL_EXTRACT",
-             "WS_LLM_MODEL_CLASSIFY", "WS_LLM_MODEL_CARD", "WS_LLM_FALLBACK", "YC_MODEL")
+             "WS_LLM_MODEL_CLASSIFY", "WS_LLM_MODEL_CARD", "WS_LLM_MODEL_HYP",
+             "WS_LLM_FALLBACK", "YC_MODEL")
 
 
 class _Response:
@@ -124,6 +125,8 @@ def test_default_models_by_step(api):
     assert api.model_for("разбор запроса") == "yandexgpt-5.1"
     assert api.model_for("извлечение технологий") == "qwen3.6-35b-a3b"
     assert api.model_for("карточка") == "qwen3.6-35b-a3b"
+    # Гипотезы аналитика — единственный шаг крупной модели: широта памяти важнее скорости.
+    assert api.model_for("гипотезы аналитика") == "qwen3-235b-a22b-fp8"
     # Шаг классификации забирает stage2 через llm.model для ws.classifier.
     assert api.model == "yandexgpt-5.1"
     # Шаг без своей роли (перевод названий этапа 1) идёт на базовой модели.
@@ -137,6 +140,7 @@ def test_step_role_covers_repeat_calls():
     assert step_role("разбор запроса") == ROLE_PARSE
     assert step_role("поисковые термины") == ROLE_TERMS
     assert step_role("фильтр «технология или нет»") == ROLE_CLASSIFY
+    assert step_role("гипотезы аналитика") == ROLE_HYP
     assert step_role("перевод названий") == ""
 
 
@@ -426,6 +430,7 @@ def test_model_plan_lists_step_and_model(api):
         ROLE_EXTRACT: "Qwen3.6-35B-A3B",
         ROLE_CLASSIFY: "YandexGPT 5.1 Pro",
         ROLE_CARD: "Qwen3.6-35B-A3B",
+        ROLE_HYP: "Qwen3 235B A22B FP8",
     }
 
 

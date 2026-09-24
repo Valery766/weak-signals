@@ -1,6 +1,6 @@
 import { seconds } from '../format';
 import type { Stats } from '../types';
-import { KB_NOTE } from './Origin';
+import { HYP_NOTE, KB_NOTE } from './Origin';
 
 /** Строка счётчиков по итогам запроса. */
 export function StatsBar({ stats }: { stats?: Stats }) {
@@ -28,6 +28,18 @@ export function StatsBar({ stats }: { stats?: Stats }) {
       value: `${confirmed} из ${kb.signals}`,
       label: `сигналов методологов подтверждено (${kb.area ?? 'тема датасета'})`,
       title: KB_NOTE,
+    });
+  }
+  // Гипотезы аналитика: сколько названных моделью технологий подтвердил
+  // документами живой поиск. У прогонов без канала (старше 25.09.2026 или с
+  // выключенным флажком) ячейки нет.
+  const hyp = stats.hypotheses;
+  if (hyp?.checked) {
+    const confirmed = hyp.confirmed ?? (hyp.in_top ?? 0) + (hyp.below_top ?? 0);
+    cells.push({
+      value: `${confirmed} из ${hyp.checked}`,
+      label: 'гипотез аналитика подтверждено документами',
+      title: HYP_NOTE,
     });
   }
   return (

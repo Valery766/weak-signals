@@ -65,7 +65,7 @@ from fastapi import FastAPI, HTTPException, Request  # noqa: E402
 from fastapi.responses import HTMLResponse, JSONResponse  # noqa: E402
 from pydantic import BaseModel, Field  # noqa: E402
 
-from ws import knowledge, pipeline, scoring  # noqa: E402
+from ws import hypotheses, knowledge, pipeline, scoring  # noqa: E402
 
 
 # ---------------------------------------------------------------------------
@@ -530,7 +530,8 @@ def _run_pipeline(job_id: str) -> None:
                                           model_info=rt["query_model_info"],
                                           knowledge_base=params.get("use_knowledge_base"),
                                           deep=deep,
-                                          depth=_pipeline_depth(job_id) if deep else None)
+                                          depth=_pipeline_depth(job_id) if deep else None,
+                                          hypotheses=params.get("hypotheses"))
                 _attach_spend(result, ledger)
                 if isinstance(result, dict) and isinstance(result.get("stats"), dict):
                     result["stats"]["счётчики_изолированы"] = bool(isolated)
@@ -1041,6 +1042,11 @@ class QueryRequest(BaseModel):
     # По умолчанию выключен (включает `WS_KNOWLEDGE_BASE=1`); `true` — режим
     # аналитика, `false`/пусто — только живой поиск, который оценивает жюри.
     use_knowledge_base: bool | None = None
+    # Третий канал кандидатов — гипотезы аналитика (`ws.hypotheses`): модель
+    # называет узкие технологии по теме, каждая проверяется живым поиском, без
+    # документов позиции нет. По умолчанию включён (`WS_HYPOTHESES`); `false` —
+    # только извлечение из документов, `true` — включить вопреки переменной.
+    hypotheses: bool | None = None
     # Глубокий поиск: тот же конвейер с бюджетами побольше, до 20 минут
     # (`stage2.DEEP_*`). Результат хранится отдельно от обычного: в ключе
     # дедупликации стоит своя отметка. Поле не задано — как настроен сервис
@@ -1053,6 +1059,12 @@ class QueryRequest(BaseModel):
 LIVE_ONLY_MARK = " ⟨только живой поиск⟩"   # старая отметка: до 23.09 ставилась, если поле use_knowledge_base=false
 KB_MARK = " ⟨сверка с реестром⟩"          # сверка с реестром включена (по умолчанию выключена с 22.09)
 DEEP_MARK = " ⟨глубокий поиск⟩"      # отметка глубокого поиска в ключе дедупликации
+# Гипотезы аналитика: отметка ставится только когда запрос ОТКЛОНЯЕТСЯ от
+# умолчания сервиса (поле `hypotheses` против `WS_HYPOTHESES`). Сохранённые
+# прогоны считались в режиме, который был умолчанием на их момент, и ключ без
+# отметки остаётся ключом умолчания: смена умолчания не обесценивает базу.
+HYP_ON_MARK = " ⟨с гипотезами⟩"
+HYP_OFF_MARK = " ⟨без гипотез⟩"
 # Результаты, сохранённые до этого момента, считались со сверкой с реестром по
 # умолчанию, а в ключе отметки не несли. Для запроса без сверки они не годятся:
 # жюри увидело бы пометки «база знаний» в выдаче, которую оценивает как живой
@@ -1079,6 +1091,9 @@ def _submit(kind: str, text: str, top: int, params: dict, request: Request,
     kb_on = params.get("use_knowledge_base")
     if kind == "query" and (kb_on if kb_on is not None else knowledge.enabled(None)):
         norm += KB_MARK
+    hyp_flag = params.get("hypotheses")
+    if kind == "query" and hyp_flag is not None and bool(hyp_flag) != hypotheses.enabled(None):
+        norm += HYP_ON_MARK if hyp_flag else HYP_OFF_MARK
     # Глубокий ответ на тот же вопрос — ответ лучше обычного: обычный запрос
     # берёт готовый глубокий результат, если он есть, а глубокий запрос
     # обычным не довольствуется. Так шесть тем, посчитанные глубоко до
@@ -1217,6 +1232,8 @@ def query(req: QueryRequest, request: Request) -> dict:
         params["openalex_max"] = int(req.openalex_max)
     if req.use_knowledge_base is not None:
         params["use_knowledge_base"] = bool(req.use_knowledge_base)
+    if req.hypotheses is not None:
+        params["hypotheses"] = bool(req.hypotheses)
     # Режим решается ЗДЕСЬ, а не в `_submit`: ключ дедупликации строится по
     # фактическому режиму прогона, и запрос без поля `deep` при включённом
     # умолчании обязан находить шесть сохранённых глубоких прогонов стенда
