@@ -5,8 +5,9 @@
 Граница честности одна: гипотеза — вход поиска, не выдача; без документа
 позиции нет. Проверяется, что канал:
 
-1. чистит ответ модели (рубрики, повторы, само направление) и строит
-   кандидата той же формы, что реестр методологов;
+1. чистит ответ модели (рубрики, повторы, само направление, самооценка
+   ниже порога) и строит кандидата той же формы, что реестр методологов;
+   якорь модели идёт в подсказки поиска, а не в имена;
 2. не заводит вторую строку, если живой поиск нашёл ту же технологию сам;
 3. ведёт гипотезу тем же конвейером: без двух документов — в исключённые с
    причиной, с документами — в выдачу с происхождением и паспортом, без
@@ -97,6 +98,86 @@ def test_кандидат_из_гипотезы_несёт_паспорт_и_с�
     assert паспорт["source"] == hypotheses.SOURCE and паспорт["model"] == "Qwen3 235B A22B FP8"
     assert паспорт["name_en"] == "purpose bound money" and паспорт["companies_hint"] == ["Acme"]
     assert паспорт["why"] == "ранние пилоты" and паспорт["where"] == "блоги центробанков"
+    assert паспорт["anchor"] == "" and паспорт["confidence"] is None, "полей нет — паспорт честно пуст"
+
+
+@pytest.mark.parametrize("значение,ожидание", [
+    (0.8, 0.8), ("0.35", 0.35), ("0,7", 0.7), ("80 %", 0.8), (80, 0.8), (1, 1.0), (0, 0.0),
+    (None, None), ("", None), ("высокая", None), (True, None), (150, None), (-1, None),
+])
+def test_самооценка_модели_читается_как_число_от_нуля_до_единицы(значение, ожидание):
+    assert hypotheses.confidence_of(значение) == ожидание
+
+
+def test_очистка_разбирает_якорь_и_отбрасывает_низкую_уверенность():
+    сырые = [
+        {"name_en": "purpose bound money", "anchor": "Project Orchid", "confidence": 0.9,
+         "aliases": ["pbm"], "companies": ["Acme Pay"]},
+        {"name_en": "onchain credit scoring", "anchor": "onchain credit scoring", "confidence": "0.6"},
+        {"name_en": "agentic checkout flows", "anchor": "Acme Pay", "companies": ["Acme Pay"], "confidence": "70 %"},
+        {"name_en": "tokenized money market funds"},                            # поля нет — остаётся
+        {"name_en": "photonic payment chip", "anchor": "none", "confidence": 0.3},  # ниже порога
+        {"name_en": "nanomagnetic transaction tag", "confidence": 0.49},        # ниже порога
+        {"name_en": "quantum ledger cryptography", "confidence": 0.5,           # ровно порог — остаётся
+         "anchor": "a very long anchor of seven words here"},
+    ]
+    got = hypotheses.clean(сырые, ("fintech",), "fintech")
+    assert [h["name_en"] for h in got] == ["purpose bound money", "onchain credit scoring",
+                                           "agentic checkout flows", "tokenized money market funds",
+                                           "quantum ledger cryptography"]
+    по_имени = {h["name_en"]: h for h in got}
+    assert по_имени["purpose bound money"]["anchor"] == "Project Orchid", "написание модели сохраняется"
+    assert по_имени["purpose bound money"]["confidence"] == 0.9
+    assert по_имени["onchain credit scoring"]["anchor"] == "", "якорь, равный имени, не дублируется"
+    assert по_имени["agentic checkout flows"]["anchor"] == "" and по_имени["agentic checkout flows"]["confidence"] == 0.7, \
+        "якорь, равный компании, остаётся компанией"
+    assert по_имени["tokenized money market funds"]["confidence"] is None
+    assert по_имени["quantum ledger cryptography"]["anchor"] == "", "слишком длинный якорь — описание, не якорь"
+
+
+def test_порог_уверенности_настраивается_и_нулевой_порог_ничего_не_снимает(monkeypatch):
+    сырые = [{"name_en": "purpose bound money", "confidence": 0.2},
+             {"name_en": "onchain credit scoring", "confidence": 0.7}]
+    monkeypatch.setattr(hypotheses, "HYP_MIN_CONFIDENCE", 0.0)
+    assert len(hypotheses.clean(сырые, ("fintech",), "fintech")) == 2
+    monkeypatch.setattr(hypotheses, "HYP_MIN_CONFIDENCE", 0.75)
+    assert hypotheses.clean(сырые, ("fintech",), "fintech") == []
+
+
+def test_якорь_идёт_в_подсказки_поиска_а_не_в_имена_гипотезы():
+    c = hypotheses.candidate({"name_en": "zero knowledge tls proofs", "name_ru": "zkTLS-доказательства",
+                              "aliases": ["zk tls"], "companies": ["Acme Labs"], "anchor": "zkTLS",
+                              "confidence": 0.85}, model="Qwen3 235B A22B FP8")
+    assert c["identity"] == ["zero knowledge tls proofs", "zk tls"], "якорь — не имя технологии"
+    assert c["aliases"] == ["zk tls"], "и не поисковая фраза, засчитываемая по одному упоминанию"
+    assert c["companies"] == ["Acme Labs", "zkTLS"], "якорь ищут как компанию: нужен и он, и слова технологии"
+    assert c["hypothesis"]["anchor"] == "zkTLS" and c["hypothesis"]["confidence"] == 0.85
+    assert c["hypothesis"]["companies_hint"] == ["Acme Labs"], "в паспорте якорь — отдельное поле"
+    без_якоря = hypotheses.candidate({"name_en": "purpose bound money", "companies": ["Acme"], "anchor": ""})
+    assert без_якоря["companies"] == ["Acme"]
+
+
+def test_якорь_ищется_как_компания_с_упоминанием_технологии():
+    """Документ по якорю засчитывается, только если в нём есть и слова технологии:
+    новость о конференции или продукте, где технология не названа, — не подтверждение."""
+    class Лента:
+        def __init__(self):
+            self.queries = []
+
+        def search(self, term, limit=20):
+            self.queries.append(term)
+            if term == "zkTLS":
+                return [документ("zkTLS hackathon: zero knowledge proofs of TLS sessions", 1),
+                        документ("zkTLS meetup schedule announced", 2)]
+            return []
+
+    лента = Лента()
+    c = hypotheses.candidate({"name_en": "zero knowledge tls proofs", "aliases": [], "anchor": "zkTLS"})
+    got = stage2.search_evidence({"news": лента}, c["name_en"], aliases=c["aliases"],
+                                 companies=c["companies"], wide=True,
+                                 web_terms=hypotheses.HYP_YANDEX_TERMS, feed_terms=hypotheses.HYP_GNEWS_TERMS)
+    assert "zkTLS" in лента.queries
+    assert [d.title for d in got] == ["zkTLS hackathon: zero knowledge proofs of TLS sessions"]
 
 
 def test_находка_живого_поиска_получает_паспорт_гипотезы_а_не_дубль():
@@ -389,11 +470,15 @@ def test_датасет_и_стартовые_списки_не_читаются
         def complete_json(self, step, system, user, max_tokens=3000, use_cache=True,
                           valid=None, timeout=None):
             промпты.append((step, system, user, max_tokens, valid, timeout))
-            return {"hypotheses": [{"name_en": "purpose bound money", "aliases": ["pbm"]},
-                                   {"name_en": "fintech platforms"}]}
+            return {"hypotheses": [{"name_en": "purpose bound money", "aliases": ["pbm"],
+                                    "anchor": "Project Orchid", "confidence": 0.9},
+                                   {"name_en": "fintech platforms", "confidence": 0.95},
+                                   {"name_en": "photonic payment chip", "anchor": "", "confidence": 0.2}]}
 
     got = hypotheses.generate(Модель235(), "финтех", "fintech", "перспективные решения в финтехе", limit=30)
-    assert [h["name_en"] for h in got] == ["purpose bound money"], "три среза — один список без повторов"
+    assert [h["name_en"] for h in got] == ["purpose bound money"], \
+        "три среза — один список без повторов; рубрика и низкая уверенность сняты"
+    assert got[0]["anchor"] == "Project Orchid" and got[0]["confidence"] == 0.9
     assert len(промпты) == len(hypotheses.LENSES)
     for step, system, user, max_tokens, valid, timeout in промпты:
         assert step == hypotheses.STEP and llm_mod.step_role(step) == llm_mod.ROLE_HYP
@@ -406,6 +491,19 @@ def test_датасет_и_стартовые_списки_не_читаются
         assert not any(ph in текст for ph in сигналы), "в промпт попали формулировки датасета"
     assert {u.split("Подобласти этого захода: ")[1].split(".\n")[0] for _, _, u, *_ in промпты} == set(hypotheses.LENSES)
     assert hypotheses.model_name(Модель235()) == "Qwen3 235B A22B FP8"
+
+
+def test_промпт_генерации_требует_якорь_самооценку_и_запрещает_выдумки():
+    """Промпт после настройки 25.09.2026: только то, о чём модель знает публикации
+    и проекты, с якорем и самооценкой; «первые в мире» устройства запрещены;
+    примеры в промпте — не из датасета и не из стартовых списков (см. ловушку выше)."""
+    текст = hypotheses.HYP_SYSTEM
+    assert "аналитик технологического радара" in текст
+    for поле in ("name_en", "name_ru", "aliases", "anchor", "companies", "where", "confidence"):
+        assert f'"{поле}"' in текст, поле
+    assert "якор" in текст.lower() and "первые в мире" in текст
+    assert "0.5" in текст and str(hypotheses.HYP_MIN_CONFIDENCE) == "0.5", "порог в промпте и в коде один"
+    assert "2–4" in текст and "searchable name" in текст
 
 
 def test_модуль_гипотез_не_импортирует_реестр_и_стартовые_списки():
