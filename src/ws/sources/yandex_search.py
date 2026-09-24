@@ -336,9 +336,12 @@ class YandexSearch:
         else:
             return 1
         if runctx.mark_logged(BUDGET_KEY):
+            отложено = runctx.reserved(BUDGET_KEY)
             log.warning("Яндекс.Поиск: лимит %d обращений на запрос исчерпан "
-                        "(потрачено %.2f ₽), дальше молчим; «%s» пропущен",
-                        self.max_requests, self.spent_rub, term)
+                        "(потрачено %.2f ₽%s), дальше молчим; «%s» пропущен",
+                        run_limit, self.spent_rub,
+                        f", ещё {отложено} отложено под подтверждения гипотез" if отложено else "",
+                        term)
         self.health.limited(f"исчерпан лимит {self.max_requests} обращений на запрос "
                             f"(оплачиваемый поиск, {PRICE_RUB} ₽ за обращение)")
         return 0

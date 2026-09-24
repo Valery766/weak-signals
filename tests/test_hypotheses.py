@@ -123,6 +123,29 @@ def test_гипотеза_не_отбирает_паспорт_у_сигнала
     assert находка["hypothesis"]["name_en"] == "tokenized deposits", "паспорт — от первой совпавшей"
 
 
+def test_гипотеза_равная_поглощённому_имени_считается_совпавшей():
+    """`merge_similar` обрезает синонимы находки до четырёх, а поглощённые имена
+    хранит все: гипотеза, равная такому имени, должна прирасти к находке, а не
+    заводить вторую строку (дымовой прогон 25.09.2026, «decentralized identity wallet»)."""
+    h = hypotheses.candidate({"name_en": "decentralized identity wallet"})
+    находка = {"name_en": "identity wallet", "name_ru": "x", "aliases": ["a1", "a2", "a3", "a4"],
+               "companies": [], "docs": [1], "merged_from": ["decentralized identity wallet"]}
+    новые, совпали = hypotheses.match([находка], [h])
+    assert новые == [] and совпали == ["decentralized identity wallet"]
+    assert находка["hypothesis"]["found_by_search"] is True
+
+
+def test_счётчики_верят_паспорту_а_не_совпадению_имён():
+    """Имя гипотезы из ТОП совпало с именем, поглощённым склейкой у чужой
+    исключённой строки: гипотеза всё равно «в ТОП», а не «слилась»."""
+    top = [{"name_en": "decentralized identity wallet",
+            "hypothesis": {"name_en": "decentralized identity wallet"}}]
+    excluded = [{"name_en": "identity wallet", "merged_names": ["decentralized identity wallet"],
+                 "exclusion_reason": "зрелая"}]
+    got = hypotheses.ledger(["decentralized identity wallet"], [], top, [], excluded, stage2.OVER_BUDGET_REASON)
+    assert got["in_top"] == 1 and got["merged"] == 0 and "lost" not in got
+
+
 def test_тождество_счётчиков_канала():
     def п(n, **kw):
         return {"name_en": n, "hypothesis": {"name_en": n, **kw}}

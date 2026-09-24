@@ -5058,14 +5058,21 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
 
         def _generate() -> dict:
             t_gen = time.time()
+            before = len(llm.calls)
+            out: dict = {"items": [], "seconds": 0.0}
             try:
-                items = hyp_channel.generate(llm, q.get("topic_ru") or text, q.get("topic_en") or "",
-                                             text, limit=hyp_limit)
-                return {"items": items, "seconds": round(time.time() - t_gen, 1)}
+                out["items"] = hyp_channel.generate(llm, q.get("topic_ru") or text,
+                                                    q.get("topic_en") or "", text, limit=hyp_limit)
             except Exception as exc:      # noqa: BLE001 — канал не важнее ответа
                 log.warning("гипотезы аналитика: генерация не удалась — %s", exc)
-                return {"items": [], "seconds": round(time.time() - t_gen, 1),
-                        "error": str(exc)[:200]}
+                out["error"] = str(exc)[:200]
+            out["seconds"] = round(time.time() - t_gen, 1)
+            # Кто ответил на самом деле: при отказе основной модели шаг уходит на
+            # запасную (`LLM.complete`), и жюри должно видеть это в счётчиках, а
+            # не только в `model_log`.
+            out["models_used"] = sorted({c.model for c in list(llm.calls)[before:]
+                                         if str(c.step).startswith(hyp_channel.STEP)})
+            return out
 
         hyp_future = hyp_pool.submit(runctx.bind(_generate))
         runctx.reserve(GNEWS_BUDGET_KEY, hyp_channel.HYP_GNEWS_RESERVE)
@@ -5173,9 +5180,15 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
         hyp_all = [hyp_channel.candidate(h, hyp_stats.get("model") or "") for h in raw[:hyp_limit]]
         hyp_stats.update({"generated": len(raw), "checked": len(hyp_all),
                           "cut_by_budget": max(len(raw) - len(hyp_all), 0),
-                          "seconds": got.get("seconds", 0.0)})
+                          "seconds": got.get("seconds", 0.0),
+                          "models_used": list(got.get("models_used") or [])})
         if got.get("error"):
             hyp_stats["error"] = got["error"]
+        запасные = [m for m in hyp_stats["models_used"]
+                    if not str(m).startswith(str(hyp_stats.get("model") or "\0"))]
+        if запасные:
+            say("Гипотезы аналитика: основная модель не ответила, часть срезов писала запасная — "
+                + ", ".join(запасные))
         hyp_fresh, hyp_matched = hyp_channel.match(cands, hyp_all)
         # Имя гипотезы совпало с именем, снятым бесплатным фильтром «название
         # не подтверждено текстом документов»: извлечение выписало его не из
@@ -5494,9 +5507,12 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
     # «не подтверждена документами» (их никто не искал), а «не проверена»:
     # у неё нет первоисточников, судить её не по чему, и причина обязана
     # называть время, а не документы.
+    # Ответ из кэша подтверждений при пропущенном поиске — всё же ответ: такая
+    # гипотеза судится по нему, а не уходит в «не проверена».
     hyp_unchecked = {n for n in no_evidence
-                     if any(c["name_en"] == n and c.get("hypothesis") and not c.get("knowledge_base")
-                            and not c["hypothesis"].get("found_by_search") for c in cands)}
+                     if not evidence.get(n)
+                     and any(c["name_en"] == n and c.get("hypothesis") and not c.get("knowledge_base")
+                             and not c["hypothesis"].get("found_by_search") for c in cands)}
     if hyp_unchecked:
         noise.extend({"name_en": c["name_en"], "name_ru": c.get("name_ru") or c["name_en"],
                       "probability": 0.0, "score": 0, "hypothesis": c["hypothesis"],

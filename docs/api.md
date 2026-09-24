@@ -271,7 +271,8 @@ OpenAlex берётся из заголовков `x-ratelimit-*` его же о
 `WS_HYP_MAX_NORMAL`), `cut_by_budget`, `merged` (совпали с находкой живого поиска или другой
 позицией — отдельной строки нет), `confirmed` = `in_top` + `below_top`, `not_confirmed`, `filtered`,
 `rejected` (документы были, сняли правила зрелости или модель), `cut_by_deadline`, `seconds`
-(время генерации), при отказе модели — `error`. Тождество: `generated` = `checked` + `cut_by_budget`
+(время генерации), `models_used` — какие модели фактически ответили (при отказе основной шаг
+уходит на запасную, и это видно здесь и в `model_log`), при отказе всех — `error`. Тождество: `generated` = `checked` + `cut_by_budget`
 и `checked` = `merged` + `in_top` + `below_top` + `not_confirmed` + `filtered` + `rejected` +
 `cut_by_deadline`; при нарушении — поле `lost` с именами (сигнал дефекта). Если канал выключен —
 `{"enabled": false, "generated": 0, "checked": 0}`. У прогонов старше 25.09.2026 поля нет.

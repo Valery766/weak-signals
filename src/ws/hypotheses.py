@@ -95,8 +95,13 @@ HYP_YANDEX_RESERVE = int(os.getenv("WS_YANDEX_HYP_RESERVE") or 16)
 # (карточки) у той же модели идут штатно. Вторая — разнообразие: один
 # список сползает в однотипный ряд, а три среза покрывают направление
 # слоями, как это делает `wide_terms` для поисковых фраз.
+# Первый срез оговаривает «если у направления есть физический слой»: в
+# дымовом прогоне по финтеху (25.09.2026) без оговорки модель выдумала
+# «photonic payment authentication chip», «nanomagnetic transaction tag»,
+# «graphene-based secure element» — ни одна не нашла ни документа.
 LENSES = (
-    "оборудование, материалы, чипы, сенсоры и другие физические носители",
+    "физический слой, если он есть у направления (оборудование, материалы, чипы, сенсоры), "
+    "иначе — протоколы, форматы данных и инфраструктурные механизмы",
     "алгоритмы, модели, протоколы, форматы данных и средства разработки",
     "эксплуатация, безопасность, отраслевые применения, экономика, измерения и стандарты",
 )
@@ -397,7 +402,11 @@ def match(cands: list[dict], hyps: list[dict]) -> tuple[list[dict], list[str]]:
     """
     index: dict[str, dict] = {}
     for c in cands:
-        for v in [c.get("name_en")] + list(c.get("aliases") or []):
+        # Поглощённые склейкой имена (`merged_from`) — тоже имена находки:
+        # синонимы у неё обрезаны до четырёх, а поглощённых бывает больше, и
+        # гипотеза, равная поглощённому имени, заводила бы вторую строку.
+        for v in ([c.get("name_en")] + list(c.get("aliases") or [])
+                  + list(c.get("merged_from") or [])):
             k = key(str(v or ""))
             if k:
                 index.setdefault(k, c)
@@ -446,11 +455,10 @@ def ledger(checked: list[str], matched: list[str], top_rows: list[dict],
         if name in names and name not in placed:
             placed[name] = where
 
-    for n in matched:
-        put(n, "merged")
-    for r in top_rows + also_rows + excluded:
-        for n in r.get("merged_names") or []:
-            put(n, "merged")
+    # Сначала — строки с паспортом гипотезы: это самое сильное свидетельство
+    # о её судьбе. Совпадения по именам (`matched`, `merged_names`) идут после:
+    # имя гипотезы может совпасть с именем, поглощённым склейкой у ДРУГОЙ
+    # строки, и тогда без этого порядка гипотеза из ТОП считалась бы «слившейся».
     for r in top_rows + also_rows:
         p = r.get("hypothesis") or {}
         put(_passport_name(r), "merged" if p.get("found_by_search") else
@@ -468,6 +476,11 @@ def ledger(checked: list[str], matched: list[str], top_rows: list[dict],
             put(_passport_name(r), "cut_by_deadline")
         else:
             put(_passport_name(r), "rejected")
+    for n in matched:
+        put(n, "merged")
+    for r in top_rows + also_rows + excluded:
+        for n in r.get("merged_names") or []:
+            put(n, "merged")
     out = {k: 0 for k in ("merged", "in_top", "below_top", "not_confirmed",
                           "filtered", "rejected", "cut_by_deadline")}
     for where in placed.values():
