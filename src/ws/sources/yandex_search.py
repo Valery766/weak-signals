@@ -316,7 +316,12 @@ class YandexSearch:
         # потолка прогона, то есть за сотни отказанных обращений, которых в
         # сети не было, — и источник молчал сутки после нескольких вопросов.
         # Глубокий поиск получает потолок прогона побольше (`runctx.depth`).
-        run_limit = int(round(self.max_requests * runctx.depth()))
+        # Резерв прогона (`runctx.reserve`) — обращения, отложенные под поздний
+        # шаг (подтверждения гипотез аналитика): ранние шаги — сбор, вторая
+        # волна, подтверждения живых кандидатов — видят потолок меньше на эту
+        # величину, как у Google News.
+        run_limit = max(int(round(self.max_requests * runctx.depth()))
+                        - runctx.reserved(BUDGET_KEY), 0)
         if not runctx.take(BUDGET_KEY, 1, run_limit=run_limit, cap=max(MAX_REQUESTS, run_limit),
                            window_s=BUDGET_WINDOW_S):
             pass

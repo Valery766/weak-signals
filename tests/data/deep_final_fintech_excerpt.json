@@ -1,0 +1,1513 @@
+{
+ "query": "перспективные решения в финтехе",
+ "parsed": {
+  "area": "Финтех",
+  "topic_ru": "перспективные решения в финтехе",
+  "topic_en": "fintech",
+  "terms_en": [
+   "zero-knowledge proof KYC",
+   "homomorphic encryption payments",
+   "decentralized identity wallets",
+   "cross-chain atomic swaps",
+   "quantum-resistant cryptography",
+   "synthetic data generation fraud",
+   "tokenized treasury bills",
+   "decentralized credit scoring",
+   "privacy-preserving analytics",
+   "smart contract auditing tools",
+   "central bank digital currency pilots",
+   "open banking data aggregators",
+   "agentic payments",
+   "stablecoin settlement rails",
+   "know your agent",
+   "proof of reserves attestation",
+   "embedded lending infrastructure",
+   "real-time payment fraud models",
+   "tokenized deposits",
+   "programmable money"
+  ],
+  "terms_wide": [
+   "zero-knowledge proof KYC",
+   "homomorphic encryption payments",
+   "decentralized identity wallets",
+   "cross-chain atomic swaps",
+   "quantum-resistant cryptography",
+   "synthetic data generation fraud",
+   "tokenized treasury bills",
+   "decentralized credit scoring",
+   "privacy-preserving analytics",
+   "smart contract auditing tools",
+   "central bank digital currency pilots",
+   "open banking data aggregators",
+   "agentic payments",
+   "stablecoin settlement rails",
+   "know your agent",
+   "proof of reserves attestation",
+   "embedded lending infrastructure",
+   "real-time payment fraud models",
+   "tokenized deposits",
+   "programmable money",
+   "agent payment protocol",
+   "HTTP 402 payments",
+   "machine to machine payments",
+   "agent identity verification",
+   "AI agent liability insurance",
+   "stablecoin settlement",
+   "stablecoin in local currency",
+   "deposit token",
+   "purpose-bound money",
+   "tokenized money market fund",
+   "tokenized treasuries",
+   "onchain credit scoring",
+   "zero-knowledge KYC",
+   "privacy-preserving KYC",
+   "federated learning AML",
+   "post-quantum cryptography banking",
+   "voice AI agent banking",
+   "browser-native AI agent",
+   "AI-native core banking",
+   "LLM trading benchmark",
+   "AI trading agents evaluation",
+   "onboarding fraud protection",
+   "deepfake KYC attack",
+   "real-time payment fraud model",
+   "embedded lending",
+   "open finance API",
+   "embedded insurance underwriting",
+   "buy now pay later refinancing",
+   "autonomous treasury management",
+   "carbon credit tokenization",
+   "real-time fraud orchestration",
+   "open finance data portability",
+   "generative AI compliance",
+   "vertical SaaS banking",
+   "decentralized physical infrastructure",
+   "embedded wealth advisory",
+   "regulatory technology as code",
+   "cross-border B2B payments",
+   "AI-driven credit underwriting",
+   "tokenized private credit",
+   "embedded payroll financing",
+   "privacy-enhancing computations",
+   "open banking consent flows",
+   "algorithmic trading execution",
+   "real-time gross settlement API",
+   "regulatory sandbox automation",
+   "embedded finance SDKs",
+   "biometric authentication liveness",
+   "algorithmic stablecoin mechanisms",
+   "regtech compliance automation",
+   "peer-to-peer lending algorithms",
+   "blockchain supply chain finance",
+   "neural network credit risk",
+   "decentralized exchange liquidity",
+   "instant cross-border remittances",
+   "tokenized real estate assets",
+   "on-device transaction risk",
+   "open finance APIs",
+   "AI underwriting for SME credit",
+   "agent to agent payment protocol",
+   "quantum key distribution banking",
+   "post-quantum signature algorithms",
+   "homomorphic encryption data lakes",
+   "confidential computing enclaves",
+   "secure multi-party computation",
+   "differential privacy budgeting",
+   "federated learning fraud detection",
+   "graph neural networks AML",
+   "explainable AI credit models",
+   "causal inference risk pricing"
+  ],
+  "terms_press": [
+   "embedded insurance underwriting",
+   "buy now pay later refinancing",
+   "autonomous treasury management",
+   "carbon credit tokenization",
+   "real-time fraud orchestration",
+   "open finance data portability",
+   "generative AI compliance",
+   "vertical SaaS banking",
+   "decentralized physical infrastructure",
+   "embedded wealth advisory",
+   "regulatory technology as code",
+   "cross-border B2B payments",
+   "AI-driven credit underwriting",
+   "tokenized private credit",
+   "embedded payroll financing",
+   "privacy-enhancing computations",
+   "open banking consent flows",
+   "algorithmic trading execution"
+  ],
+  "terms_ru": [
+   "нулевое разглашение для верификации личности",
+   "гомоморфное шифрование в платежах",
+   "децентрализованные цифровые кошельки идентичности",
+   "атомарные свопы между блокчейнами",
+   "квантово-устойчивая криптография",
+   "генерация синтетических данных для борьбы с мошенничеством",
+   "токенизированные казначейские облигации",
+   "децентрализованное кредитное скорингование",
+   "аналитика с сохранением конфиденциальности",
+   "инструменты аудита смарт-контрактов",
+   "пилотные проекты цифровых валют центробанков",
+   "агрегаторы данных открытого банкинга",
+   "агентные платежи",
+   "расчёты на стейблкоинах",
+   "знай своего агента",
+   "подтверждение резервов",
+   "встроенное кредитование",
+   "антифрод платежей в реальном времени",
+   "токенизированные депозиты",
+   "программируемые деньги"
+  ],
+  "terms_ru_wide": [
+   "нулевое разглашение для верификации личности",
+   "гомоморфное шифрование в платежах",
+   "децентрализованные цифровые кошельки идентичности",
+   "атомарные свопы между блокчейнами",
+   "квантово-устойчивая криптография",
+   "генерация синтетических данных для борьбы с мошенничеством",
+   "токенизированные казначейские облигации",
+   "децентрализованное кредитное скорингование",
+   "аналитика с сохранением конфиденциальности",
+   "инструменты аудита смарт-контрактов",
+   "пилотные проекты цифровых валют центробанков",
+   "агрегаторы данных открытого банкинга",
+   "агентные платежи",
+   "расчёты на стейблкоинах",
+   "знай своего агента",
+   "подтверждение резервов",
+   "встроенное кредитование",
+   "антифрод платежей в реальном времени",
+   "токенизированные депозиты",
+   "программируемые деньги",
+   "встроенное страхование",
+   "рефинансирование BNPL",
+   "автономное казначейство",
+   "токенизация углеродных кредитов",
+   "оркестрация фрод-мониторинга",
+   "переносимость данных в Open Finance",
+   "генеративный ИИ в комплаенсе",
+   "банкинг для вертикальных SaaS",
+   "децентрализованная физическая инфраструктура",
+   "встроенное инвестиционное консультирование",
+   "регуляторный софт как код",
+   "трансграничные B2B платежи",
+   "ИИ-скоринг и андеррайтинг",
+   "токенизированный частный кредит",
+   "встроенное финансирование зарплат",
+   "вычисления с сохранением конфиденциальности",
+   "потоки согласий в Open Banking",
+   "алгоритмическое исполнение сделок",
+   "API для расчетов в режиме реального времени",
+   "автоматизация регуляторных песочниц",
+   "SDK для встраивания финансовых услуг",
+   "биометрическая аутентификация с определением живости",
+   "механизмы алгоритмических стейблкоинов",
+   "автоматизация соответствия регуляторным требованиям",
+   "алгоритмы P2P-кредитования",
+   "финансирование цепочек поставок на блокчейне",
+   "нейросетевое моделирование кредитных рисков",
+   "ликвидность децентрализованных бирж",
+   "мгновенные трансграничные переводы",
+   "токенизированные объекты недвижимости",
+   "оценка риска операции на устройстве",
+   "открытые финансовые интерфейсы",
+   "ИИ-андеррайтинг кредитов малому бизнесу",
+   "протокол платежей между ИИ-агентами",
+   "квантовое распределение ключей в банковском секторе",
+   "алгоритмы постквантовой подписи",
+   "озера данных с гомоморфным шифрованием",
+   "доверенные исполняемые среды",
+   "безопасные многосторонние вычисления",
+   "бюджетирование дифференциальной приватности",
+   "обнаружение мошенничества с помощью федеративного обучения",
+   "графовые нейронные сети для борьбы с отмыванием денег",
+   "интерпретируемые ИИ-модели кредитования",
+   "причинно-следственный анализ для ценообразования рисков"
+  ],
+  "seed_terms_used": true,
+  "terms_probe": {
+   "источник фраз": "шаг «поисковые термины»",
+   "кандидатов": 36,
+   "подтверждены": [
+    {
+     "фраза": "zero-knowledge proof KYC",
+     "документов": 1,
+     "индексы": [
+      "Google News"
+     ]
+    },
+    {
+     "фраза": "homomorphic encryption payments",
+     "документов": 1,
+     "индексы": [
+      "Яндекс.Поиск"
+     ]
+    },
+    {
+     "фраза": "decentralized identity wallets",
+     "документов": 1,
+     "индексы": [
+      "OpenAlex"
+     ]
+    },
+    {
+     "фраза": "cross-chain atomic swaps",
+     "документов": 27,
+     "индексы": [
+      "OpenAlex"
+     ]
+    },
+    {
+     "фраза": "quantum-resistant cryptography",
+     "документов": 1058,
+     "индексы": [
+      "OpenAlex"
+     ]
+    },
+    {
+     "фраза": "synthetic data generation fraud",
+     "документов": 1,
+     "индексы": [
+      "OpenAlex"
+     ]
+    },
+    {
+     "фраза": "tokenized treasury bills",
+     "документов": 1,
+     "индексы": [
+      "OpenAlex"
+     ]
+    },
+    {
+     "фраза": "decentralized credit scoring",
+     "документов": 14,
+     "индексы": [
+      "OpenAlex"
+     ]
+    },
+    {
+     "фраза": "privacy-preserving analytics",
+     "документов": 543,
+     "индексы": [
+      "OpenAlex"
+     ]
+    },
+    {
+     "фраза": "smart contract auditing tools",
+     "документов": 9,
+     "индексы": [
+      "OpenAlex"
+     ]
+    },
+    {
+     "фраза": "central bank digital currency pilots",
+     "документов": 11,
+     "индексы": [
+      "OpenAlex"
+     ]
+    },
+    {
+     "фраза": "open banking data aggregators",
+     "документов": 1,
+     "индексы": [
+      "Google News"
+     ]
+    },
+    {
+     "фраза": "algorithmic stablecoin mechanisms",
+     "документов": 1,
+     "индексы": [
+      "OpenAlex"
+     ]
+    },
+    {
+     "фраза": "regtech compliance automation",
+     "документов": 2,
+     "индексы": [
+      "OpenAlex"
+     ]
+    },
+    {
+     "фраза": "peer-to-peer lending algorithms",
+     "документов": 1,
+     "индексы": [
+      "Яндекс.Поиск"
+     ]
+    },
+    {
+     "фраза": "blockchain supply chain finance",
+     "документов": 22,
+     "индексы": [
+      "OpenAlex"
+     ]
+    },
+    {
+     "фраза": "neural network credit risk",
+     "документов": 4,
+     "индексы": [
+      "OpenAlex"
+     ]
+    },
+    {
+     "фраза": "decentralized exchange liquidity",
+     "документов": 3,
+     "индексы": [
+      "OpenAlex"
+     ]
+    },
+    {
+     "фраза": "instant cross-border remittances",
+     "документов": 1,
+     "индексы": [
+      "Google News"
+     ]
+    },
+    {
+     "фраза": "tokenized real estate assets",
+     "документов": 11,
+     "индексы": [
+      "OpenAlex"
+     ]
+    },
+    {
+     "фраза": "agentic payments",
+     "документов": 169,
+     "индексы": [
+      "OpenAlex"
+     ]
+    },
+    {
+     "фраза": "stablecoin settlement rails",
+     "документов": 5,
+     "индексы": [
+      "Google News"
+     ]
+    },
+    {
+     "фраза": "know your agent",
+     "документов": 38,
+     "индексы": [
+      "OpenAlex"
+     ]
+    },
+    {
+     "фраза": "proof of reserves attestation",
+     "документов": 5,
+     "индексы": [
+      "OpenAlex"
+     ]
+    },
+    {
+     "фраза": "embedded lending infrastructure",
+     "документов": 1,
+     "индексы": [
+      "Google News"
+     ]
+    },
+    {
+     "фраза": "real-time payment fraud models",
+     "документов": 3,
+     "индексы": [
+      "Яндекс.Поиск"
+     ]
+    },
+    {
+     "фраза": "tokenized deposits",
+     "документов": 76,
+     "индексы": [
+      "OpenAlex"
+     ]
+    },
+    {
+     "фраза": "programmable money",
+     "документов": 143,
+     "индексы": [
+      "OpenAlex"
+     ]
+    },
+    {
+     "фраза": "open finance APIs",
+     "документов": 3,
+     "индексы": [
+      "Google News"
+     ]
+    },
+    {
+     "фраза": "agent to agent payment protocol",
+     "документов": 3,
+     "индексы": [
+      "OpenAlex"
+     ]
+    }
+   ],
+   "нет в индексах": [
+    "real-time gross settlement API",
+    "regulatory sandbox automation",
+    "embedded finance SDKs",
+    "biometric authentication liveness",
+    "on-device transaction risk",
+    "AI underwriting for SME credit"
+   ],
+   "в поиске без подтверждения": [],
+   "сняты как рубрики": [],
+   "русские формулировки": [
+    "нулевое разглашение для верификации личности",
+    "гомоморфное шифрование в платежах",
+    "децентрализованные цифровые кошельки идентичности",
+    "атомарные свопы между блокчейнами",
+    "квантово-устойчивая криптография",
+    "генерация синтетических данных для борьбы с мошенничеством",
+    "токенизированные казначейские облигации",
+    "децентрализованное кредитное скорингование",
+    "аналитика с сохранением конфиденциальности",
+    "инструменты аудита смарт-контрактов",
+    "пилотные проекты цифровых валют центробанков",
+    "агрегаторы данных открытого банкинга",
+    "агентные платежи",
+    "расчёты на стейблкоинах",
+    "знай своего агента",
+    "подтверждение резервов",
+    "встроенное кредитование",
+    "антифрод платежей в реальном времени",
+    "токенизированные депозиты",
+    "программируемые деньги"
+   ],
+   "русские формулировки (широкий список)": [
+    "нулевое разглашение для верификации личности",
+    "гомоморфное шифрование в платежах",
+    "децентрализованные цифровые кошельки идентичности",
+    "атомарные свопы между блокчейнами",
+    "квантово-устойчивая криптография",
+    "генерация синтетических данных для борьбы с мошенничеством",
+    "токенизированные казначейские облигации",
+    "децентрализованное кредитное скорингование",
+    "аналитика с сохранением конфиденциальности",
+    "инструменты аудита смарт-контрактов",
+    "пилотные проекты цифровых валют центробанков",
+    "агрегаторы данных открытого банкинга",
+    "агентные платежи",
+    "расчёты на стейблкоинах",
+    "знай своего агента",
+    "подтверждение резервов",
+    "встроенное кредитование",
+    "антифрод платежей в реальном времени",
+    "токенизированные депозиты",
+    "программируемые деньги",
+    "встроенное страхование",
+    "рефинансирование BNPL",
+    "автономное казначейство",
+    "токенизация углеродных кредитов",
+    "оркестрация фрод-мониторинга",
+    "переносимость данных в Open Finance",
+    "генеративный ИИ в комплаенсе",
+    "банкинг для вертикальных SaaS",
+    "децентрализованная физическая инфраструктура",
+    "встроенное инвестиционное консультирование",
+    "регуляторный софт как код",
+    "трансграничные B2B платежи",
+    "ИИ-скоринг и андеррайтинг",
+    "токенизированный частный кредит",
+    "встроенное финансирование зарплат",
+    "вычисления с сохранением конфиденциальности",
+    "потоки согласий в Open Banking",
+    "алгоритмическое исполнение сделок",
+    "API для расчетов в режиме реального времени",
+    "автоматизация регуляторных песочниц",
+    "SDK для встраивания финансовых услуг",
+    "биометрическая аутентификация с определением живости",
+    "механизмы алгоритмических стейблкоинов",
+    "автоматизация соответствия регуляторным требованиям",
+    "алгоритмы P2P-кредитования",
+    "финансирование цепочек поставок на блокчейне",
+    "нейросетевое моделирование кредитных рисков",
+    "ликвидность децентрализованных бирж",
+    "мгновенные трансграничные переводы",
+    "токенизированные объекты недвижимости",
+    "оценка риска операции на устройстве",
+    "открытые финансовые интерфейсы",
+    "ИИ-андеррайтинг кредитов малому бизнесу",
+    "протокол платежей между ИИ-агентами",
+    "квантовое распределение ключей в банковском секторе",
+    "алгоритмы постквантовой подписи",
+    "озера данных с гомоморфным шифрованием",
+    "доверенные исполняемые среды",
+    "безопасные многосторонние вычисления",
+    "бюджетирование дифференциальной приватности",
+    "обнаружение мошенничества с помощью федеративного обучения",
+    "графовые нейронные сети для борьбы с отмыванием денег",
+    "интерпретируемые ИИ-модели кредитования",
+    "причинно-следственный анализ для ценообразования рисков"
+   ],
+   "широкий список": [
+    "zero-knowledge proof KYC",
+    "homomorphic encryption payments",
+    "decentralized identity wallets",
+    "cross-chain atomic swaps",
+    "quantum-resistant cryptography",
+    "synthetic data generation fraud",
+    "tokenized treasury bills",
+    "decentralized credit scoring",
+    "privacy-preserving analytics",
+    "smart contract auditing tools",
+    "central bank digital currency pilots",
+    "open banking data aggregators",
+    "agentic payments",
+    "stablecoin settlement rails",
+    "know your agent",
+    "proof of reserves attestation",
+    "embedded lending infrastructure",
+    "real-time payment fraud models",
+    "tokenized deposits",
+    "programmable money",
+    "agent payment protocol",
+    "HTTP 402 payments",
+    "machine to machine payments",
+    "agent identity verification",
+    "AI agent liability insurance",
+    "stablecoin settlement",
+    "stablecoin in local currency",
+    "deposit token",
+    "purpose-bound money",
+    "tokenized money market fund",
+    "tokenized treasuries",
+    "onchain credit scoring",
+    "zero-knowledge KYC",
+    "privacy-preserving KYC",
+    "federated learning AML",
+    "post-quantum cryptography banking",
+    "voice AI agent banking",
+    "browser-native AI agent",
+    "AI-native core banking",
+    "LLM trading benchmark",
+    "AI trading agents evaluation",
+    "onboarding fraud protection",
+    "deepfake KYC attack",
+    "real-time payment fraud model",
+    "embedded lending",
+    "open finance API",
+    "embedded insurance underwriting",
+    "buy now pay later refinancing",
+    "autonomous treasury management",
+    "carbon credit tokenization",
+    "real-time fraud orchestration",
+    "open finance data portability",
+    "generative AI compliance",
+    "vertical SaaS banking",
+    "decentralized physical infrastructure",
+    "embedded wealth advisory",
+    "regulatory technology as code",
+    "cross-border B2B payments",
+    "AI-driven credit underwriting",
+    "tokenized private credit",
+    "embedded payroll financing",
+    "privacy-enhancing computations",
+    "open banking consent flows",
+    "algorithmic trading execution",
+    "real-time gross settlement API",
+    "regulatory sandbox automation",
+    "embedded finance SDKs",
+    "biometric authentication liveness",
+    "algorithmic stablecoin mechanisms",
+    "regtech compliance automation",
+    "peer-to-peer lending algorithms",
+    "blockchain supply chain finance",
+    "neural network credit risk",
+    "decentralized exchange liquidity",
+    "instant cross-border remittances",
+    "tokenized real estate assets",
+    "on-device transaction risk",
+    "open finance APIs",
+    "AI underwriting for SME credit",
+    "agent to agent payment protocol",
+    "quantum key distribution banking",
+    "post-quantum signature algorithms",
+    "homomorphic encryption data lakes",
+    "confidential computing enclaves",
+    "secure multi-party computation",
+    "differential privacy budgeting",
+    "federated learning fraud detection",
+    "graph neural networks AML",
+    "explainable AI credit models",
+    "causal inference risk pricing"
+   ],
+   "пресс-формулировки": [
+    "embedded insurance underwriting",
+    "buy now pay later refinancing",
+    "autonomous treasury management",
+    "carbon credit tokenization",
+    "real-time fraud orchestration",
+    "open finance data portability",
+    "generative AI compliance",
+    "vertical SaaS banking",
+    "decentralized physical infrastructure",
+    "embedded wealth advisory",
+    "regulatory technology as code",
+    "cross-border B2B payments",
+    "AI-driven credit underwriting",
+    "tokenized private credit",
+    "embedded payroll financing",
+    "privacy-enhancing computations",
+    "open banking consent flows",
+    "algorithmic trading execution"
+   ],
+   "статус": "фразы проверены по индексам"
+  }
+ },
+ "model": "YandexGPT 5.1 Pro yagpt-5.1-2025-08",
+ "model_log": [
+  {
+   "step": "разбор запроса (кэш)",
+   "model": "YandexGPT 5.1 Pro yagpt-5.1-2025-08",
+   "tokens_in": 0,
+   "tokens_out": 0,
+   "latency_ms": 1
+  },
+  {
+   "step": "поисковые термины (кэш)",
+   "model": "Qwen3.6-35B-A3B",
+   "tokens_in": 0,
+   "tokens_out": 0,
+   "latency_ms": 2
+  },
+  {
+   "step": "поисковые термины (кэш)",
+   "model": "Qwen3.6-35B-A3B",
+   "tokens_in": 0,
+   "tokens_out": 0,
+   "latency_ms": 1
+  }
+ ],
+ "stats": {
+  "timings": {
+   "разбор запроса": 15.2,
+   "сбор документов": 88.7,
+   "извлечение и фильтр": 34.1,
+   "признаки и подтверждения": 573.8,
+   "терминность названий": 4.4,
+   "модель и правила": 0.3,
+   "канонизация и ранг": 2.3,
+   "карточки": 10.7
+  },
+  "documents": 1074,
+  "sources_used": [
+   "EPO",
+   "GitHub",
+   "Google News",
+   "Hugging Face",
+   "IEEE Spectrum",
+   "Inc. Russia",
+   "MIT TR: AI",
+   "OpenAlex",
+   "TechCrunch",
+   "The Robot Report",
+   "Y Combinator",
+   "arXiv",
+   "Аналитические отчёты",
+   "Венчурная пресса",
+   "Яндекс.Поиск"
+  ],
+  "candidates": 303,
+  "included": 70,
+  "excluded": 217,
+  "merged_by_name": 56,
+  "merged_by_docs": 0,
+  "cut_by_limit": 11,
+  "offtopic_overruled": 26,
+  "canonized": 16,
+  "top": 15,
+  "top_requested": 15,
+  "also_included": 55,
+  "источники": {
+   "openalex": {
+    "название": "OpenAlex",
+    "обращений": 706,
+    "отказов": 0,
+    "доля_отказов": 0.0,
+    "доступен": true
+   },
+   "arxiv": {
+    "название": "arXiv",
+    "обращений": 126,
+    "отказов": 0,
+    "доля_отказов": 0.0,
+    "доступен": true
+   },
+   "epo": {
+    "название": "EPO",
+    "обращений": 1013,
+    "отказов": 0,
+    "доля_отказов": 0.0,
+    "доступен": true
+   },
+   "github": {
+    "название": "GitHub",
+    "обращений": 132,
+    "отказов": 0,
+    "доля_отказов": 0.0,
+    "доступен": true,
+    "пропущено_по_лимиту": 330,
+    "ограничен": "бюджет ожидания 120 с на запрос исчерпан (очередь просила ещё 2 с)"
+   },
+   "huggingface": {
+    "название": "Hugging Face",
+    "обращений": 191,
+    "отказов": 0,
+    "доля_отказов": 0.0,
+    "доступен": true
+   },
+   "news": {
+    "название": "Новости (RSS)",
+    "обращений": 1699,
+    "отказов": 0,
+    "доля_отказов": 0.0,
+    "доступен": true
+   },
+   "techcrunch": {
+    "название": "TechCrunch",
+    "обращений": 1380,
+    "отказов": 0,
+    "доля_отказов": 0.0,
+    "доступен": true
+   },
+   "gnews": {
+    "название": "Google News",
+    "обращений": 30,
+    "отказов": 0,
+    "доля_отказов": 0.0,
+    "доступен": true,
+    "ответов_из_старого_кэша": 76,
+    "пропущено_по_лимиту": 997,
+    "ограничен": "исчерпан бюджет 30 обращений на запрос: бережём адрес от блокировки Google"
+   },
+   "press": {
+    "название": "Венчурная пресса",
+    "обращений": 268,
+    "отказов": 17,
+    "доля_отказов": 0.063,
+    "доступен": true,
+    "причина": "SiliconANGLE не ответил"
+   },
+   "yandex": {
+    "название": "Яндекс.Поиск",
+    "обращений": 40,
+    "отказов": 0,
+    "доля_отказов": 0.0,
+    "доступен": true,
+    "пропущено_по_лимиту": 984,
+    "ограничен": "исчерпан лимит 40 обращений на запрос (оплачиваемый поиск, 0.49 ₽ за обращение)"
+   },
+   "reports": {
+    "название": "Аналитические отчёты",
+    "обращений": 756,
+    "отказов": 0,
+    "доля_отказов": 0.0,
+    "доступен": true
+   },
+   "wikipedia": {
+    "название": "Wikipedia",
+    "обращений": 601,
+    "отказов": 0,
+    "доля_отказов": 0.0,
+    "доступен": true
+   }
+  },
+  "confident_75": 59,
+  "seconds": 729.5,
+  "classifier": {
+   "name": "LogReg stage1 (короткие англ. термины LLM, промпт v3)",
+   "file": "data/model/stage1.joblib",
+   "variant": "inference_v3",
+   "terms_style": "короткие английские термины, которые выписывает LLM: на обучении — YandexGPT из русского описания по промпту data/model/translate_prompt.txt (паре к этой модели; копия — data/model/checks/translate_prompt_v3.txt), на этапе 2 — имена кандидатов, извлечённые из документов",
+   "threshold": 0.38,
+   "fallback": false,
+   "scored": 258,
+   "labelled_signal": 246
+  },
+  "knowledge_base": {
+   "enabled": false,
+   "title": "база знаний методологов",
+   "area": null,
+   "signals": 0,
+   "found_by_search": 0
+  },
+  "режим": "глубокий поиск",
+  "глубокий_поиск": true,
+  "предупреждения_источников": [
+   "Google News: 76 ответов взято из просроченного кэша (исчерпан бюджет обращений на запрос)"
+  ],
+  "расход": {
+   "окно": "за этот запрос",
+   "курс_доллара": 100.0,
+   "курс_по_умолчанию": true,
+   "источники": {
+    "arxiv": {
+     "название": "arXiv",
+     "обращений": 126,
+     "цена": "кредитами OpenAlex: ряд препринтов идёт через его индекс",
+     "рублей": 0.0
+    },
+    "epo": {
+     "название": "EPO",
+     "обращений": 1013,
+     "цена": "бесплатно",
+     "рублей": 0.0
+    },
+    "github": {
+     "название": "GitHub",
+     "обращений": 132,
+     "цена": "бесплатно",
+     "пропущено_по_лимиту": 330,
+     "рублей": 0.0
+    },
+    "gnews": {
+     "название": "Google News",
+     "обращений": 30,
+     "цена": "деньгами бесплатно, платим репутацией адреса — отсюда потолок обращений",
+     "пропущено_по_лимиту": 997,
+     "рублей": 0.0,
+     "бюджет": {
+      "на_запрос": 30,
+      "израсходовано_в_окне": 30
+     }
+    },
+    "huggingface": {
+     "название": "Hugging Face",
+     "обращений": 191,
+     "цена": "бесплатно",
+     "рублей": 0.0
+    },
+    "news": {
+     "название": "Новости (RSS)",
+     "обращений": 1699,
+     "цена": "бесплатно",
+     "рублей": 0.0
+    },
+    "openalex": {
+     "название": "OpenAlex",
+     "обращений": 711,
+     "цена": "кредитами: 10 за поиск документов, 1 за ряд по годам; 10 000 кредитов = $1,00",
+     "кредитов": 2142,
+     "долларов": 0.2142,
+     "рублей": 21.42,
+     "бюджет": {
+      "режим": "ключ",
+      "ключ_есть": true,
+      "исчерпан": false,
+      "остаток_долларов": 0.0,
+      "остаток_кредитов": 0,
+      "лимит_долларов": 1.0,
+      "лимит_кредитов": 10000,
+      "предоплата_долларов": 5.9883,
+      "сброс_через_с": 5065,
+      "сколько_секунд_назад": 13,
+      "на_запрос_кредитов": 2500,
+      "израсходовано_в_окне": 2142,
+      "заповедник_для_рядов": 400
+     }
+    },
+    "press": {
+     "название": "Венчурная пресса",
+     "обращений": 268,
+     "цена": "бесплатно",
+     "рублей": 0.0
+    },
+    "reports": {
+     "название": "Аналитические отчёты",
+     "обращений": 756,
+     "цена": "бесплатно",
+     "рублей": 0.0
+    },
+    "techcrunch": {
+     "название": "TechCrunch",
+     "обращений": 1380,
+     "цена": "бесплатно",
+     "рублей": 0.0
+    },
+    "wikipedia": {
+     "название": "wikipedia",
+     "обращений": 601,
+     "цена": "бесплатно",
+     "рублей": 0.0
+    },
+    "yandex": {
+     "название": "Яндекс.Поиск",
+     "обращений": 40,
+     "цена": "0,49 ₽ за обращение (Yandex Search API v2)",
+     "пропущено_по_лимиту": 984,
+     "рублей": 19.6,
+     "бюджет": {
+      "на_запрос": 40,
+      "израсходовано_в_окне": 40,
+      "включён": true
+     }
+    }
+   },
+   "итого": {
+    "обращений": 6947,
+    "кредитов": 2142,
+    "рублей": 41.02,
+    "долларов": 0.2142
+   }
+  },
+  "счётчики_изолированы": false
+ },
+ "trends": [
+  {
+   "name_en": "know your agent",
+   "name_ru": "Знай своего агента (KYA)",
+   "probability": 0.904,
+   "predictors": [
+    {
+     "feature": "birth_growth",
+     "ru": "рост при малой базе: рождение термина (0–1)",
+     "value": 0.739,
+     "contribution": 0.736
+    },
+    {
+     "feature": "bag_techcrunch_volume",
+     "ru": "объём по всем словам названия (не по фразе): статьи TechCrunch (лог.)",
+     "value": 6.361,
+     "contribution": -0.427
+    },
+    {
+     "feature": "openalex_active_years",
+     "ru": "число активных лет: научные публикации (OpenAlex)",
+     "value": 2.0,
+     "contribution": 0.349
+    }
+   ],
+   "stage": 3,
+   "stage_ru": "пилот",
+   "trend": 3,
+   "trend_ru": "растёт быстро",
+   "score": 6,
+   "exclusion_reason": null,
+   "documents": [
+    {
+     "title": "Ant International, Mastercard and Visa Initiate Collaboration on Know-Your-Agent Interoperability to Scale Agentic Commerce",
+     "url": "https://news.google.com/rss/articles/CBMiiwJBVV95cUxObkZBdFNxZUpvSFBtamxRcXBnTGc0OEJZcFdNUFY4QWsycVIzY1p6UEw5UE0zVDgzZ2xZQzZqVXFqZU00ZXlxZTlZTEdRSG5mUWgwX1drTW5MeTNEMllWNjlaWDNTY0dsbEw0Z0NzR3BEZkE3QWNRSldVWEo0clVLNmxEMkdIbTZLdm9CdktuLUlSbTlpTjlNc1ZpVHl0ZVliVnFRYy1TWFVmUHk2VTF6b1lNOG5nTmpuNGxfWF92STlpcDhLTFUyQ0ZlaHVQZ3AyVDlNRmwtR3FycnpUc1ZWNTRwbGMtdnlsYUFFekN3V2EtcWpwenhwUDc2RDJHQTQ1eWhVMHZXbHFNM1k?oc=5",
+     "published": "2026-09-09",
+     "source_name": "Google News · Business Wire",
+     "source_type": "новость",
+     "language": "en",
+     "trust_level": 3,
+     "snippet": "Ant International, Mastercard and Visa Initiate Collaboration on Know-Your-Agent Interoperability to Scale Agentic Commerce",
+     "extra": {
+      "outlet": "Business Wire"
+     },
+     "auto_translated": true,
+     "summary_ru": "Ant International, Mastercard и Visa начали сотрудничество по внедрению интероперабельности Know-Your-Agent для масштабирования агентной коммерции."
+    },
+    {
+     "title": "open-kya/kya-standard — Know Your Agent (KYA) standard: A decentralized framework for disclosing autonomous agent governance, solvency, and safety bounds to verifiers and counterparts.",
+     "url": "https://github.com/open-kya/kya-standard",
+     "published": "2026-01-24",
+     "source_name": "GitHub",
+     "source_type": "код",
+     "language": "en",
+     "trust_level": 3,
+     "snippet": "Know Your Agent (KYA) standard: A decentralized framework for disclosing autonomous agent governance, solvency, and safety bounds to verifiers and counterparts.",
+     "extra": {
+      "stars": 7,
+      "forks": 1,
+      "language": "HTML",
+      "topics": [
+       "ai-agents",
+       "ai-governance",
+       "ai-governance-approved",
+       "ai-safety",
+       "autonomous-agents",
+       "blockchain",
+       "decentralized-identity",
+       "did",
+       "ioa",
+       "know-your-agent",
+       "kya",
+       "open-source",
+       "regulatory-compliance",
+       "security",
+       "standard",
+       "tee",
+       "trust",
+       "verifiable-credentials",
+       "web3"
+      ],
+      "pushed_at": "2026-01-25"
+     },
+     "auto_translated": true,
+     "summary_ru": "Описана децентрализованная рамочная структура KYA для раскрытия информации о управлении, платежеспособности и безопасности автономных агентов."
+    }
+   ],
+   "features": {
+    "openalex_known": 1.0,
+    "openalex_total": 3.6635616461296463,
+    "openalex_last2": 3.6635616461296463,
+    "openalex_recent_share": 1.0,
+    "openalex_growth": 3.6635616461296463,
+    "openalex_older_share": 0.0
+   },
+   "primary_sources": 1,
+   "companies": [
+    "Ant International",
+    "Mastercard",
+    "Visa",
+    "Open-KYA"
+   ],
+   "name_evidence": {
+    "documents": 10,
+    "publishers": 9
+   },
+   "origin": "живой поиск",
+   "knowledge_base": null,
+   "evidence_kinds": 3,
+   "independent_publishers": 4,
+   "evidence_freshness": 1.0,
+   "pool_mentions": 10,
+   "index_trace": 0.97,
+   "event_evidence": 0,
+   "breadth_scale": 1.0,
+   "rank_score": 0.871,
+   "report_sources": 0,
+   "card": {
+    "description": "Know Your Agent (KYA) представляет собой децентрализованную рамочную структуру для раскрытия информации о управлении, платежеспособности и границах безопасности автономных агентов верификаторам и контрагентам [2]. Технология включает механизмы проверки учетных данных агентов с использованием блокчейна и методы разведывательного пентестирования для оценки уязвимостей [3][5].",
+    "advantage": "Рамочная структура позволяет масштабировать агентную коммерцию за счет обеспечения интероперабельности и доверия между автономными системами [1].",
+    "case": "Компании Ant International, Mastercard и Visa инициировали сотрудничество по внедрению интероперабельности Know-Your-Agent для масштабирования агентной коммерции в сентябре 2026 года [1].",
+    "explanation": "Технология находится на стадии пилотирования и демонстрирует быстрый рост упоминаний в источниках, включая публикации и репозитории [2]. Динамика характеризуется увеличением числа упоминаний в GitHub, arXiv и публикациях за последние два года, что соответствует тренду роста [2].",
+    "reports_assessment": "",
+    "card_warnings": [
+     "кейс подтверждён только агрегаторами и пресс-релизами"
+    ]
+   },
+   "rank": 1
+  },
+  {
+   "name_en": "agentic payment protocols",
+   "name_ru": "агентные платежные протоколы",
+   "probability": 0.974,
+   "predictors": [
+    {
+     "feature": "birth_growth",
+     "ru": "рост при малой базе: рождение термина (0–1)",
+     "value": 0.93,
+     "contribution": 0.975
+    },
+    {
+     "feature": "bag_techcrunch_recent_share",
+     "ru": "доля последних 2 лет в объёме по всем словам названия: статьи TechCrunch",
+     "value": 0.528,
+     "contribution": 0.449
+    },
+    {
+     "feature": "hype_growth",
+     "ru": "рост при большой базе: разогрев зрелой темы (0–1)",
+     "value": 0.0,
+     "contribution": 0.447
+    }
+   ],
+   "stage": 3,
+   "stage_ru": "пилот",
+   "trend": 3,
+   "trend_ru": "растёт быстро",
+   "score": 6,
+   "exclusion_reason": null,
+   "documents": [
+    {
+     "title": "Visa And Mastercard Partner With Ant International On Payments Standard For AI Agents",
+     "url": "https://news.google.com/rss/articles/CBMijwFBVV95cUxPT1VUbG5JVF9QSGU1U1V3UHFYa2d1SlJpWjJ2eTdpbFpvamR3RVlqS1lieWNLV2d1b1U3dzlpWGgzXzZNZnFWcTJGN2dKSURlRHVZSC0xemtDVDFXV1IyeTBvQUdLYl9lbU5ac1RJYUM5OVBIRWh1U2hYZVlZOVNUSmdCTTE3TGFNY0NlOUhlZw?oc=5",
+     "published": "2026-09-10",
+     "source_name": "Google News · TIKR.com",
+     "source_type": "новость",
+     "language": "en",
+     "trust_level": 3,
+     "snippet": "Visa And Mastercard Partner With Ant International On Payments Standard For AI Agents",
+     "extra": {
+      "outlet": "TIKR.com"
+     },
+     "auto_translated": true,
+     "summary_ru": "Visa и Mastercard заключили партнерство с Ant International для создания стандарта платежей, ориентированного на ИИ-агентов [1]."
+    },
+    {
+     "title": "omnuron/omniclaw — The first agentic payment network: policy-controlled, gasless, and real money-ready.  OmniClaw CLI + Financial Policy Engine let autonomous agents pay and earn safely at machine speed.",
+     "url": "https://github.com/omnuron/omniclaw",
+     "published": "2026-02-23",
+     "source_name": "GitHub",
+     "source_type": "код",
+     "language": "en",
+     "trust_level": 3,
+     "snippet": "The first agentic payment network: policy-controlled, gasless, and real money-ready.  OmniClaw CLI + Financial Policy Engine let autonomous agents pay and earn safely at machine speed.",
+     "extra": {
+      "stars": 578,
+      "forks": 43,
+      "language": "Python",
+      "topics": [
+       "agent-economy",
+       "ai-agents",
+       "ai-payments",
+       "autonomous-agents",
+       "crypto-payment-acceptance",
+       "mcp-servers",
+       "payment-integration",
+       "usdc",
+       "web3"
+      ],
+      "pushed_at": "2026-05-29"
+     },
+     "auto_translated": true,
+     "summary_ru": "На GitHub представлен OmniClaw — первая сеть агентных платежей с контролем политик и отсутствием комиссий за газ, позволяющая автономным агентам безопасно совершать транзакции [2]."
+    }
+   ],
+   "features": {
+    "openalex_known": 1.0,
+    "openalex_total": 4.007333185232471,
+    "openalex_last2": 4.007333185232471,
+    "openalex_recent_share": 1.0,
+    "openalex_growth": 4.007333185232471,
+    "openalex_older_share": 0.0
+   },
+   "primary_sources": 7,
+   "companies": [
+    "Visa",
+    "Mastercard",
+    "Ant International",
+    "Agent Pay"
+   ],
+   "name_evidence": {
+    "documents": 2,
+    "publishers": 1
+   },
+   "origin": "живой поиск",
+   "knowledge_base": null,
+   "evidence_kinds": 3,
+   "independent_publishers": 9,
+   "evidence_freshness": 1.0,
+   "pool_mentions": 2,
+   "index_trace": 1.0,
+   "event_evidence": 0,
+   "breadth_scale": 1.0,
+   "rank_score": 0.8472,
+   "merged_names": [
+    "agentic payment networks",
+    "agentic payments infrastructure"
+   ],
+   "merged_reason": "«agentic payment networks» — синонимичный хвост: один класс решений; «agentic payments infrastructure» — синонимичный хвост: один класс решений",
+   "report_sources": 0,
+   "card": {
+    "description": "Агентные платежные протоколы представляют собой инфраструктуру, позволяющую автономным программным агентам инициировать транзакции, управлять средствами и соблюдать финансовые политики без прямого участия человека [2][5][11]. Технология включает специализированные стандарты, такие как Universal Commerce Protocol (UCP) и Agent Payments Protocol (AP2), а также механизмы верификации безопасности для обеспечения машинно-проверяемых гарантий в процессах электронной коммерции [10][12].",
+    "advantage": "Внедрение данных протоколов позволяет финансовым институтам и ритейлерам обслуживать новые категории корпоративных плательщиков — программных агентов, которые совершают покупки и управляют расходами автономно [6][7]. Это создает ценность на уровне абстракции, позволяя бизнесу интегрировать платежи, инициированные искусственным интеллектом, в существующие рабочие процессы бронирования и расчетов [4][10].",
+    "case": "Банк DBS совместно с Visa запустил пилотную систему, позволяющую агентам искусственного интеллекта совершать покупки от имени клиентов [7]. Компания Klarna поддержала разработку протоколов Universal Commerce Protocol (UCP) и Agent Payments Protocol (AP2) от Google для обеспечения интероперабельности между диалоговыми ИИ-агентами и бэкенд-платежными системами [10].",
+    "explanation": "Технология находится на стадии пилотирования и демонстрирует быстрый рост упоминаний в научных публикациях и на платформах разработчиков [1][2][5]. Динамика характеризуется появлением новых стартапов, привлекающих финансирование для создания инфраструктуры, и активным обсуждением стандартов взаимодействия агентов с платежными шлюзами исследователями и вендорами [3][9][10].",
+    "reports_assessment": "",
+    "card_warnings": [
+     "кейс подтверждён только агрегаторами и пресс-релизами"
+    ]
+   },
+   "rank": 2
+  },
+  {
+   "name_en": "privacy preserving analytics",
+   "name_ru": "Аналитика с сохранением конфиденциальности",
+   "probability": 0.909,
+   "predictors": [
+    {
+     "feature": "bag_github_volume",
+     "ru": "объём по всем словам названия (не по фразе): репозитории GitHub (лог.)",
+     "value": 0.0,
+     "contribution": 0.561
+    },
+    {
+     "feature": "code_vs_papers",
+     "ru": "перевес кода над публикациями",
+     "value": -6.351,
+     "contribution": 0.509
+    },
+    {
+     "feature": "hype_growth",
+     "ru": "рост при большой базе: разогрев зрелой темы (0–1)",
+     "value": 0.425,
+     "contribution": -0.501
+    }
+   ],
+   "stage": 3,
+   "stage_ru": "пилот",
+   "trend": 3,
+   "trend_ru": "растёт быстро",
+   "score": 6,
+   "exclusion_reason": null,
+   "documents": [
+    {
+     "title": "A privacy preserving synthetic learner dataset for learning analytics in technology enhanced higher education",
+     "url": "https://news.google.com/rss/articles/CBMiX0FVX3lxTE1lbkw4eEYzVjBBNF9yWGkxc2I3WFhZdDBIUHh3VFVSX0o0dHN6Uzl2dEVnd3VUaHF2VkZ5LXgwbDBnQzRHcVhxUTZ4MDNyWV9sMTUwenBCUVhoWHg3VjR3?oc=5",
+     "published": "2026-03-23",
+     "source_name": "Google News · Nature",
+     "source_type": "новость",
+     "language": "en",
+     "trust_level": 2,
+     "snippet": "A privacy preserving synthetic learner dataset for learning analytics in technology enhanced higher education",
+     "extra": {
+      "outlet": "Nature"
+     },
+     "auto_translated": true,
+     "summary_ru": "Nature опубликовала статью о создании синтетического набора данных для обучения с сохранением конфиденциальности [1]."
+    },
+    {
+     "title": "USING SECURE MULTI-PARTY COMPUTATION TO IMPROVE CONTENT SELECTION PROCESS INTEGRITY",
+     "url": "http://data.epo.org/linked-data/data/publication/EP/4283919/B1/-",
+     "published": "2026-08-12",
+     "source_name": "EPO",
+     "source_type": "патент",
+     "language": "en",
+     "trust_level": 1,
+     "snippet": "",
+     "extra": {
+      "publication": "EP 4283919 B1",
+      "espacenet": "https://worldwide.espacenet.com/patent/search?q=pn%3DEP4283919",
+      "titles": {
+       "en": "USING SECURE MULTI-PARTY COMPUTATION TO IMPROVE CONTENT SELECTION PROCESS INTEGRITY",
+       "fr": "UTILISATION D'UN CALCUL SÉCURISÉ MULTI-PARTIE POUR AMÉLIORER L'INTÉGRITÉ D'UN PROCESSUS DE SÉLECTION DE CONTENU",
+       "de": "VERWENDUNG SICHERER MEHRPARTEIENBERECHNUNG ZUR VERBESSERUNG DER INHALTSAUSWAHLPROZESSINTEGRITÄT"
+      }
+     },
+     "auto_translated": true,
+     "summary_ru": "Европейское патентное ведомство зарегистрировало изобретение по использованию безопасных многосторонних вычислений для повышения целостности процесса отбора контента [2]."
+    }
+   ],
+   "features": {
+    "openalex_known": 1.0,
+    "openalex_total": 6.298949246855942,
+    "openalex_last2": 6.066108090103747,
+    "openalex_recent_share": 0.7918968692449355,
+    "openalex_growth": 2.095816176551626,
+    "openalex_older_share": 0.11233885819521179
+   },
+   "primary_sources": 10,
+   "companies": [
+    "CardinalityKit",
+    "Zident",
+    "Nillion"
+   ],
+   "name_evidence": {
+    "documents": 6,
+    "publishers": 6
+   },
+   "origin": "живой поиск",
+   "knowledge_base": null,
+   "evidence_kinds": 4,
+   "independent_publishers": 7,
+   "evidence_freshness": 0.83,
+   "pool_mentions": 6,
+   "index_trace": 0.79,
+   "event_evidence": 0,
+   "breadth_scale": 1.0,
+   "rank_score": 0.8348,
+   "merged_names": [
+    "privacy preserving computation",
+    "privacy preserving kyc",
+    "privacy preserving ai",
+    "privacy preserving ai governance"
+   ],
+   "merged_reason": "«privacy preserving computation» — ядро одного имени вложено в ядро другого; «privacy preserving kyc» — ядро одного имени вложено в ядро другого; «privacy preserving ai» — ядро одного имени вложено в ядро другого; «privacy preserving ai governance» — ядро одного имени вложено в ядро другого",
+   "report_sources": 0,
+   "card": {
+    "description": "Технология объединяет методы гомоморфного шифрования, дифференциальной приватности и безопасных многосторонних вычислений для обработки данных без их расшифровки [5][8]. Это позволяет проводить аналитику на зашифрованных данных, сохраняя конфиденциальность исходной информации [11].",
+    "advantage": "Решение устраняет риски вторжения в частную жизнь и задержки времени, характерные для традиционных централизованных систем проверки [8]. Оно обеспечивает безопасность транзакций и соответствие регуляторным требованиям при обработке персональных данных [5].",
+    "case": "Исследователи предложили систему PRISM-KYC, использующую гомоморфное шифрование и блокчейн для выборочного извлечения данных при проверке клиентов [8].",
+    "explanation": "Технология находится на стадии пилотирования, а тренд упоминаний растёт быстро [1][2][5]. Динамика подтверждается ростом публикаций на +2.1 и статей в arXiv на +1.7 за последние два года [1][2].",
+    "reports_assessment": "",
+    "card_warnings": []
+   },
+   "rank": 3
+  }
+ ],
+ "also_included": [
+  {
+   "rank": 16,
+   "name_en": "prediction market platform",
+   "name_ru": "Платформа предиктивных рынков",
+   "probability": 0.899,
+   "score": 5,
+   "stage": 3,
+   "stage_ru": "пилот",
+   "trend": 2,
+   "trend_ru": "растёт",
+   "rank_score": 0.6449,
+   "rank_penalty": "подтверждения преимущественно научные",
+   "duplicate_of": null,
+   "primary_sources": 8,
+   "origin": "живой поиск",
+   "knowledge_base": null,
+   "sources": [
+    {
+     "title": "Ban bets on unfinished clinical trials",
+     "url": "https://doi.org/10.1126/science.ael8642",
+     "date": "2026-09-11",
+     "source_type": "публикация",
+     "source_name": "OpenAlex · Science",
+     "language": "en",
+     "trust": 1
+    },
+    {
+     "title": "Prediction market visualizations, betting, and uncertainty: A study of Reddit Posts and Comments",
+     "url": "https://arxiv.org/abs/2608.16814",
+     "date": "2026-08-17",
+     "source_type": "препринт",
+     "source_name": "arXiv",
+     "language": "en",
+     "trust": 1
+    },
+    {
+     "title": "The Ghosts of Polymarket: When Off-Chain Matches Meet On-Chain Reverts",
+     "url": "https://doi.org/10.48550/arxiv.2606.16852",
+     "date": "2026-06-15",
+     "source_type": "публикация",
+     "source_name": "OpenAlex · arXiv (Cornell University)",
+     "language": "en",
+     "trust": 1
+    }
+   ]
+  },
+  {
+   "rank": 17,
+   "name_en": "agentic ai decisioning",
+   "name_ru": "агентное принятие решений на базе ИИ",
+   "probability": 0.993,
+   "score": 5,
+   "stage": 3,
+   "stage_ru": "пилот",
+   "trend": 2,
+   "trend_ru": "растёт",
+   "rank_score": 0.6367,
+   "rank_penalty": "подтверждения преимущественно научные",
+   "duplicate_of": null,
+   "primary_sources": 4,
+   "origin": "живой поиск",
+   "knowledge_base": null,
+   "sources": [
+    {
+     "title": "Explainable Machine Learning for Crop Yield Forecasting within an Agentic AI Decision Support System",
+     "url": "https://doi.org/10.53365/nrfhh.1272",
+     "date": "2026-09-05",
+     "source_type": "публикация",
+     "source_name": "OpenAlex · Natural Resources for Human Health",
+     "language": "en",
+     "trust": 1
+    },
+    {
+     "title": "Enabling Ethical AI: A case study in using Ontological Context for Justified Agentic AI Decisions",
+     "url": "http://arxiv.org/abs/2512.04822",
+     "date": "2025-12-04",
+     "source_type": "препринт",
+     "source_name": "arXiv",
+     "language": "en",
+     "trust": 1
+    },
+    {
+     "title": "EnFi’s $15 Million Fundraise Pushes Agentic AI Into Bank Credit Decisions",
+     "url": "https://www.pymnts.com/news/artificial-intelligence/2026/enfis-15-million-fundraise-pushes-agentic-ai-into-bank-credit-decisions/",
+     "date": "2026-02-04",
+     "source_type": "новость",
+     "source_name": "Венчурная пресса · PYMNTS",
+     "language": "en",
+     "trust": 2
+    }
+   ]
+  },
+  {
+   "rank": 18,
+   "name_en": "confidential computing hosting",
+   "name_ru": "Хостинг конфиденциальных вычислений",
+   "probability": 0.977,
+   "score": 5,
+   "stage": 3,
+   "stage_ru": "пилот",
+   "trend": 2,
+   "trend_ru": "растёт",
+   "rank_score": 0.6347,
+   "rank_penalty": null,
+   "duplicate_of": null,
+   "primary_sources": 5,
+   "origin": "живой поиск",
+   "knowledge_base": null,
+   "sources": [
+    {
+     "title": "REDUCING LATENCY OF HARDWARE TRUSTED EXECUTION ENVIRONMENTS",
+     "url": "http://data.epo.org/linked-data/data/publication/EP/4145267/B1/-",
+     "date": "2026-06-24",
+     "source_type": "патент",
+     "source_name": "EPO",
+     "language": "en",
+     "trust": 1
+    },
+    {
+     "title": "NETWORK OF TRUSTED EXECUTION ENVIRONMENTS",
+     "url": "http://data.epo.org/linked-data/data/publication/EP/4754659/A1/-",
+     "date": "2026-06-10",
+     "source_type": "патент",
+     "source_name": "EPO",
+     "language": "en",
+     "trust": 1
+    },
+    {
+     "title": "SECURE WORKFLOWS THAT ENHANCE DATA SECURITY USING SANDBOXES HOSTED BY TRUSTED EXECUTION ENVIRONMENTS",
+     "url": "http://data.epo.org/linked-data/data/publication/EP/4579561/B1/-",
+     "date": "2026-05-13",
+     "source_type": "патент",
+     "source_name": "EPO",
+     "language": "en",
+     "trust": 1
+    }
+   ]
+  }
+ ],
+ "excluded": [
+  {
+   "name_en": "decentralized credit scoring",
+   "name_ru": "Децентрализованное кредитное скорингование",
+   "probability": 0.185,
+   "exclusion_reason": "модель отнесла к зрелым: главный фактор — рост при большой базе: разогрев зрелой темы (0–1) (0.456)",
+   "score": 5
+  },
+  {
+   "name_en": "homomorphic encryption",
+   "name_ru": "Гомоморфное шифрование",
+   "probability": 0.114,
+   "exclusion_reason": "массовая технология: найдена в 6 источниках, публикаций около 12606, рост за два года +0.5",
+   "score": 5
+  },
+  {
+   "name_en": "decentralized identity",
+   "name_ru": "децентрализованная идентификация",
+   "probability": 0.099,
+   "exclusion_reason": "зрелая технология: статья в Википедии 6 лет, публикаций около 1478",
+   "score": 5
+  },
+  {
+   "name_en": "atomic cross chain swaps",
+   "name_ru": "Атомарные межцепочечные свопы",
+   "probability": 0.065,
+   "exclusion_reason": "единичная научная работа: 4 публикации и ни одного подтверждения вне науки — нет ни новостей, ни кода, ни компаний, ни патентов",
+   "score": 5
+  },
+  {
+   "name_en": "blockchain supply chain finance",
+   "name_ru": "финансирование цепочек поставок на блокчейне",
+   "probability": 0.218,
+   "exclusion_reason": "подтверждается только наукой: 4 разных работы и ни одного подтверждения вне науки — нет ни новостей, ни кода, ни компаний, ни патентов",
+   "score": 5
+  },
+  {
+   "name_en": "post quantum cryptography infrastructure",
+   "name_ru": "Инфраструктура постквантовой криптографии",
+   "probability": 0.95,
+   "exclusion_reason": "название не является устоявшимся термином: устоялось ядро «post quantum cryptography» (7 898 работ), а полная фраза встречается в 607 раз реже — 12",
+   "score": 5
+  }
+ ],
+ "feature_names_ru": {
+  "openalex_total": "объём: научные публикации (OpenAlex) за 8 лет (лог.)",
+  "openalex_last2": "объём: научные публикации (OpenAlex) за последние 2 года (лог.)",
+  "openalex_present": "источник нашёл технологию: научные публикации (OpenAlex)",
+  "openalex_new": "технология моложе 4 лет (10 % объёма ряда): научные публикации (OpenAlex)"
+ }
+}

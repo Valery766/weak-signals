@@ -71,9 +71,10 @@ def api(monkeypatch):
 
 
 def submit(appmod, text: str, ip: str = "203.0.113.5", force: bool = False, top: int = 15,
-           deep: bool = False, use_knowledge_base=None):
+           deep: bool = False, use_knowledge_base=None, hypotheses=None):
     return appmod.query(appmod.QueryRequest(text=text, top=top, force=force, deep=deep,
-                                            use_knowledge_base=use_knowledge_base), FakeRequest(ip))
+                                            use_knowledge_base=use_knowledge_base,
+                                            hypotheses=hypotheses), FakeRequest(ip))
 
 
 def wait_done(appmod, job_id: str, limit: float = 10.0) -> dict:
@@ -161,6 +162,25 @@ def test_запрос_из_интерфейса_получает_готовый_
     # Сверка с реестром — другой ответ: у него свой ключ.
     with_registry = submit(api, "технологии периферийных вычислений (edge)", use_knowledge_base=True)
     assert with_registry["job_id"] != deep["job_id"] and not with_registry["deduplicated"]
+
+
+def test_гипотезы_по_умолчанию_не_меняют_ключ_а_отклонение_от_умолчания_меняет(api, monkeypatch):
+    """Сохранённые прогоны считались в режиме, который был умолчанием на их
+    момент, и ключ без отметки остаётся ключом умолчания: запрос без поля и
+    запрос с полем, равным умолчанию сервиса, получают готовый результат;
+    запрос, отклоняющийся от умолчания (`hypotheses=false` при включённом
+    канале), хранится под своим ключом."""
+    monkeypatch.setenv("WS_HYPOTHESES", "1")
+    ready = submit(api, "перспективные решения в финтехе", deep=True)
+    wait_done(api, ready["job_id"])
+    same = submit(api, "перспективные решения в финтехе", hypotheses=True)
+    assert same["job_id"] == ready["job_id"] and same["deduplicated"]
+    without = submit(api, "перспективные решения в финтехе", hypotheses=False)
+    assert without["job_id"] != ready["job_id"] and not without["deduplicated"]
+    # Выключенный канал на сервисе: явное `false` совпадает с умолчанием — ключ прежний.
+    monkeypatch.setenv("WS_HYPOTHESES", "0")
+    plain = submit(api, "перспективные решения в финтехе", hypotheses=False)
+    assert plain["job_id"] == ready["job_id"] and plain["deduplicated"]
 
 
 def test_force_считает_заново(api):
