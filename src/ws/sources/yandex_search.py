@@ -61,8 +61,13 @@ ENDPOINT = "https://searchapi.api.cloud.yandex.net/v2/web/search"
 
 # Цена одного обращения к Search API v2 (веб-поиск, рублей с НДС).
 PRICE_RUB = 0.49
-# Сколько обращений разрешено на один пользовательский запрос.
-MAX_REQUESTS = int(os.getenv("WS_YANDEX_SEARCH_MAX") or 40)
+# Сколько обращений разрешено на один пользовательский запрос. 40 → 60 с
+# 24.09.2026 (решение капитана): в глубоком режиме потолок ×2 = 120 обращений
+# (58,8 ₽), из них 60 % отложены под шаг подтверждений
+# (`stage2.YANDEX_EVIDENCE_SHARE`) — раньше сбор выбирал весь потолок, и
+# подтверждения по сотне кандидатов шли без единственного источника русских
+# веб-страниц. Цена — около +20 ₽ на глубокий прогон.
+MAX_REQUESTS = int(os.getenv("WS_YANDEX_SEARCH_MAX") or 60)
 # Бюджет открывается заново, если с первого обращения окна прошло столько
 # секунд: сервис держит коннекторы одним экземпляром на весь процесс
 # (`app.runtime`), и без окна источник замолчал бы после первого же запроса
@@ -317,7 +322,14 @@ class YandexSearch:
         # сети не было, — и источник молчал сутки после нескольких вопросов.
         # Глубокий поиск получает потолок прогона побольше (`runctx.depth`).
         run_limit = int(round(self.max_requests * runctx.depth()))
-        if not runctx.take(BUDGET_KEY, 1, run_limit=run_limit, cap=max(MAX_REQUESTS, run_limit),
+        # Резерв прогона (`runctx.reserve`, ставит `stage2.reserve_news_for_evidence`)
+        # — обращения, отложенные под шаг подтверждений: ранние шаги видят потолок
+        # ПРОГОНА меньше на эту величину. Считается от полного потолка, а не от
+        # подбюджета экземпляра: у проверки фраз свой маленький коннектор
+        # (`llm.PROBE_WEB_MAX`), и вычитание резерва из него обнулило бы проверку.
+        full = int(round(MAX_REQUESTS * runctx.depth()))
+        limit = min(run_limit, max(full - runctx.reserved(BUDGET_KEY), 0))
+        if not runctx.take(BUDGET_KEY, 1, run_limit=limit, cap=max(MAX_REQUESTS, run_limit),
                            window_s=BUDGET_WINDOW_S):
             pass
         elif not runctx.day_take(BUDGET_KEY, 1, DAY_MAX):

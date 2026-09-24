@@ -564,8 +564,10 @@ def test_широкий_поиск_ходит_по_фразам_прессы_к�
     assert широкие["news"].queries[-4:] == ["Acme", "Beta", "Gamma", "Delta"]
     assert "токенизированные паи" in широкие["yandex"].queries
     assert "токенизированные фонды" in широкие["news"].queries and "лишняя" not in широкие["news"].queries
-    assert широкие["techcrunch"].queries[:3] == ["tokenized mmf", "tokenized money market", "Acme"], \
-        "дорогим источникам — название и одна фраза"
+    # TechCrunch с 24.09.2026 — название и компании, без синонимов и в широком
+    # режиме тоже (`EVIDENCE_NAME_AND_FIRMS`): его общий шаг задаёт время прогона.
+    assert широкие["techcrunch"].queries == ["tokenized mmf", "Acme", "Beta", "Gamma", "Delta"], \
+        "TechCrunch — название и компании, без синонимов"
     assert широкие["openalex"].queries == ["tokenized mmf"]
 
 

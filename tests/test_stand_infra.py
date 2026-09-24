@@ -938,6 +938,26 @@ def test_пример_окружения_совпадает_с_умолчани�
     assert "POSTGRES_PASSWORD" in пример, "в .env.example нет POSTGRES_PASSWORD"
 
 
+def test_пример_окружения_знает_про_глубокий_режим_по_умолчанию():
+    """Предел задания и умолчание режима — одной выкладкой: пример и код совпадают."""
+    import app as appmod
+    from ws import stage2
+
+    пример, умолчания = _env_example(), _app_defaults()
+    assert int(пример["WS_QUERY_TIMEOUT_S"]) == умолчания["WS_QUERY_TIMEOUT_S"] == appmod.QUERY_TIMEOUT_S
+    текст = read(ROOT / ".env.example")
+    assert "WS_DEEP_DEFAULT=1" in текст, "в примере нет переменной умолчания глубокого режима"
+    assert f"WS_DEEP_PIPELINE_S={int(stage2.DEEP_PIPELINE_S)}" in текст
+    assert f"WS_CARD_BUDGET_S={int(stage2.CARD_BUDGET_S)}" in текст
+    assert f"WS_MAX_CANDIDATES_WIDE={stage2.MAX_CANDIDATES_WIDE}" in текст
+    # Продовый compose — тот же предел, что и умолчание кода.
+    прод = read(ROOT / "deploy" / "docker-compose.prod.yml")
+    таймаут = re.search(r"WS_QUERY_TIMEOUT_S:\s*\$\{WS_QUERY_TIMEOUT_S:-(\d+)\}", прод)
+    assert таймаут and int(таймаут.group(1)) == appmod.QUERY_TIMEOUT_S
+    for doc in ("README.md", "docs/api.md", "docs/stand.md"):
+        assert "WS_DEEP_DEFAULT" in read(ROOT / doc), f"{doc} не знает про умолчание глубокого режима"
+
+
 def test_пример_окружения_не_отменяет_заслон_прогрева():
     """Прогрев не начинается при коротком окне дедупликации — пример это знает."""
     пример = _env_example()

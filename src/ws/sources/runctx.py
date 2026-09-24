@@ -68,7 +68,7 @@ class Run:
     сами источники (у каждого своя цена вызова и свой смысл окна).
     """
 
-    __slots__ = ("name", "started", "_lock", "_spent", "_opened", "_reserved", "depth")
+    __slots__ = ("name", "started", "_lock", "_spent", "_opened", "_reserved", "_granted", "depth")
 
     def __init__(self, name: str = "") -> None:
         self.name = name
@@ -79,6 +79,11 @@ class Run:
         # Какие бюджеты этот прогон уже открывал: по ним видно, что пришёл
         # СЛЕДУЮЩИЙ запрос того же потока (см. `reset`).
         self._opened: set[str] = set()
+        # Сколько этот прогон уже внёс в процессное разрешение по каждому
+        # ключу (`reset` — потолок источника). Нужно `take`: глубокий прогон
+        # объявляет потолок ×2 ПОСЛЕ разбора запроса, то есть после `reset`,
+        # и без доплаты процессный счётчик держал бы его на одинарном потолке.
+        self._granted: dict[str, int] = {}
         # Сколько обращений источника отложено под поздний шаг прогона: ранние
         # шаги (сбор, вторая волна) не вправе выбрать потолок целиком, если
         # позже он ещё понадобится (см. `reserve`).
@@ -266,6 +271,8 @@ def reset(key: str, cap: int, window_s: float | None = None, name: str = "") -> 
     else:
         run._opened.add(key)
     run.clear(key)
+    with run._lock:
+        run._granted[key] = max(int(cap), 0)
     b = _budget(key)
     with _BUDGETS_LOCK:
         _roll(b, window_s)
@@ -318,8 +325,20 @@ def take(key: str, cost: int, run_limit: int, cap: int,
     `run_limit` — потолок этого прогона (у шага может быть свой подбюджет,
     меньше общего). `cap` — общий потолок источника на запрос: из него
     складывается процессное разрешение для потоков без прогона.
+
+    Потолок прогона бывает больше того, что его `reset` внёс в процессное
+    разрешение: глубокий поиск ставит глубину ПОСЛЕ разбора запроса
+    (`stage2.run_query` → `runctx.set_depth`), а сбросы источников идут внутри
+    разбора. Яндекс.Поиск на глубоком прогоне объявляет `cap` = 40 × 2, а
+    внесено было 40 — и процессный счётчик молча держал прогон на одинарном
+    потолке: в финальных прогонах стенда 23.09.2026 каждый глубокий запрос
+    сделал ровно 40 обращений вместо 80 (`расход.израсходовано_в_окне`).
+    Поэтому разница между объявленным потолком и внесённым доплачивается в
+    процессное разрешение здесь — один раз на прогон и ключ. Правило «N
+    запросов за окно тратят не больше суммы своих потолков» сохраняется.
     """
     cost = max(int(cost), 0)
+    cap = max(int(cap), 0)
     run = _CURRENT.get()
     b = _budget(key)
     with _BUDGETS_LOCK:
@@ -330,7 +349,16 @@ def take(key: str, cost: int, run_limit: int, cap: int,
         if not b.granted:
             # Никто не звал `reset` (прогрев кэша, офлайновый скрипт): в окне
             # действует ровно один потолок.
-            b.granted = max(int(cap), 0)
+            b.granted = cap
+            if run is not None:
+                with run._lock:
+                    run._granted[key] = cap
+        elif run is not None:
+            with run._lock:
+                given = run._granted.get(key, 0)
+                if given and cap > given:
+                    b.granted += cap - given
+                    run._granted[key] = cap
         if run is not None and run.spent(key) + cost > max(int(run_limit), 0):
             return False
         if b.spent + cost > b.granted:
