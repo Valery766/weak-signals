@@ -2381,6 +2381,18 @@ infrastructure, market, industry, innovation, trends, management, tools);
 Верни ТОЛЬКО JSON-массив:
 [{{"name_en": "...", "name_ru": "русское название", "docs": [номера],
   "aliases": ["...", "..."], "companies": ["..."]}}, ...]"""
+    # Редакция v1.5 («механизм отдельной строкой рядом с классом», «все
+    # технологии документа», поле `term_in_doc`) хранится и сравнивается в
+    # `tools/overlap/extract_ab.py`. A/B 24.09.2026 на слепке пула Edge (869
+    # документов, та же модель): имён +20 %, время +15 %, сигналов датасета
+    # найдено столько же, но зонтичных имён 52 против 39 (19 % против 17 %) —
+    # по критерию плана не внедрена. Поле `term_in_doc`, если модель его
+    # вернула, постобработка ниже понимает — редакцию можно включить одним
+    # текстом промпта.
+
+    # Точная фраза из документа (`term_in_doc`) годится в синонимы, если это
+    # фраза, а не абзац: модель иногда кладёт туда заголовок целиком.
+    TERM_IN_DOC_MAX_WORDS = 8
 
     def extract_technologies(self, topic: str, docs: list[dict], batch: int = 20,
                              workers: int = EXTRACT_WORKERS) -> list[dict]:
@@ -2463,6 +2475,7 @@ infrastructure, market, industry, innovation, trends, management, tools);
         if lost:
             log.warning("извлечение технологий: не разобрано %d документов из %d",
                         len(set(lost)), len(docs))
+        terms: dict[str, str] = {}   # имя → точная фраза из документа (`term_in_doc`)
         for arr in results:
             for item in arr if isinstance(arr, list) else []:
                 if not isinstance(item, dict) or not item.get("name_en"):
@@ -2485,6 +2498,21 @@ infrastructure, market, industry, innovation, trends, management, tools);
                     # 'o']) и уходила в поиск синонимов как три отдельные фразы.
                     vals = [str(v).strip() for v in as_list(item.get(fld)) if str(v).strip()]
                     cur[fld] = list(dict.fromkeys(cur[fld] + vals))[:4]
+                # Точная фраза из документа запоминается один раз на имя: первый
+                # пакет, где имя встретилось, ближе к документам, чем повтор.
+                term = re.sub(r"\s+", " ", str(item.get("term_in_doc") or "")).strip()
+                if (term and key not in terms
+                        and len(term.split()) <= self.TERM_IN_DOC_MAX_WORDS
+                        and re.sub(r"[\s\-–_/]+", " ", term.lower()).strip() != key):
+                    terms[key] = term
+        # `term_in_doc` идёт ПЕРВЫМ синонимом: по синонимам ищутся подтверждения
+        # (`evidence_for`), а фраза, которой технологию назвал сам документ, —
+        # самая надёжная из них, и за потолок в четыре синонима она вылетать
+        # не должна. Фраза, равная имени, синонимом не считается.
+        for key, cur in found.items():
+            term = terms.get(key)
+            if term:
+                cur["aliases"] = ([term] + [a for a in cur["aliases"] if a.lower() != term.lower()])[:4]
         return list(found.values())
 
     # --- 3. русская карточка ------------------------------------------------
