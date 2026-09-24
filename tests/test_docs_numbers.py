@@ -190,3 +190,26 @@ def test_абляция_контекста_совпадает_с_отчётом(
         body = text(path)
         for фрагмент in ожидаем:
             assert фрагмент in body, f"{path.name}: нет «{фрагмент}»"
+
+
+def test_база_всё_сигнал_в_отчёте_о_метриках(m1):
+    """Строка-база «всё сигнал» в отчёте о метриках считается из состава разметки.
+
+    Тривиальный ответ «всё сигнал» на 100 положительных и 156 отрицательных даёт
+    accuracy = precision = 100/256, recall 1,0 и F1 2p/(1+p); читатель должен
+    видеть эту точку отсчёта рядом с честными 0,819/0,800 — и числа в строке
+    обязаны сходиться с разметкой в репозитории, а не быть вписанными от руки.
+    """
+    rows = [json.loads(line) for line in
+            (ROOT / "data" / "features" / "stage1.jsonl").read_text().splitlines() if line.strip()]
+    pos = sum(1 for r in rows if r["label"] == 1)
+    neg = sum(1 for r in rows if r["label"] == 0)
+    assert (pos, neg) == (100, 156) and pos + neg == m1["n"]
+    p = pos / (pos + neg)
+    f1 = 2 * p / (1 + p)
+    line = next(ln for ln in text(DOCS / "metrics-report.md").splitlines() if "«всё сигнал»" in ln and ln.startswith("|"))
+    assert f"{pos} положительных и {neg} отрицательных" in line
+    cells = [c.strip() for c in line.strip("|").split("|")]
+    assert cells[1:] == [ru(round(p, 3), 3), ru(round(p, 3), 3), "1,000", ru(round(f1, 3), 3), "0,500"]
+    # Та же база названа и в тексте под таблицей, тем же числом.
+    assert f"F1 {ru(round(f1, 3), 3)}" in text(DOCS / "metrics-report.md")
