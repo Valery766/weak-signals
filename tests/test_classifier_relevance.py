@@ -191,3 +191,91 @@ def test_an_empty_name_does_not_break_the_rule():
     voc = topic_vocabulary(AREA, TERMS)
     assert offtopic_overruled("", AREA, voc, set()) == ""
     assert offtopic_overruled("of the", AREA, voc, set()) == ""
+
+
+# --- правило сомнения, широкий список и фраза запроса ------------------------
+
+from ws.classifier import (DOUBT_DROP, DOUBT_KEEP, METHOD, PROMPT_TERMS, VOCAB_TERMS,
+                           method_overruled)
+
+# Широкий список длиннее потолка промпта: последняя фраза до модели не доходит.
+WIDE = [f"wide phrase number {i}" for i in range(PROMPT_TERMS)] + ["orbital data center"]
+
+
+def test_prompt_shows_narrow_terms_first_then_wide_up_to_the_cap(tmp_path):
+    """Модель видит узкий список, за ним широкий (стартовые фразы по механизмам),
+    всего не больше PROMPT_TERMS; правило сомнения по умолчанию — строгое."""
+    clf = Classifier(api_key="", folder="")
+    system = clf._system(AREA, TOPIC_RU, TERMS, WIDE)
+    shown = [line[4:] for line in system.splitlines() if line.startswith("  - ")]
+    assert shown[:len(TERMS)] == TERMS
+    assert len(shown) == PROMPT_TERMS and "orbital data center" not in shown, "потолок списка"
+    assert shown[len(TERMS)] == WIDE[0]
+    assert DOUBT_DROP in system and DOUBT_KEEP not in system
+    assert PROMPT_TERMS >= 3 * VOCAB_TERMS, "широкий список показывается модели"
+
+
+def test_supported_names_get_the_soft_doubt_rule_and_their_own_cache_keys(tmp_path):
+    """Имена, которые пул пишет в нескольких документах, идут отдельным пакетом
+    с мягким правилом сомнения; у двух редакций промпта разные отпечатки в кэше."""
+    clf = Classifier(api_key="", folder="", model="yandexgpt-5.1")
+    strict = clf._system(AREA, TOPIC_RU, TERMS, WIDE, doubt_keep=False)
+    soft = clf._system(AREA, TOPIC_RU, TERMS, WIDE, doubt_keep=True)
+    assert DOUBT_KEEP in soft and DOUBT_DROP not in soft
+    assert strict.replace(DOUBT_DROP, "") == soft.replace(DOUBT_KEEP, ""), "разница только в правиле"
+    mid = model_id("yandexgpt-5.1").lower()
+    keys = {}
+    for system, name, verdict in ((strict, "memecoin launchpad", OFFTOPIC),
+                                  (soft, "agentic payments hub", TECH)):
+        stamp = hashlib.sha1(system.encode("utf-8")).hexdigest()[:8]
+        keys[f"{AREA}|{stamp}|{mid}|{name}"] = verdict
+    path = tmp_path / "classify_cache.json"
+    path.write_text(json.dumps(keys, ensure_ascii=False))
+    got = clf.classify(AREA, ["memecoin launchpad", "agentic payments hub"], path, topic_ru=TOPIC_RU,
+                       search_terms=TERMS, wide_terms=WIDE, supported={"agentic payments hub"})
+    assert got == {"memecoin launchpad": OFFTOPIC, "agentic payments hub": TECH}
+    # Тот же вердикт под строгим отпечатком для поддержанного имени не читается:
+    # без ключа API модель не спрашивается, и вердикта нет.
+    got = clf.classify(AREA, ["agentic payments hub"], path, topic_ru=TOPIC_RU,
+                       search_terms=TERMS, wide_terms=WIDE, supported=set())
+    assert got == {"agentic payments hub": ""}
+
+
+def test_one_word_vocabulary_is_the_narrow_list_not_the_wide_one(tmp_path):
+    """По одному слову широкого списка вердикт не снимается: иначе фильтр
+    направления ослаблялся бы дважды (широкий список сверяется по двум словам
+    в `ws.stage2.shares_query_phrase`)."""
+    voc = topic_vocabulary(AREA, TERMS + WIDE)
+    assert "orbit" not in voc and "orbital" not in voc
+    clf = Classifier(api_key="", folder="", model="yandexgpt-5.1")
+    system = clf._system(AREA, TOPIC_RU, TERMS, WIDE)
+    stamp = hashlib.sha1(system.encode("utf-8")).hexdigest()[:8]
+    mid = model_id("yandexgpt-5.1").lower()
+    path = tmp_path / "classify_cache.json"
+    path.write_text(json.dumps({f"{AREA}|{stamp}|{mid}|orbital launch insurance": OFFTOPIC}))
+    got = clf.classify(AREA, ["orbital launch insurance"], path, topic_ru=TOPIC_RU,
+                       search_terms=TERMS, wide_terms=WIDE)
+    assert got["orbital launch insurance"] == OFFTOPIC and clf.overruled == 0
+
+
+@pytest.mark.parametrize("name, terms, overruled", [
+    ("teleoperation data collection", ["teleoperation data collection"], True),   # фраза запроса
+    ("VR teleoperation data-collection", ["teleoperation data collection"], True),  # уточнение фразы
+    ("physical ai data collection", ["teleoperation data collection"], False),    # общее слово — не фраза
+    ("robotics data collection", ["robotics"], False),                            # одно слово не считается
+    ("cohort study", ["teleoperation data collection"], False),
+    ("cohort study", [], False),
+])
+def test_method_overruled_matches_the_query_phrase_inside_the_name(name, terms, overruled):
+    assert method_overruled(name, terms) is overruled
+
+
+def test_method_verdict_is_removed_for_query_phrases(tmp_path):
+    """Сигнал pos-014: «vr teleoperation data collection» — уточнение фразы узкого
+    списка, вердикт «метод исследования» на ней не стоит; на чужом методе стоит."""
+    terms = [AREA, "teleoperation data collection"]
+    clf, got, _ = run(tmp_path, {"vr teleoperation data collection": METHOD,
+                                 "quasi-experimental design": METHOD}, terms=terms)
+    assert got["vr teleoperation data collection"] == TECH
+    assert got["quasi-experimental design"] == METHOD
+    assert clf.method_overruled == 1 and clf.overruled == 0

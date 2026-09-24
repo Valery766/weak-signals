@@ -441,6 +441,21 @@ NAME_DOC_PUB = 2               # независимых издателей ср�
 NAME_IDX_MIN = 2               # упоминаний точной фразы в индексе источника
 NAME_IDX_STRONG = 5            # «сильный» индексный след
 NAME_IDX_STRONG_SRC = 2        # в скольких индексах одновременно
+# Пересчёт правила A по подтверждениям. Правило считает `doc_n` по пулу
+# сбора, а пул о нише пишет одним документом; прямой поиск подтверждений
+# приносит ещё несколько. Если среди пула И найденных документов точную
+# фразу имени пишут два независимых издателя — имя устоялось, и «заголовок
+# публикации» ему не вердикт. Пересчитываем только уверенным кандидатам:
+# у имени с низкой вероятностью и одним документом других доводов нет.
+# Требование двух документов от двух издателей сохраняется дословно
+# (`NAME_DOC_N`, `NAME_DOC_PUB`): смягчения 20–21.09.2026 без второго
+# документа роняли попадание в ТОП с 26 до 23 из 100.
+NAME_RECHECK_PROB = 0.9
+# Классификатор «сомневаешься — не по направлению» переворачивается для
+# имён, которые пул пишет точной фразой не меньше чем в стольких документах:
+# имя, повторённое несколькими документами, собранными по направлению, —
+# скорее его язык, чем чужая отрасль. Одиночным правило сомнения остаётся.
+CLASSIFY_SUPPORT_DOCS = 2
 NAME_HEADLINE_REJECT = 2       # штраф признаков заголовка, с которого имя подозрительно
 NAME_SOLO_RANK = 0.75          # множитель ранга для имени из шапки одного документа
 # Индексы с фразовыми рядами: {источник}_total — логарифм числа документов
@@ -1041,6 +1056,25 @@ GENERIC_WORDS = {
     "high", "performance", "power", "development", "toolkit", "suite", "capabilities",
     "capability", "products", "product", "general", "purpose", "large", "scale",
 }
+# Слова, которые не называют направление, даже когда стоят в его собственном
+# теге. Подмножество `GENERIC_WORDS`: «security», «infrastructure»,
+# «industrial», «cloud», «data» в имени кандидата — обёртка, а в теге
+# направления «AI security» / «AI infrastructure» / «industrial AI» — его суть.
+# Аудит финальных прогонов 23.09.2026: у трёх тем из шести тег состоит из
+# одних слов `GENERIC_WORDS`, `belongs_to_topic` молчал на всю тему, и
+# классификатор снимал «mcp security» по запросу о защите ИИ и «embedded
+# nuclear power for data centers» по запросу об инфраструктуре ИИ (15, 96 и
+# 31 вердикт «не по направлению» без проверки). Список нарочно короткий:
+# только то, что обёртка в ЛЮБОМ положении, — иначе для темы «AI security»
+# словом направления стал бы «ai», и вердикт снимался бы у всех подряд.
+TOPIC_WRAPPERS = {
+    "ai", "ml", "artificial", "intelligence", "machine", "learning", "deep", "neural",
+    "technology", "technologies", "tech", "innovation", "innovations", "solution",
+    "solutions", "powered", "driven", "native", "enabled", "based", "augmented", "assisted",
+    "new", "next", "generation", "modern", "advanced", "smart", "intelligent", "generative",
+    "digital", "emerging", "novel", "general", "purpose", "large", "scale", "trend", "trends",
+    "perspective", "perspectives", "promising", "future",
+}
 
 
 def is_generic_name(name: str, area_words: set[str]) -> bool:
@@ -1331,7 +1365,9 @@ def _core_words(name: str, area_words: set[str]) -> tuple[str, ...]:
     """Смысловое ядро имени: значимые слова без обёрток и слов направления,
     в единственном числе. «ai powered agents in finance» и «ai agents in
     finance» → ('agent', 'finance'); «agentic payments» и «ai agentic
-    payments» → ('agentic', 'payment')."""
+    payments» → ('agentic', 'payment'). Слова одного класса решений
+    (`CORE_SYNONYMS`) сводятся к одной основе: «agent memory poisoning
+    defense» и «agent memory poisoning detection» → одно ядро."""
     # Аббревиатура в скобках — синоним, а не часть смысла: «know your agent (kya)»
     # и «know your agent» — одно и то же.
     plain = re.sub(r"\([^)]*\)", " ", name.lower())
@@ -1344,7 +1380,7 @@ def _core_words(name: str, area_words: set[str]) -> tuple[str, ...]:
         s = _stem(w)
         if s in area:
             continue
-        core.append(s)
+        core.append(CORE_SYNONYMS.get(s, s))
     return tuple(sorted(set(core)))
 
 
@@ -1369,6 +1405,17 @@ def _stem(w: str) -> str:
     if len(w) > 4 and w.endswith("s") and not w.endswith("ss"):
         return w[:-1]
     return w
+
+
+# Основы слов одного класса решений — для ядра имени они одно слово.
+# «defense/defence/detection/mitigation/protection» описывают один и тот же
+# ответ на одну и ту же угрозу: аудит финального прогона по защите ИИ
+# 23.09.2026 — «agent memory poisoning defense» и «agent memory poisoning
+# detection» (сигнал методологов pos-076) вышли из извлечения порознь, по
+# одному документу у каждого, и правило A сняло обоих; одним кандидатом
+# они держат два документа. Ключи — основы `_stem` всех словоформ
+# («defenses» → «defen», «detect» → «detect», «protecting» → «prote»).
+CORE_SYNONYMS = {s: "defen" for s in ("defen", "defend", "detec", "detect", "mitig", "prote", "protec")}
 
 
 def merge_similar(cands: list[dict], area_words: set[str]) -> list[dict]:
@@ -1662,18 +1709,23 @@ def pool_index(docs: list[SourceDoc]) -> list[tuple[str, list[str], list[str], s
 
 
 def name_evidence(name: str, docs: list[SourceDoc] | None = None,
-                  index: list[tuple[str, list[str], list[str], str]] | None = None) -> dict:
+                  index: list[tuple[str, list[str], list[str], str]] | None = None,
+                  also: list[str] | None = None) -> dict:
     """Сколько документов пула содержат ТОЧНУЮ фразу имени.
 
     Считается по всему собранному пулу, а не по восьми подтверждениям
     кандидата: вопрос «устоявшееся ли это имя» решается всей выборкой.
     Дубликаты снимаются по нормализованному заголовку, как в `unique_works`.
+    `also` — другие имена той же позиции (склеенные двойники): документ
+    с любой из фраз считается один раз. Признак «в начале шапки» (`solo_head`)
+    считается только по основному имени.
     """
     idx = index if index is not None else pool_index(docs or [])
     phrase = phrase_tokens(_strip_parens(name))
     out = {"doc_n": 0, "doc_pub": 0, "solo_head": False, "pool": len(idx)}
     if not phrase:
         return out
+    others = [p for p in (phrase_tokens(_strip_parens(str(a))) for a in (also or [])) if p and p != phrase]
     seen: set[str] = set()
     pubs: set[str] = set()
     head_only = True
@@ -1686,7 +1738,8 @@ def name_evidence(name: str, docs: list[SourceDoc] | None = None,
         # «agentic payments». Числа `doc_n`/`doc_pub` кормят ранг (`pool_trace`),
         # приоритет кандидата, оба правила проверки названия и исключение из
         # правил `select_top` — завышение здесь тихо двигает и отбор, и порядок.
-        if not (_contains_phrase(title, phrase) or _contains_phrase(snippet, phrase)):
+        if not (_contains_phrase(title, phrase) or _contains_phrase(snippet, phrase)
+                or any(_contains_phrase(title, p) or _contains_phrase(snippet, p) for p in others)):
             continue
         seen.add(key)
         pubs.add(pub)
@@ -1701,12 +1754,49 @@ def name_evidence(name: str, docs: list[SourceDoc] | None = None,
 
 
 
+def name_evidence_with_docs(name: str, stats: dict,
+                            index: list[tuple[str, list[str], list[str], str]],
+                            extra_docs: list, merged: list[str] | None = None) -> dict:
+    """След имени по пулу И найденным подтверждениям — если он полный.
+
+    Пул сбора о нише пишет одним документом (`doc_n` ≤ 1), и правило A
+    снимает кандидата как заголовок публикации. Прямой поиск подтверждений
+    приносит ещё несколько документов, и если среди пула и найденных точную
+    фразу имени пишут не меньше `NAME_DOC_N` документов от `NAME_DOC_PUB`
+    независимых издателей — имя устоялось. Возвращает новую статистику
+    только в этом случае; иначе — ту же `stats`, что получила (по тождеству
+    видно, что пересчёт не засчитан). Дубликаты пула и подтверждений снимаются
+    по заголовку, как и внутри `name_evidence`.
+
+    `merged` — имена, склеенные с этим до расчёта признаков (`merge_similar`:
+    «agent memory poisoning detection» при «agent memory poisoning defense»).
+    Документ с точной фразой склеенного имени — документ об этой же позиции
+    (в выдаче она и показана как «те же названия»), поэтому здесь он
+    считается. Требование двух издателей от этого не слабеет: две
+    статьи arXiv — один издатель.
+    """
+    if not extra_docs:
+        return stats
+    phrases = [name] + [str(m) for m in (merged or []) if str(m).strip()]
+    full = name_evidence(name, index=list(index) + pool_index(list(extra_docs)), also=phrases[1:])
+    if full["doc_n"] >= NAME_DOC_N and full["doc_pub"] >= NAME_DOC_PUB:
+        full["with_evidence"] = True
+        return full
+    return stats
+
+
 def shares_query_phrase(name: str, phrases: list[str]) -> bool:
-    """Имя делит не меньше двух содержательных слов с одной из узких фраз
-    запроса — значит, оно из того же направления, и вердикт классификатора
-    «не по направлению» ошибочен. Аудит 23.09.2026: в запросе про периферийные
+    """Имя делит не меньше двух содержательных слов с одной из фраз запроса —
+    значит, оно из того же направления, и вердикт классификатора «не по
+    направлению» ошибочен. Аудит 23.09.2026: в запросе про периферийные
     вычисления так снимались профильные технологии, включая синонимы позиций
-    ТОП. Двух слов требуем нарочно: по одному совпадают и соседи по отрасли."""
+    ТОП. Двух слов требуем нарочно: по одному совпадают и соседи по отрасли.
+
+    Фразы — узкий список вместе с широким (`terms_wide`, в нём стартовые
+    фразы направления по механизмам, `ws.llm.SEED_TERMS_WIDE`): по одним
+    узким «orbital data centers» и «speculative decoding» в своих темах
+    оставались чужими, хотя стояли в списке, по которому шёл сбор. Правило
+    двух слов при этом прежнее — расширяется список, а не условие."""
     own = {w for w in re.findall(r"[a-z0-9]+", name.lower()) if len(w) > 2 and w not in MERGE_DROP}
     if len(own) < 2:
         return False
@@ -1716,7 +1806,31 @@ def shares_query_phrase(name: str, phrases: list[str]) -> bool:
             return True
     return False
 
-def belongs_to_topic(name: str, topic_words: set[str]) -> bool:
+def topic_stems(topic_words: set[str], area: str = "") -> set[str]:
+    """Основы слов направления, по которым имя признаётся «своим».
+
+    Обычно — слова тега без обёрток: «edge computing» → «edge», «robotics
+    innovations» → «robot». Если тег состоит из одних обёрток («AI security»,
+    «AI infrastructure», «industrial AI»), без этой ветки проверка молчала бы
+    на всю тему, и в трёх темах из шести финальных прогонов 23.09.2026 так и
+    было. Тогда обёртками считаем только `TOPIC_WRAPPERS` — то, что не
+    называет направление ни в каком положении, — и остаётся «security»,
+    «infrastructure», «industrial». Если пусто и так («artificial intelligence
+    technologies»), берём слова тега области (`area`) по тому же правилу.
+    Слова самого узкого списка (`terms_en`) сюда не входят намеренно: по ним
+    работает `shares_query_phrase`, и она требует двух общих слов.
+    """
+    stems = {_stem(w) for w in topic_words if w not in GENERIC_WORDS and len(w) > 2}
+    if stems:
+        return stems
+    stems = {_stem(w) for w in topic_words if w not in TOPIC_WRAPPERS and len(w) > 2}
+    if stems:
+        return stems
+    return {_stem(w) for w in re.findall(r"[a-z0-9]+", (area or "").lower())
+            if w not in TOPIC_WRAPPERS and len(w) > 2}
+
+
+def belongs_to_topic(name: str, topic_words: set[str], area: str = "") -> bool:
     """Имя содержит слово самого направления, поэтому «не по направлению» — ошибка.
 
     Классификатор отправлял «humanoid robots» в «не относится к запрошенному
@@ -1724,9 +1838,10 @@ def belongs_to_topic(name: str, topic_words: set[str]) -> bool:
     платформы приведены примером чужой отрасли для промышленного ИИ. Жюри
     видит робота, исключённого из робототехники, и перестаёт верить всему
     блоку исключений. Слова-обёртки («technologies», «solutions») в расчёт
-    не идут — иначе вердикт снимался бы у всех подряд.
+    не идут — иначе вердикт снимался бы у всех подряд; какие слова остаются
+    у тега из одних обёрток — решает `topic_stems`.
     """
-    stems = {_stem(w) for w in topic_words if w not in GENERIC_WORDS and len(w) > 2}
+    stems = topic_stems(topic_words, area)
     if not stems:
         return False
     words = {_stem(w) for w in re.findall(r"[a-z0-9][a-z0-9]+", name.lower().replace("-", " "))}
@@ -5151,11 +5266,32 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
     # почти не срабатывает и в «индустриальный ИИ» попадают боевые дроны.
     clf = Classifier(model=llm.model)
     kb_offtopic: set[str] = set()
+    # Пул разбирается на токены ЗДЕСЬ, до классификатора, а не при отборе
+    # кандидатов ниже: след имени в пуле нужен уже ему. Имя, которое пул
+    # пишет точной фразой не меньше чем в `CLASSIFY_SUPPORT_DOCS` документах,
+    # классифицируется с перевёрнутым правилом сомнения («сомневаешься —
+    # технология»): несколько документов, собранных по направлению, — довод
+    # за то, что имя написано его языком. Одиночные имена — с прежним.
+    # Разбор бесплатный (ни одного обращения к сети) и переиспользуется
+    # приоритетом кандидатов и проверкой названия.
+    index = pool_index(docs)
+    pool_stats = {c["name_en"]: name_evidence(c["name_en"], index=index) for c in cands}
+    supported = {n for n, st in pool_stats.items() if st.get("doc_n", 0) >= CLASSIFY_SUPPORT_DOCS}
+    # Широкий список фраз (с `SEED_TERMS_WIDE`) показывается модели после
+    # узкого: без него в промпте нет фраз-механизмов (SMR, orbital, MCP,
+    # speculative decoding), и модель считала их чужой отраслью. Правило
+    # относимости по одному слову (`offtopic_overruled`) при этом остаётся на
+    # узком списке — иначе фильтр направления ослаблялся бы дважды, а по
+    # широкому списку сюда же вернулись бы «orbital data centers» вместе с
+    # десятками чужаков (в прогоне по инфраструктуре их 96).
+    terms_all = list(dict.fromkeys(terms + [str(t).strip() for t in (q.get("terms_wide") or [])
+                                            if str(t).strip()]))
     if clf.available and (cands or kb_fresh):
         cats = clf.classify(q.get("topic_en") or text,
                             [c["name_en"] for c in cands + kb_fresh],
                             DATA / "classify_cache.json",
-                            topic_ru=q.get("topic_ru") or text, search_terms=terms)
+                            topic_ru=q.get("topic_ru") or text, search_terms=terms,
+                            wide_terms=terms_all[len(terms):], supported=supported)
         # Сигналы базы знаний технологиями уже признаны — методологами. От
         # классификатора для них нужен один ответ: относится ли сигнал к
         # запросу, если запрос УЖЕ темы датасета. Судим по доле: у широкого
@@ -5190,9 +5326,12 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
                     kept.append(c)
                 continue
             # Вердикт «не по направлению» снимаем, если в имени стоит слово
-            # самого направления: «humanoid robots» в запросе о робототехнике.
-            if cat == OFFTOPIC and (belongs_to_topic(c["name_en"], topic_words)
-                                    or shares_query_phrase(c["name_en"], terms)):
+            # самого направления («humanoid robots» в запросе о робототехнике;
+            # у тега из одних обёрток слово направления выбирает `topic_stems`)
+            # либо два содержательных слова одной из фраз запроса — узкого
+            # списка или широкого вместе со стартовыми фразами направления.
+            if cat == OFFTOPIC and (belongs_to_topic(c["name_en"], topic_words, q.get("area") or "")
+                                    or shares_query_phrase(c["name_en"], terms_all)):
                 cat = TECH
             if cat == OFFTOPIC:
                 reason = "не относится к запрошенному направлению"
@@ -5226,8 +5365,8 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
     # ДО среза, и он не стоит ни одного обращения к сети.
     # При равном приоритете — по алфавиту: сортировка обязана быть
     # воспроизводимой, иначе на границе потолка состав ТОП «плавает».
-    index = pool_index(docs)
-    pool_stats = {c["name_en"]: name_evidence(c["name_en"], index=index) for c in cands}
+    # Индекс пула и след имён (`index`, `pool_stats`) посчитаны выше, перед
+    # классификатором, — для всех кандидатов, включая снятых им.
     priority = {c["name_en"]: candidate_priority(c, docs, pool_stats, area_words_early)
                 for c in cands}
     # Обязательные кандидаты: те, о ком в пуле уже известно главное —
@@ -5445,6 +5584,16 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
         # микрофлюидным чипом, ENISA под катодом NMC). Не считаем и не показываем.
         ed = [d for d in ed if not (d.source_type == REPORT and not report_confirms(name, d))]
         stats_name = name_stats.get(name, {})
+        # Правило A считает след имени по пулу сбора; у имени с одним
+        # документом в пуле и уверенной моделью след досчитываем по найденным
+        # подтверждениям. Засчитывается только полный ответ — два документа
+        # двух независимых издателей с точной фразой имени; иначе статистика
+        # остаётся прежней и правило A работает как работало.
+        if (ed and stats_name.get("doc_n", 0) <= 1
+                and pred.probability >= NAME_RECHECK_PROB and not c.get("knowledge_base")):
+            recount = name_evidence_with_docs(name, stats_name, index, ed, c.get("merged_from"))
+            if recount is not stats_name:
+                stats_name = name_stats[name] = recount
         kb_pass = c.get("knowledge_base")
         reason = exclusion_reason(name, pred, feats, ed, name_stats=stats_name, today=today,
                                   core_stats=core_stats.get(name),
@@ -5482,7 +5631,10 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
             # о раунде засчитывается первичным подтверждением.
             "companies": list(c.get("companies") or []),
             "name_evidence": {"documents": stats_name.get("doc_n", 0),
-                              "publishers": stats_name.get("doc_pub", 0)},
+                              "publishers": stats_name.get("doc_pub", 0),
+                              # След досчитан по найденным подтверждениям
+                              # (`name_evidence_with_docs`), а не по одному пулу.
+                              **({"with_evidence": True} if stats_name.get("with_evidence") else {})},
             # Откуда позиция: живой поиск, база знаний методологов или оба пути.
             "origin": origin,
             "knowledge_base": dict(kb_pass) if kb_pass else None,
@@ -5755,6 +5907,10 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
         # Сколько вердиктов «не по направлению» сняло правило относимости:
         # правило спорит с моделью, и по этому числу видно, как часто.
         "offtopic_overruled": clf.overruled,
+        # Сколько вердиктов «метод исследования» снято у имён, совпавших с
+        # фразами узкого списка запроса: фраза, по которой шёл сбор, —
+        # технология по определению запроса, а не дизайн исследования.
+        "method_overruled": clf.method_overruled,
         # Сведено канонизацией финального списка: аббревиатуры, синонимичные
         # хвосты и вложенные ядра, которых не видят обе склейки выше.
         "canonized": canonized,

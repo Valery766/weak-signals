@@ -1012,3 +1012,128 @@ def test_mass_product_by_news_confirmations(doc, prediction):
     assert reason and reason.startswith("массовый продукт") and "изданиях" in reason
     feats["wiki_age"] = 2.0          # молодая статья — рынок ещё не сформирован
     assert not (stage2.exclusion_reason("lfp cathode", prediction(0.9), feats, docs) or "").startswith("массовый")
+
+
+# --------------------------------------------------------------------------
+# 12. Тег направления из одних обёрток, синонимы ядра, след имени по подтверждениям
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("topic, area, stems", [
+    ({"edge", "computing"}, "Edge", {"edge"}),                    # обычный тег: обёртка снята
+    ({"robotics", "innovations"}, "Роботы", {"robot"}),
+    # Тег из одних слов GENERIC_WORDS: остаётся то, что называет направление.
+    ({"ai", "security"}, "Защита ИИ", {"secur"}),
+    ({"ai", "infrastructure"}, "Инфраструктура ИИ", {"infra"}),
+    ({"industrial", "ai"}, "Индустриальный ИИ", {"indus"}),
+    # Одни обёртки и в теге, и в области: слов направления нет — проверка молчит.
+    ({"artificial", "intelligence", "technologies"}, "другое", set()),
+    # Пустой тег — слова области по тому же правилу.
+    (set(), "Edge", {"edge"}),
+])
+def test_topic_stems_keeps_direction_word_of_wrapper_only_tag(topic, area, stems):
+    """«AI security» — направление «security», а не «AI»: в трёх темах из шести
+    тег состоит из одних обёрток, и без этой ветки проверка молчала на всю тему."""
+    assert stage2.topic_stems(topic, area) == stems
+
+
+@pytest.mark.parametrize("name, topic, area, belongs", [
+    ("mcp security", {"ai", "security"}, "Защита ИИ", True),          # сигнал pos-004, снятый как чужой
+    ("neural network accelerator security", {"ai", "security"}, "Защита ИИ", True),
+    ("ai driven penetration testing", {"ai", "security"}, "Защита ИИ", False),  # слова «security» нет
+    ("ai powered drones", {"ai", "security"}, "Защита ИИ", False),   # «ai» словом направления не стал
+    ("eudi wallet infrastructure", {"ai", "infrastructure"}, "Инфраструктура ИИ", True),
+    ("industrial private 5g", {"industrial", "ai"}, "Индустриальный ИИ", True),
+    ("humanoid robots", {"robotics", "innovations"}, "Роботы", True),   # прежнее поведение
+    ("quantum proofing", {"fintech", "innovations"}, "Финтех", False),
+])
+def test_belongs_to_topic_with_wrapper_only_tag(name, topic, area, belongs):
+    assert stage2.belongs_to_topic(name, topic, area) is belongs
+
+
+def test_shares_query_phrase_counts_wide_seed_phrases():
+    """Фразы широкого списка (стартовые фразы направления по механизмам) — тоже
+    фразы запроса: «orbital data centers» по «orbital data center» — своё."""
+    wide = ["edge computing", "edge AI chip", "orbital data center", "speculative decoding on device"]
+    assert stage2.shares_query_phrase("orbital data centers", wide)
+    assert stage2.shares_query_phrase("wireless informed speculative decoding", wide)
+    assert not stage2.shares_query_phrase("protein folding", wide)
+
+
+def test_core_words_treats_defense_detection_protection_as_one_word():
+    """«defense/defence/detection/mitigation/protection» — один класс решений:
+    ядро имени у них одно, и `merge_similar` склеит такие имена."""
+    core = stage2._core_words("agent memory poisoning defense", set())
+    for word in ("defence", "detection", "mitigation", "protection", "defenses", "protecting"):
+        assert stage2._core_words(f"agent memory poisoning {word}", set()) == core, word
+    # Односложное ядро от этого не появляется: «fraud» и «fraud detection» — разные ядра.
+    assert stage2._core_words("fraud", set()) != stage2._core_words("fraud detection", set())
+
+
+def test_merge_similar_glues_defense_and_detection_twins():
+    """Сигнал pos-076: «…defense» и «…detection» из одного пула шли порознь,
+    по одному документу каждый, и правило A снимало обоих."""
+    cands = [
+        {"name_en": "agent memory poisoning defense", "docs": [0]},
+        {"name_en": "agent memory poisoning detection", "docs": [1]},
+        {"name_en": "prompt injection detection", "docs": [2]},
+    ]
+    merged = stage2.merge_similar(cands, set())
+    assert [c["name_en"] for c in merged] == ["agent memory poisoning defense", "prompt injection detection"]
+    assert merged[0]["docs"] == [0, 1]
+    assert merged[0]["merged_from"] == ["agent memory poisoning detection"]
+
+
+def _pool(doc, name: str) -> list:
+    """Пул из трёхсот документов, в котором имя стоит один раз."""
+    pool = [doc(f"Unrelated news {i}", source_name=f"RSS · Издание {i}") for i in range(299)]
+    pool.append(doc(f"{name} startup emerges from stealth", source_name="RSS · TechCrunch"))
+    return pool
+
+
+def test_name_evidence_with_docs_counts_evidence_from_two_publishers(doc):
+    """Пул пишет имя одним документом, прямой поиск нашёл ещё два от двух
+    издателей с точной фразой — имя устоялось, статистика пересчитана."""
+    name = "chain of thought monitoring"
+    index = stage2.pool_index(_pool(doc, name))
+    stats = stage2.name_evidence(name, index=index)
+    assert stats["doc_n"] == 1
+    found = [doc(f"Apollo ships {name} for agents", source_name="RSS · The Register"),
+             doc(f"{name} tooling lands in open source", source_name="RSS · VentureBeat")]
+    got = stage2.name_evidence_with_docs(name, stats, index, found)
+    assert got is not stats
+    assert got["doc_n"] == 3 and got["doc_pub"] == 3 and got["with_evidence"] is True
+
+
+def test_name_evidence_with_docs_keeps_two_publishers_requirement(doc):
+    """Два документа одного издателя — не два независимых: пересчёт не
+    засчитывается, возвращается та же статистика (правило A остаётся)."""
+    name = "chain of thought monitoring"
+    index = stage2.pool_index(_pool(doc, name))
+    stats = stage2.name_evidence(name, index=index)
+    same_pub = [doc(f"{name} explained, part {i}", source_name="RSS · TechCrunch") for i in range(2)]
+    assert stage2.name_evidence_with_docs(name, stats, index, same_pub) is stats
+    # Подтверждения без точной фразы имени не считаются вовсе.
+    vague = [doc("Monitoring agents at scale", source_name=f"RSS · Издание {i}") for i in range(3)]
+    assert stage2.name_evidence_with_docs(name, stats, index, vague) is stats
+    assert stage2.name_evidence_with_docs(name, stats, index, []) is stats
+
+
+def test_name_evidence_with_docs_counts_merged_twin_names(doc):
+    """Документ с точной фразой склеенного имени — документ об этой же позиции."""
+    name = "agent memory poisoning defense"
+    twin = "agent memory poisoning detection"
+    pool = _pool(doc, name) + [doc(f"{twin} for RAG agents", source_name="RSS · The Register")]
+    index = stage2.pool_index(pool)
+    stats = stage2.name_evidence(name, index=index)
+    assert stats["doc_n"] == 1, "без учёта двойника имя стоит в одном документе"
+    found = [doc(f"{twin} benchmark released", source_name="RSS · VentureBeat")]
+    got = stage2.name_evidence_with_docs(name, stats, index, found, merged=[twin])
+    assert got["doc_n"] == 3 and got["doc_pub"] == 3
+    # Два arXiv-препринта — один издатель: требование двух издателей не слабеет.
+    arxiv = [doc(f"{twin}: a study", source_name="arXiv", url=f"https://arxiv.org/abs/2609.0000{i}")
+             for i in range(2)]
+    index_solo = stage2.pool_index(_pool(doc, name)[:299] + arxiv[:1])
+    stats_solo = stage2.name_evidence(name, index=index_solo, also=[twin])
+    assert stats_solo["doc_n"] == 1
+    assert stage2.name_evidence_with_docs(name, stats_solo, index_solo, arxiv[1:], merged=[twin]) is stats_solo
