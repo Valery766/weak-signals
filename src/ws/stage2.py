@@ -1449,6 +1449,23 @@ def independent_publishers(docs: list) -> int:
     return len(pubs)
 
 
+
+def cap_ru(name: str | None) -> str | None:
+    """Русское название с прописной первой буквы: «биржа долевого владения» → «Биржа…».
+
+    Извлечение и гипотезы отдают русское имя как попало (модель то копирует
+    регистр английского термина, то пишет со строчной); в таблице ТОП рядом
+    стоят «Знай своего агента» и «биржа долевого владения», и жюри это видит.
+    Меняется только первая буква и только если она строчная кириллическая:
+    аббревиатуры и латиница («LoRA-персонализация», «eBPF») не трогаются.
+    """
+    if not name:
+        return name
+    first = name[0]
+    if "а" <= first <= "я" or first == "ё":
+        return first.upper() + name[1:]
+    return name
+
 def _ru_plural(n: int, one: str, few: str, many: str) -> str:
     if n % 10 == 1 and n % 100 != 11:
         return one
@@ -6819,6 +6836,9 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
     if warn:
         stats["предупреждения_источников"] = warn
     say("готово")
+    for r in top_rows + also_rows + excluded:      # русское имя — с прописной, как в таблице
+        if r.get("name_ru"):
+            r["name_ru"] = cap_ru(r["name_ru"])
     return {
         "query": text, "parsed": q, "model": llm.model_name, "model_log": model_log,
         "stats": stats, "trends": top_rows,

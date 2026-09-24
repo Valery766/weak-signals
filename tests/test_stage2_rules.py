@@ -1161,3 +1161,13 @@ def test_name_evidence_with_docs_counts_merged_twin_names(doc):
     stats_solo = stage2.name_evidence(name, index=index_solo, also=[twin])
     assert stats_solo["doc_n"] == 1
     assert stage2.name_evidence_with_docs(name, stats_solo, index_solo, arxiv[1:], merged=[twin]) is stats_solo
+
+
+def test_русское_имя_с_прописной_буквы():
+    """Первая буква русского названия — прописная; латиница и аббревиатуры не трогаются."""
+    from ws.stage2 import cap_ru
+    assert cap_ru("биржа долевого владения") == "Биржа долевого владения"
+    assert cap_ru("Знай своего агента (KYA)") == "Знай своего агента (KYA)"
+    assert cap_ru("eBPF-наблюдаемость") == "eBPF-наблюдаемость"
+    assert cap_ru("ёмкостные датчики") == "Ёмкостные датчики"
+    assert cap_ru("") == "" and cap_ru(None) is None
