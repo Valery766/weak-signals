@@ -84,6 +84,7 @@ class _Model:
 
     def __init__(self):
         self.prompts: list[tuple[str, str]] = []
+        self.calls: list = []            # лог вызовов, как у `ws.llm.LLM`
 
     def complete_json(self, step, system, user, max_tokens=3000, use_cache=True):
         self.prompts.append((system, user))
