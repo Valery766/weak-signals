@@ -1,6 +1,6 @@
 import { percent } from '../format';
 import type { ExcludedItem } from '../types';
-import { OriginBadge } from './Origin';
+import { ORIGIN_HYP, OriginBadge } from './Origin';
 
 /**
  * Таблица исключённых кандидатов с причиной. Одна и та же на странице поиска
@@ -59,6 +59,7 @@ function ExcludedRow({ item }: { item: ExcludedItem }) {
         <div style={{ fontWeight: 600 }}>
           {item.name_ru}
           {item.knowledge_base && <OriginBadge row={{ origin: 'база знаний' }} short />}
+          {item.hypothesis && <OriginBadge row={{ origin: ORIGIN_HYP }} short />}
         </div>
         <div className="card__name-en">{item.name_en}</div>
       </td>

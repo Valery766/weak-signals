@@ -1,5 +1,5 @@
 import { percent, ruDate } from '../format';
-import type { AlsoIncluded, AlsoSource, KnowledgePassport, Origin } from '../types';
+import type { AlsoIncluded, AlsoSource, HypothesisPassport, KnowledgePassport, Origin } from '../types';
 import { OriginBadge } from './Origin';
 import { TrustBadge } from './TrustBadge';
 
@@ -41,6 +41,7 @@ export interface AlsoRow {
   sources: AlsoSource[];
   origin?: Origin;
   knowledge_base?: KnowledgePassport | null;
+  hypothesis?: HypothesisPassport | null;
   /** Те же технологии под другими названиями, сведённые в эту позицию. */
   merged_names: string[];
 }
@@ -103,6 +104,7 @@ export function alsoRows(items: AlsoIncluded[] | undefined | null, topCount = 0)
       sources: sourcesOf(item),
       origin: str(item.origin),
       knowledge_base: item.knowledge_base && typeof item.knowledge_base === 'object' ? item.knowledge_base : null,
+      hypothesis: item.hypothesis && typeof item.hypothesis === 'object' ? item.hypothesis : null,
       merged_names: Array.isArray(item.merged_names)
         ? item.merged_names.map(str).filter((n): n is string => !!n)
         : [],

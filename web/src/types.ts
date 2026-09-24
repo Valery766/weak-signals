@@ -57,8 +57,40 @@ export interface KnowledgePassport {
   found_by_search?: boolean;
 }
 
-/** Откуда позиция: «живой поиск», «база знаний» или «живой поиск и база знаний». */
-export type Origin = 'живой поиск' | 'база знаний' | 'живой поиск и база знаний' | string;
+/**
+ * Паспорт гипотезы аналитика: узкая технология, которую языковая модель назвала
+ * по теме запроса, а живой поиск затем подтвердил документами. Гипотеза — вход
+ * поиска, не выдача: без документа позиции нет. Компании здесь — подсказка
+ * модели для поиска, не подтверждение.
+ */
+export interface HypothesisPassport {
+  source?: string;
+  /** Модель, назвавшая гипотезу (роль «гипотезы аналитика»). */
+  model?: string;
+  /** Имя гипотезы, как его назвала модель (у совпавшей находки может отличаться от имени позиции). */
+  name_en?: string;
+  /** Почему модель считает это ранней стадией. */
+  why?: string;
+  /** Где об этом пишут — подсказка, по каким источникам искать. */
+  where?: string;
+  aliases?: string[];
+  companies_hint?: string[];
+  generated_at?: string;
+  /** Живой поиск вынес ту же технологию сам — паспорт присоединён к его находке. */
+  found_by_search?: boolean;
+}
+
+/**
+ * Откуда позиция: «живой поиск», «база знаний», «живой поиск и база знаний»,
+ * «гипотеза аналитика, подтверждена поиском» или «живой поиск и гипотеза аналитика».
+ */
+export type Origin =
+  | 'живой поиск'
+  | 'база знаний'
+  | 'живой поиск и база знаний'
+  | 'гипотеза аналитика, подтверждена поиском'
+  | 'живой поиск и гипотеза аналитика'
+  | string;
 
 export interface Trend {
   rank: number;
@@ -106,6 +138,8 @@ export interface Trend {
   origin?: Origin;
   /** Паспорт базы знаний методологов; null или нет поля — позиция только из живого поиска. */
   knowledge_base?: KnowledgePassport | null;
+  /** Паспорт гипотезы аналитика; null или нет поля (прогон старше 25.09.2026) — гипотезы не было. */
+  hypothesis?: HypothesisPassport | null;
   /**
    * Как получена вероятность: у позиций из базы знаний — «вне обучающей выборки
    * (out-of-fold)», потому что их признаки — обучающий пример модели.
@@ -166,6 +200,7 @@ export interface AlsoIncluded {
   documents?: AlsoSource[];
   origin?: Origin;
   knowledge_base?: KnowledgePassport | null;
+  hypothesis?: HypothesisPassport | null;
   /** Имена, сведённые канонизацией в эту позицию (см. Trend.merged_names). */
   merged_names?: string[];
   merged_reason?: string;
@@ -179,6 +214,43 @@ export interface ExcludedItem {
   exclusion_reason: string;
   /** Сигнал базы знаний методологов, который живой поиск не подтвердил. */
   knowledge_base?: boolean;
+  /** Гипотеза аналитика, снятая с причиной (чаще всего — не подтверждена документами). */
+  hypothesis?: boolean;
+}
+
+/**
+ * Счётчики третьего канала — гипотез аналитика (stats.hypotheses). Тождество:
+ * generated = checked + cut_by_budget; checked = merged + in_top + below_top +
+ * not_confirmed + filtered + rejected + cut_by_deadline. У прогонов старше
+ * 25.09.2026 поля нет вовсе.
+ */
+export interface HypothesesStats {
+  enabled?: boolean;
+  title?: string;
+  model?: string;
+  /** Сколько гипотез модель предложила (после снятия рубрик и повторов). */
+  generated?: number;
+  /** Сколько взято в проверку живым поиском (бюджет канала). */
+  checked?: number;
+  cut_by_budget?: number;
+  /** Совпали с находкой живого поиска или другой позицией — отдельной строки нет. */
+  merged?: number;
+  /** Подтверждено документами: в ТОП + ниже ТОП. */
+  confirmed?: number;
+  in_top?: number;
+  below_top?: number;
+  /** Не подтверждено документами: названы в исключённых. */
+  not_confirmed?: number;
+  /** Снято фильтром «технология или нет». */
+  filtered?: number;
+  /** Снято правилами зрелости или моделью — документы были. */
+  rejected?: number;
+  /** Не проверено: истёк бюджет времени запроса. */
+  cut_by_deadline?: number;
+  seconds?: number;
+  error?: string;
+  /** Гипотезы, не дошедшие ни до выдачи, ни до исключённых: признак дефекта, в норме поля нет. */
+  lost?: string[];
 }
 
 /** Счётчики второго канала кандидатов — базы знаний методологов (stats.knowledge_base). */
@@ -253,6 +325,8 @@ export interface Stats {
   also_included?: number;
   /** База знаний методологов: сколько сигналов темы подтверждено живым поиском. */
   knowledge_base?: KnowledgeStats;
+  /** Гипотезы аналитика: сколько предложено, проверено и подтверждено документами. */
+  hypotheses?: HypothesesStats;
   /** Режим поиска: «обычный» или «глубокий поиск» (бюджеты ×2, до 20 минут). */
   режим?: string;
   глубокий_поиск?: boolean;

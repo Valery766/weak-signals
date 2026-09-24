@@ -6,7 +6,7 @@ import { AlsoIncludedSection } from '../components/AlsoIncluded';
 import { ExcludedSection } from '../components/ExcludedSection';
 import { ModelBar } from '../components/ModelBar';
 import { cardModelOf } from '../components/ScoreMethod';
-import { KnowledgeToggle, useKnowledgeFlag } from '../components/Origin';
+import { HypothesesToggle, KnowledgeToggle, useHypothesesFlag, useKnowledgeFlag } from '../components/Origin';
 import { Progress } from '../components/Progress';
 import { SearchTerms } from '../components/SearchTerms';
 import { SourceNotice } from '../components/SourceNotice';
@@ -39,6 +39,8 @@ export function SearchPage() {
   const [recent, setRecent] = useState<JobSummary[]>([]);
   // База знаний методологов — второй канал кандидатов; выбор помнит браузер.
   const [useKb, setUseKb] = useKnowledgeFlag();
+  // Гипотезы аналитика — третий канал; по умолчанию включён, выбор помнит браузер.
+  const [useHyp, setUseHyp] = useHypothesesFlag();
   // Глубокий поиск не запоминается между сеансами: каждый раз это осознанный
   // выбор подождать дольше ради более полного ответа.
   const [deep, setDeep] = useState(false);
@@ -62,12 +64,12 @@ export function SearchPage() {
   // лежит отдельно от результата с базой знаний.
   const submit = () => {
     const value = text.trim();
-    if (value && !running) void start(value, { useKnowledgeBase: useKb, deep });
+    if (value && !running) void start(value, { useKnowledgeBase: useKb, deep, hypotheses: useHyp });
   };
 
   const pick = (value: string) => {
     setText(value);
-    if (!running) void start(value, { useKnowledgeBase: useKb, deep });
+    if (!running) void start(value, { useKnowledgeBase: useKb, deep, hypotheses: useHyp });
   };
 
   return (
@@ -118,6 +120,7 @@ export function SearchPage() {
         <details className="details details--analyst">
           <summary>Режим аналитика</summary>
           <KnowledgeToggle value={useKb} onChange={setUseKb} disabled={running} />
+          <HypothesesToggle value={useHyp} onChange={setUseHyp} disabled={running} />
         </details>
 
         <p className="hero__note">

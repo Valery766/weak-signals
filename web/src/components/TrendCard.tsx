@@ -3,7 +3,7 @@ import { firstSentence, percent } from '../format';
 import type { Trend } from '../types';
 import { CardBlocks, SignalFacts, scoreHint } from './CardBlocks';
 import { DocumentsTable } from './DocumentsTable';
-import { KnowledgeBlock, OriginBadge } from './Origin';
+import { HypothesisBlock, KnowledgeBlock, OriginBadge } from './Origin';
 import { Predictors } from './Predictors';
 
 /** Карточка сигнала. По умолчанию свёрнута до заголовка, балла, вероятности и первой фразы. */
@@ -52,6 +52,8 @@ export function TrendCard({ trend, defaultOpen = false }: { trend: Trend; defaul
             probabilityKind={trend.probability_kind}
             featuresSource={trend.features_source}
           />
+          {/* Позиция из гипотезы аналитика: что назвала модель и почему; документы — от живого поиска. */}
+          <HypothesisBlock hyp={trend.hypothesis} />
 
           <div className="block">
             <h4>Источники ({trend.documents?.length ?? 0})</h4>

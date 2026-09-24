@@ -86,6 +86,12 @@ export interface QueryOptions {
    * 20 минут. Обычный запрос сам берёт готовый глубокий результат, если он есть.
    */
   deep?: boolean;
+  /**
+   * Гипотезы аналитика (`hypotheses`) — третий канал кандидатов: модель называет
+   * узкие технологии по теме, каждая проверяется живым поиском. По умолчанию
+   * включён; false — кандидаты только из найденных документов.
+   */
+  hypotheses?: boolean;
 }
 
 /** POST /api/query → job_id */
@@ -98,6 +104,7 @@ export async function postQuery(text: string, top = 15, options: QueryOptions = 
   const body: Record<string, unknown> = { text, top };
   if (options.useKnowledgeBase !== undefined) body.use_knowledge_base = options.useKnowledgeBase;
   if (options.deep) body.deep = true;
+  if (options.hypotheses !== undefined) body.hypotheses = options.hypotheses;
   const r = await fetch('/api/query', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
