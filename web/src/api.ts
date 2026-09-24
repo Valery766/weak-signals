@@ -83,7 +83,9 @@ export interface QueryOptions {
   useKnowledgeBase?: boolean;
   /**
    * Глубокий поиск (`deep`): тот же конвейер с бюджетами побольше — до
-   * 20 минут. Обычный запрос сам берёт готовый глубокий результат, если он есть.
+   * 20 минут. Не задано — как настроен сервис (с 25.09.2026 по умолчанию
+   * глубокий, `WS_DEEP_DEFAULT`); интерфейс поле не шлёт. Явное `false` —
+   * обычный режим 4–9 минут; он сам берёт готовый глубокий результат, если есть.
    */
   deep?: boolean;
 }
@@ -97,7 +99,7 @@ export async function postQuery(text: string, top = 15, options: QueryOptions = 
   }
   const body: Record<string, unknown> = { text, top };
   if (options.useKnowledgeBase !== undefined) body.use_knowledge_base = options.useKnowledgeBase;
-  if (options.deep) body.deep = true;
+  if (options.deep !== undefined) body.deep = options.deep;
   const r = await fetch('/api/query', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
