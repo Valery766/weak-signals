@@ -4303,6 +4303,26 @@ CARD_FIELD_RU = {"description": "описание", "advantage": "потенци
                  "explanation": "почему это слабый сигнал"}
 
 
+def attach_source_summaries(documents: list[dict], summaries=None) -> int:
+    """Помечать только полученный перевод, а не сам иностранный оригинал.
+
+    Короткий/повреждённый ответ модели не сдвигает связь с документами и
+    не превращает отсутствующее русское резюме в якобы выполненный перевод.
+    """
+    summaries = summaries if isinstance(summaries, list) else []
+    missing = 0
+    for i, doc in enumerate(documents):
+        value = summaries[i] if i < len(summaries) else doc.get("summary_ru", "")
+        summary = value.strip() if isinstance(value, str) else ""
+        doc["summary_ru"] = summary
+        language = str(doc.get("language") or "").lower().replace("_", "-")
+        foreign = bool(language) and language.split("-")[0] != "ru"
+        doc["auto_translated"] = foreign and bool(summary)
+        doc["translation_missing"] = foreign and not bool(summary)
+        missing += int(doc["translation_missing"])
+    return missing
+
+
 def fill_empty_card_fields(row: dict) -> int:
     """Пустое обязательное поле написанной карточки → явный текст и отметка.
 
@@ -6639,12 +6659,9 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
     empty_fields = 0
     for r in top_rows:
         c = cards.get(r["name_en"]) or {}
-        # Отметку «автоперевод» ставим ДО карточки и независимо от неё: это
-        # свойство документа (язык), а не текста карточки. Раньше ключ
-        # появлялся только внутри `zip` с переводами сводок, и при отказе
-        # модели пометки, которой требует ТЗ, не было вовсе.
-        for d in r["documents"]:
-            d["auto_translated"] = d.get("language") != "ru"
+        # Иностранный оригинал — ещё не перевод. В том числе при отказе
+        # карточки или коротком sources_ru честно отмечаем отсутствующее резюме.
+        missing_translations = attach_source_summaries(r["documents"], c.get("sources_ru"))
         r["report_sources"] = sum(1 for d in r["documents"] if d.get("source_type") == REPORT)
         if not c:
             # Пустая строка недопустима ни в одном из пяти полей: карточка
@@ -6653,6 +6670,10 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
             r["card_failed"] = True
             r["card"] = data_card(r, "истёк бюджет времени шага карточек"
                                   if r["name_en"] in late else "модель не ответила")
+            if missing_translations:
+                r["card"]["card_warnings"].append(
+                    f"русское резюме не получено для {missing_translations} источников; "
+                    "оригинал не помечается как автоперевод")
             no_card += 1
             continue
         r["card"] = {k: c.get(k, "") for k in CARD_FIELDS}
@@ -6667,8 +6688,10 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
                 "неизвестные признаки имеют нулевой вклад. "
                 "Вероятность при отказах источников отдельно не валидирована")
         empty_fields += fill_empty_card_fields(r)
-        for d, s in zip(r["documents"], c.get("sources_ru") or []):
-            d["summary_ru"] = s
+        if missing_translations:
+            r["card"]["card_warnings"].append(
+                f"русское резюме не получено для {missing_translations} источников; "
+                "оригинал не помечается как автоперевод")
     if empty_fields:
         say(f"Пустых обязательных полей в карточках: {empty_fields} — "
             f"заполнены явной строкой «{CARD_FIELD_EMPTY}»")

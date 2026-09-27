@@ -31,7 +31,12 @@ export function DocumentsTable({ documents }: { documents?: SourceDocument[] }) 
 }
 
 function DocumentRows({ doc }: { doc: SourceDocument }) {
-  const text = doc.summary_ru || doc.snippet;
+  const summary = doc.summary_ru?.trim();
+  const language = doc.language?.toLowerCase().replace('_', '-').split('-')[0];
+  const foreign = Boolean(language && language !== 'ru');
+  const text = summary || (foreign
+    ? 'Русское резюме не получено. Оригинал доступен по ссылке на источник.'
+    : doc.snippet);
   // Ссылка из разметки методологов, проверенная в момент запроса: жюри должно
   // видеть, что это их же источник, и когда он открывался в последний раз.
   const reference = typeof doc.extra?.reference === 'string' ? doc.extra.reference : '';
@@ -66,7 +71,7 @@ function DocumentRows({ doc }: { doc: SourceDocument }) {
         <tr className="doc-summary">
           <td colSpan={6}>
             <div className="summary-ru">
-              {doc.auto_translated && <span className="tag-auto">автоперевод</span>}
+              {summary && doc.auto_translated && <span className="tag-auto">автоперевод</span>}
               {text}
             </div>
           </td>

@@ -36,6 +36,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 from datetime import date
+from html import unescape
 from pathlib import Path
 
 import httpx
@@ -568,6 +569,62 @@ BANK_TEXT_RX = re.compile(r"банк", re.I)
 GROWTH_RX = re.compile(r"рост за 2 года\s*([+-]?\d+(?:[.,]\d+)?)")
 TREND_WORDS = {1: "без заметного роста", 2: "растёт", 3: "растёт быстро"}
 
+# Узкие строковые сторожа: это признаки риска, а не проверка семантического
+# следования. Не определяем по заголовку ни стадию, ни факт внедрения.
+_CARD_DEPLOYED_RX = re.compile(
+    r"\b(?:внедрил\w*|внедр[её]н\w*|запустил\w*|развернул\w*|разв[её]рнут\w*"
+    r"|deployed|implemented|launched)\b", re.I)
+_CARD_NONASSERTIVE_RX = re.compile(
+    r"\b(?:не|not|never)\s+(?:\w+\s+){0,2}$"
+    r"|\b(?:может|могут|планиру\w*|will|may|might|could|plans?)\b[^.!?]{0,60}$", re.I)
+_CARD_AGENT_RX = re.compile(r"\bagent(?:s|ic)?\b|\bагент\w*", re.I)
+_CARD_IDENTITY_RX = re.compile(
+    r"\b(?:identity|verification|interoperability)\b|agentic commerce"
+    r"|идентификац\w*|верификац\w*|интероперабельност\w*|агентн\w*\s+коммерц\w*", re.I)
+_CARD_PENTEST_RX = re.compile(r"reconnaissance|pentest\w*|пентест\w*|разведывательн\w*", re.I)
+
+
+def _card_headline_only(doc: dict) -> bool:
+    """Нет аннотации содержательнее заголовка (включая повторы с HTML-пробелами)."""
+    title = normalize(unescape(doc.get("title") or "")).strip()
+    snippet = normalize(unescape(doc.get("snippet") or "")).strip()
+    return bool(title) and (not snippet or snippet == title)
+
+
+def _card_agent_context(doc: dict) -> str:
+    """Только явные маркеры двух контекстов; неоднозначный документ не классифицируем."""
+    text = f"{doc.get('title', '')} {doc.get('snippet', '')}"
+    if not _CARD_AGENT_RX.search(text):
+        return ""
+    identity = bool(_CARD_IDENTITY_RX.search(text))
+    pentest = bool(_CARD_PENTEST_RX.search(text))
+    return ("identity" if identity else "pentesting") if identity != pentest else ""
+
+
+def _card_grounding_issues(data: dict, docs: list[dict], name: str) -> list[tuple[str, str, str]]:
+    """Поле, фрагмент, причина риска — только по указанным в тексте документам.
+
+    Не проверяет организации, все варианты модальности, отрицания и кванторов.
+    Смешанный контекст очищаем целиком, не угадывая нужное значение аббревиатуры.
+    """
+    issues: list[tuple[str, str, str]] = []
+    for field in CARD_FIELDS:
+        text = data.get(field, "")
+        cited = [docs[i - 1] for i in refs_in(text) if 1 <= i <= len(docs)]
+        contexts = {_card_agent_context(d) for d in cited} if _CARD_AGENT_RX.search(name) else set()
+        if {"identity", "pentesting"} <= contexts:
+            issues.append((field, text, "риск смешения разных смыслов названия агентов: "
+                           "identity/верификация и reconnaissance/pentesting; выбери один контекст"))
+            continue
+        for sentence in _SENT_RX.split(text):
+            cited = [docs[i - 1] for i in refs_in(sentence) if 1 <= i <= len(docs)]
+            completed = any(not _CARD_NONASSERTIVE_RX.search(sentence[:m.start()])
+                            for m in _CARD_DEPLOYED_RX.finditer(sentence))
+            if completed and cited and all(_card_headline_only(d) for d in cited):
+                issues.append((field, sentence, "завершённое внедрение опирается только на заголовки; "
+                               "сохрани статус анонса/плана либо убери утверждение"))
+    return issues
+
 
 def normalize_refs(text: str, n: int, where: str = "") -> str:
     """Приводит ссылки к единому виду [2][5] и снимает поддельные скобки.
@@ -747,14 +804,17 @@ def card_problems(data: dict, docs: list[dict], trend: int, name: str = "",
     Без `name_en` правило молчит — старое поведение сохраняется.
     """
     out: list[str] = []
+    out.extend(f"поле {field}: {reason}"
+               for field, _, reason in _card_grounding_issues(data, docs, f"{name_en} {name}"))
     case = data.get("case", "")
     if case and CASE_VAGUE_RX.match(case):
         out.append("поле case пересказывает документ вместо кейса: назови исполнителя "
-                   "(компанию, проект, лабораторию, университет) по имени и что именно он сделал, "
+                   "(компанию, проект, лабораторию, университет) по имени только из документа "
+                   "и сохрани статус его действия (анонс, план или результат), "
                    "либо верни пустую строку")
     elif case and not PROPER_RX.search(case):
         out.append("в поле case нет названия компании, проекта или организации: назови исполнителя "
-                   "по имени либо верни пустую строку")
+                   "по имени только из документа, не придумывай организацию, либо верни пустую строку")
 
     for f in CARD_FIELDS:
         if data.get(f) and not has_ref(data[f]):
@@ -808,6 +868,9 @@ def finalize_card(data: dict, docs: list[dict], trend: int, name: str = "",
     `name_en` — английское название для правила отчётов (см. `card_problems`).
     """
     warn: list[str] = []
+    for field, fragment, reason in _card_grounding_issues(data, docs, f"{name_en} {name}"):
+        data[field] = data[field].replace(fragment, "").strip()
+        warn.append(f"{FIELD_RU[field]}: {reason} — фрагмент удалён строковым сторожем")
     rep = report_indexes(docs, name_en)               # отчёты, называющие технологию
     off = offtopic_report_indexes(docs, name_en)      # отчёты по смежной теме
 
@@ -2634,6 +2697,24 @@ infrastructure, market, industry, innovation, trends, management, tools);
 - строка «Факты о динамике по источникам» — не документ; ссылайся на неё
   словами «по данным источников» БЕЗ квадратных скобок;
 - вердикт методики (стадия и тренд) — данность: противоречить ему нельзя;
+  стадия технологии не доказывает внедрение у конкретной организации;
+- различай анонс, план, испытание и завершённое внедрение по тексту источника.
+  Не усиливай модальность: «может» не означает «обеспечивает», «планирует» не
+  означает «внедрила». Сохраняй отрицание и квантор: «не используется» нельзя
+  превращать в «используется», «некоторые» — во «все», «не все» — в «никто»;
+- один заголовок анонса (announces, brings, to develop) или его повтор в
+  аннотации не подтверждает завершённое внедрение. Пиши об анонсе/плане только
+  если такой статус прямо указан; иначе укажи, что статус не подтверждён,
+  или оставь поле пустым. Не достраивай механизм по одному заголовку;
+- названия организаций и их действия бери из того же цитируемого документа.
+  Не сочиняй организацию, не подставляй её из другого источника и не принимай
+  издателя за исполнителя; наличие имени и ссылки само по себе не доказательство;
+- совпадение названия или аббревиатуры в разных областях не связывает технологии.
+  Выбери один подтверждённый смысл и используй только документы этого контекста.
+  В частности, Know Your Agent (KYA) как identity/верификация финансовых агентов
+  и reconnaissance/pentesting ИИ-агентов — разные смыслы: не объединяй их
+  механизмы, преимущества и кейсы; если смысл неясен, сократи текст или верни
+  пустое поле. Те же правила относятся к резюме sources_ru каждого документа;
 - у каждого документа указан уровень доверия: 1 — рецензируемые публикации,
   патенты и аналитические отчёты, 4 — блоги и агрегаторы. Если утверждение
   опирается только на документы уровня 3–4, пиши осторожно («сообщается»,
@@ -2661,8 +2742,8 @@ infrastructure, market, industry, innovation, trends, management, tools);
    говорить о пользе для банка, пиши о пользе для отрасли из документов, а банк
    не упоминай; переносить выгоду на банк по аналогии запрещено,
  "case": 1–2 предложения — конкретный кейс: НАЗВАНИЕ компании, проекта,
-   лаборатории или университета из документа и что именно они сделали
-   (запустили, внедрили, испытали, привлекли раунд), где и когда, если это
+   лаборатории или университета из документа и действие с исходным статусом
+   (анонсировали, планируют, испытали, внедрили), где и когда, если это
    есть в документе; начинать с «В статье…», «В документе…», «В одной из
    публикаций…», «Рассматривается…», «Обсуждается…» запрещено; название
    издания (The Financial Brand, Reuters) исполнителем не является; если ни
@@ -2707,6 +2788,11 @@ infrastructure, market, industry, innovation, trends, management, tools);
                 mark = ("(аналитический отчёт; названия технологии в абзаце нет — "
                         "оценкой этой технологии он не является) " if i in off
                         else "(аналитический отчёт) ")
+            if _card_headline_only(d):
+                mark += "(только заголовок; статус внедрения не подтверждён) "
+            context = _card_agent_context(d) if _CARD_AGENT_RX.search(f"{name_en} {name_ru}") else ""
+            if context:
+                mark += f"(строковый маркер контекста агентов: {context}; не смешивай разные смыслы) "
             lines.append(f"[{i}] {mark}{d.get('source_name', '')}, "
                          f"доверие {d.get('trust_level', '?')}/4, "
                          f"{d.get('published') or 'дата неизвестна'}, "

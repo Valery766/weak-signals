@@ -395,13 +395,16 @@ def test_пустая_оценка_по_отчётам_остаётся_пуст
     assert res["trends"][0]["card"]["reports_assessment"] == ""
 
 
-def test_пометка_автоперевода_стоит_и_без_карточки(monkeypatch):
-    """ТЗ требует помечать автоперевод; это свойство документа, а не карточки."""
+def test_отказ_карточки_не_выдаёт_оригинал_за_перевод(monkeypatch):
+    """Язык оригинала не доказывает, что русское резюме было получено."""
     к = [кандидат("agentic payments")]
     res, _ = прогон(monkeypatch, ЛЛМ(к, карточка=None), ["agentic payments"])
 
     документы = res["trends"][0]["documents"]
-    assert документы and all(d["auto_translated"] is True for d in документы)
+    assert документы and all(d["auto_translated"] is False for d in документы)
+    assert all(d["translation_missing"] is True for d in документы)
+    assert any("русское резюме не получено" in w
+               for w in res["trends"][0]["card"]["card_warnings"])
 
 
 # --------------------------------------------------------------------------

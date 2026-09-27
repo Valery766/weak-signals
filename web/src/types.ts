@@ -19,6 +19,7 @@ export interface SourceDocument {
   snippet?: string;
   summary_ru?: string;
   auto_translated?: boolean;
+  translation_missing?: boolean;
   extra?: Record<string, unknown>;
 }
 
