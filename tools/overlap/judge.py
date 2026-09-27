@@ -27,6 +27,9 @@
 вердикт), чтобы повторный расчёт сводки ничего не стоил; режимы в кэше не
 смешиваются — у запроса со сведёнными именами свой ключ. Итог — `judge.md`
 и `judge.json` рядом с ответами; в сводке отдельно ТОП-15 и ниже ТОП.
+Каждый номер засчитывается только одному сигналу. Конфликтующие назначения
+не засчитываются никому и явно отмечаются как неоднозначные, в том числе
+при чтении старого кэша: без нового суждения нельзя выбрать точную пару.
 """
 
 from __future__ import annotations
@@ -85,6 +88,66 @@ MODES = (MODE_PLAIN, MODE_MERGED)
 MODE_TITLES = {MODE_PLAIN: "без сведённых имён", MODE_MERGED: "со сведёнными именами"}
 
 
+def _is_rank(value: object) -> bool:
+    # bool — подкласс int, но не номер позиции; дроби и строки не округляем.
+    return type(value) is int and value > 0
+
+
+def _rank_index(rows: list[dict]) -> tuple[dict, set[int]]:
+    by_n: dict[int, dict] = {}
+    repeated: set[int] = set()
+    for row in rows:
+        n = row["n"]
+        if not _is_rank(n):
+            raise ValueError(f"некорректный номер позиции: {n!r}")
+        if n in by_n:
+            repeated.add(n)
+        by_n[n] = row
+    return by_n, repeated
+
+
+class _Verdict(dict):
+    """Прежняя карта id → номер плюс исходные назначения и причины отказа.
+
+    Исходные назначения нужны для повторной проверки в tally: после замены
+    конфликтов на None иначе потерялась бы причина неоднозначности.
+    """
+
+    def __init__(self, mapping: dict, raw: dict, ambiguous: list[dict], invalid: dict):
+        super().__init__(mapping)
+        self.raw = raw
+        self.ambiguous = ambiguous
+        self.invalid = invalid
+
+
+def _validate_verdict(signals: list[dict], rows: list[dict], got: dict) -> _Verdict:
+    """Одинаковая строгая проверка свежего ответа, старого кэша и прямого tally."""
+    if not isinstance(got, dict):
+        raise ValueError("ответ судьи не объект")
+    by_n, repeated = _rank_index(rows)
+    source = got.raw if isinstance(got, _Verdict) else got
+    raw = {s["id"]: source.get(s["id"]) for s in signals}
+    mapping: dict[str, int | None] = {}
+    assigned: dict[int, list[str]] = {}
+    invalid: dict[str, dict] = {}
+    for sid, n in raw.items():
+        mapping[sid] = None
+        if n is None:
+            continue
+        if not _is_rank(n) or n not in by_n:
+            invalid[sid] = {"rank": n, "reason": "invalid_rank" if not _is_rank(n) else "unknown_rank"}
+            continue
+        assigned.setdefault(n, []).append(sid)
+    ambiguous = []
+    for n, ids in assigned.items():
+        if len(ids) > 1 or n in repeated:
+            ambiguous.append({"rank": n, "signals": ids,
+                              "reason": "duplicate_position_rank" if n in repeated else "duplicate_assignment"})
+        else:
+            mapping[ids[0]] = n
+    return _Verdict(mapping, raw, ambiguous, invalid)
+
+
 def positions(res: dict, merged: bool = False) -> list[dict]:
     """Позиции выдачи для судьи: ТОП и ниже ТОП.
 
@@ -96,13 +159,14 @@ def positions(res: dict, merged: bool = False) -> list[dict]:
     for r in res.get("trends") or []:
         card = r.get("card") or {}
         desc = (card.get("description") or "").split(".")[0][:160]
-        rows.append({"n": int(r.get("rank") or len(rows) + 1), "name_en": r.get("name_en"),
+        rows.append({"n": r["rank"] if r.get("rank") is not None else len(rows) + 1, "name_en": r.get("name_en"),
                      "name_ru": r.get("name_ru"), "desc": desc, "top": True,
                      "merged": _merged_names(r) if merged else []})
     for r in res.get("also_included") or []:
-        rows.append({"n": int(r.get("rank") or len(rows) + 1), "name_en": r.get("name_en"),
+        rows.append({"n": r["rank"] if r.get("rank") is not None else len(rows) + 1, "name_en": r.get("name_en"),
                      "name_ru": r.get("name_ru"), "desc": "", "top": False,
                      "merged": _merged_names(r) if merged else []})
+    _rank_index(rows)
     return rows
 
 
@@ -120,10 +184,15 @@ def ask(llm: LLM, area: str, signals: list[dict], rows: list[dict], cache: Path,
     """Вердикт судьи для темы: {id сигнала: номер позиции | None}.
 
     В прежнем режиме содержимое запроса (и, значит, ключ кэша) не меняется —
-    старые вердикты действительны. В режиме со сведёнными именами у позиций
-    есть поле `merged` и у запроса поле `mode`: ключ другой, режимы в кэше не
-    смешиваются, даже если у всех позиций темы сведённых имён нет.
+    старые вердикты проверяются заново без вызова модели. В режиме со
+    сведёнными именами у позиций есть поле `merged` и у запроса поле `mode`:
+    ключ другой, режимы в кэше не смешиваются, даже если сведённых имён нет.
+    Кэш хранит исходную карту назначений, включая ошибочные значения, чтобы
+    повторный запуск не терял сведения о конфликте. Она всегда проверяется
+    при чтении; возвращается карта только допустимых однозначных назначений,
+    а неоднозначности и некорректные номера сохраняются для сводки.
     """
+    _rank_index(rows)
     payload = {"area": area,
                "signals": [{"id": s["id"], "term": s.get("query_en"), "name": s.get("name"),
                             "name_en": s.get("name_en"), "why": (s.get("why") or "")[:220]} for s in signals],
@@ -135,7 +204,10 @@ def ask(llm: LLM, area: str, signals: list[dict], rows: list[dict], cache: Path,
     key = hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:16]
     store = json.loads(cache.read_text(encoding="utf-8")) if cache.exists() else {}
     if key in store and not force:
-        return store[key]
+        return _validate_verdict(signals, rows, store[key])
+    if not getattr(llm, "available", True):
+        reason = "кэш отключён (--force)" if force else "нет кэшированного вердикта"
+        raise RuntimeError(f"{area}: {reason} ({key}); свежий вердикт требует ключа Yandex AI Studio")
 
     def line(p: dict) -> str:
         s = f"{p['n']}. {p['name_ru']} ({p['name_en']}){(' — ' + p['desc']) if p['desc'] else ''}"
@@ -150,18 +222,8 @@ def ask(llm: LLM, area: str, signals: list[dict], rows: list[dict], cache: Path,
             + "\n".join(line(p) for p in payload["positions"]))
     system = SYSTEM + MERGED_NOTE if merged else SYSTEM
     got = llm.complete_json("сверка по смыслу", system, user, max_tokens=1200, use_cache=False)
-    if not isinstance(got, dict):
-        raise ValueError("ответ не объект")
-    verdict: dict[str, int | None] = {}
-    valid = {p["n"] for p in payload["positions"]}
-    for s in payload["signals"]:
-        v = got.get(s["id"])
-        try:
-            n = int(v) if v is not None else None
-        except (TypeError, ValueError):
-            n = None
-        verdict[s["id"]] = n if n in valid else None
-    store[key] = verdict
+    verdict = _validate_verdict(signals, rows, got)
+    store[key] = verdict.raw
     cache.parent.mkdir(parents=True, exist_ok=True)
     cache.write_text(json.dumps(store, ensure_ascii=False, indent=0), encoding="utf-8")
     return verdict
@@ -169,13 +231,15 @@ def ask(llm: LLM, area: str, signals: list[dict], rows: list[dict], cache: Path,
 
 def tally(signals: list[dict], rows: list[dict], verdict: dict) -> dict:
     """Разложить вердикт на «в ТОП», «ниже ТОП», «нет» с парами сигнал → позиция."""
-    by_n = {r["n"]: r for r in rows}
+    verdict = _validate_verdict(signals, rows, verdict)
+    by_n, _ = _rank_index(rows)
     in_top = [s for s in signals if verdict.get(s["id"]) is not None and by_n[verdict[s["id"]]]["top"]]
     below = [s for s in signals if verdict.get(s["id"]) is not None and not by_n[verdict[s["id"]]]["top"]]
     missing = [s for s in signals if verdict.get(s["id"]) is None]
     return {"in_top": len(in_top), "below_top": len(below),
             "pairs": {s["id"]: by_n[verdict[s["id"]]]["name_en"] for s in in_top + below},
             "missing": [s["id"] for s in missing],
+            "ambiguous": verdict.ambiguous, "invalid": verdict.invalid,
             "_top": in_top, "_below": below, "_missing": missing, "_by_n": by_n}
 
 
@@ -194,8 +258,6 @@ def main(argv: list[str] | None = None) -> None:
     load_dotenv(ROOT / ".env")
     out = Path(args.dir).expanduser()
     llm = LLM()
-    if not llm.available:
-        raise SystemExit("нет ключа Yandex AI Studio в .env")
     cache = Path(args.cache).expanduser()
     cache.parent.mkdir(parents=True, exist_ok=True)
     modes = list(MODES) if args.mode == "both" else [args.mode]
@@ -211,6 +273,8 @@ def main(argv: list[str] | None = None) -> None:
              "Две цифры: «без сведённых имён» — судья видит только имя позиции (прежний счёт, нижняя "
              "оценка); «со сведёнными именами» — при позиции показаны и поглощённые склейкой имена "
              "(строка «те же названия» в интерфейсе, как её видит жюри).", "",
+             "Один номер — один сигнал. Неоднозначные назначения и некорректные номера не засчитываются "
+             "и входят в «не найдено»; причины указаны отдельно. При конфликтах счёт — нижняя оценка.", "",
              head, sep]
     details = []
     for area in areas:
@@ -224,7 +288,10 @@ def main(argv: list[str] | None = None) -> None:
         per_mode: dict[str, dict] = {}
         for m in modes:
             rows = positions(res, merged=(m == MODE_MERGED))
-            verdict = ask(llm, area, signals, rows, cache, args.force, merged=(m == MODE_MERGED))
+            try:
+                verdict = ask(llm, area, signals, rows, cache, args.force, merged=(m == MODE_MERGED))
+            except RuntimeError as exc:
+                raise SystemExit(str(exc)) from exc
             per_mode[m] = dict(tally(signals, rows, verdict), verdict=verdict, rows=rows)
         # Основные поля сводки — прежний режим (его читают rank_sim.py и
         # отчёты); счёт со сведёнными именами — рядом, отдельным полем.
@@ -244,6 +311,11 @@ def main(argv: list[str] | None = None) -> None:
             mg = per_mode[MODE_MERGED]
             entry["merged"] = {"in_top": mg["in_top"], "below_top": mg["below_top"],
                                "pairs": mg["pairs"], "missing": mg["missing"]}
+        for field in ("ambiguous", "invalid"):
+            if base[field]:
+                entry[field] = base[field]
+            if "merged" in entry and per_mode[MODE_MERGED][field]:
+                entry["merged"][field] = per_mode[MODE_MERGED][field]
         summary.append(entry)
         row = f"| {area} | {len(signals)} |"
         for m in modes:
@@ -264,6 +336,14 @@ def main(argv: list[str] | None = None) -> None:
                                f"{t['_by_n'][t['verdict'][s['id']]]['name_en']}{_via(t, s)}")
             for s in t["_missing"]:
                 details.append(f"- нет: `{s['id']}` {s.get('query_en')}")
+            for conflict in t["ambiguous"]:
+                reason = ("номер повторяется в выдаче" if conflict["reason"] == "duplicate_position_rank"
+                          else "несколько сигналов претендуют на одну позицию")
+                details.append(f"- неоднозначно: №{conflict['rank']} ← {', '.join(conflict['signals'])}; "
+                               f"{reason}, совпадения не засчитаны.")
+            for sid, problem in t["invalid"].items():
+                details.append(f"- некорректное назначение: `{sid}` ← {problem['rank']!r}; "
+                               "нужен целый положительный номер существующей позиции.")
         if "merged" in entry and "gained_top" in entry["merged"]:
             g, l_ = entry["merged"]["gained_top"], entry["merged"]["lost_top"]
             details.append(f"\nСо сведёнными именами: в ТОП прибавилось {len(g)}"

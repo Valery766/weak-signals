@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import joblib
@@ -21,7 +21,7 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 
-from .features import FEATURE_RU, feature_names, to_vector
+from .features import COUNT_SOURCES, FEATURE_RU, feature_names, to_vector
 
 MODEL_DIR = Path(__file__).resolve().parents[2] / "data" / "model"
 FEATURES_DIR = MODEL_DIR.parent / "features"
@@ -185,10 +185,39 @@ class Prediction:
     probability: float
     label: int
     predictors: list[dict]      # [{feature, ru, value, contribution}], по убыванию |вклада|
+    assessed: bool = True
+    data_quality: dict = field(default_factory=dict)
 
     def to_dict(self) -> dict:
-        return {"probability": round(self.probability, 4), "label": self.label,
-                "predictors": self.predictors}
+        return {"probability": round(self.probability, 4) if self.assessed else None,
+                "label": self.label if self.assessed else None,
+                "predictors": self.predictors, "assessed": self.assessed,
+                "data_quality": self.data_quality}
+
+
+def unavailable_features(feats: dict[str, float], names: list[str]) -> set[str]:
+    """Неизвестное значение — не ноль. Исключаем и зависимые агрегаты.
+
+    Старые полные векторы без *_known остаются совместимыми. Даже если
+    повреждённый кэш содержит нули вместе с *_known=0, отметка отказа важнее.
+    """
+    missing = {n for n in names if n not in feats or not np.isfinite(feats[n])}
+    failed = {s for s in COUNT_SOURCES if feats.get(f"{s}_known", 1) < 1}
+    for source in COUNT_SOURCES:
+        bag_failed = feats.get(f"bag_{source}_known", 1) < 1
+        if source in failed:
+            missing.update(n for n in names if n.startswith(f"{source}_"))
+        if source in failed or bag_failed:
+            missing.update(n for n in names if n.startswith(f"phrase_share_{source}"))
+        if bag_failed:
+            missing.update(n for n in names if n.startswith(f"bag_{source}_"))
+    # Средние/доли по доступным источникам не равны агрегатам полного
+    # обучающего вектора. Не используем их как будто все источники ответили.
+    source_prefixes = tuple(f"{s}_" for s in COUNT_SOURCES)
+    if failed:
+        missing.update(n for n in names if not n.startswith(source_prefixes)
+                       and not n.startswith(("bag_", "phrase_share_", "wiki_")))
+    return missing
 
 
 class Stage1Model:
@@ -211,10 +240,26 @@ class Stage1Model:
 
     # --- инференс -----------------------------------------------------------
     def predict(self, feats: dict[str, float], top: int = 8) -> Prediction:
-        x = np.array([[float(feats.get(k, 0.0)) for k in self.names]])
-        p = float(self.pipeline.predict_proba(x)[0, 1])
         scaler: StandardScaler = self.pipeline.named_steps["scale"]
         clf: LogisticRegression = self.pipeline.named_steps["clf"]
+        missing = unavailable_features(feats, self.names)
+        # Среднее обучения даёт ровно нулевой вклад после стандартизации.
+        # Это нейтральная подстановка, НЕ доказательство отсутствия технологии.
+        x = np.array([[float(scaler.mean_[i]) if k in missing else float(feats[k])
+                       for i, k in enumerate(self.names)]])
+        p = float(self.pipeline.predict_proba(x)[0, 1])
+        observed = [k for k in self.names if k not in missing]
+        source_names = tuple(f"{s}_" for s in COUNT_SOURCES)
+        has_source_inputs = any(k.startswith(source_names) for k in self.names)
+        assessed = bool(observed) and (not has_source_inputs or
+                                      any(k.startswith(source_names) for k in observed))
+        quality = {
+            "status": "unavailable" if not assessed else "partial" if missing else "complete",
+            "observed_features": len(observed), "total_features": len(self.names),
+            "imputed_features": sorted(missing),
+            "unknown_sources": [s for s in COUNT_SOURCES if feats.get(f"{s}_known", 1) < 1],
+            "imputation": "среднее обучения; нулевой вклад неизвестных признаков" if missing else None,
+        }
         z = (x[0] - scaler.mean_) / scaler.scale_
         contrib = clf.coef_[0] * z
         order = np.argsort(-np.abs(contrib))[:top]
@@ -224,7 +269,9 @@ class Stage1Model:
             "value": round(float(x[0][i]), 3),
             "contribution": round(float(contrib[i]), 3),
         } for i in order if abs(contrib[i]) > 1e-6]
-        return Prediction(probability=p, label=int(p >= self.threshold), predictors=predictors)
+        return Prediction(probability=p, label=int(assessed and p >= self.threshold),
+                          predictors=predictors if assessed else [], assessed=assessed,
+                          data_quality=quality)
 
     def coefficients(self) -> list[dict]:
         clf: LogisticRegression = self.pipeline.named_steps["clf"]

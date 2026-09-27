@@ -683,6 +683,11 @@ def main() -> None:
             repo_f = from_repo.get(r["name"])
             f = repo_f if repo_f is not None else feats.get(q.term, {})
             p = model.predict(f)
+            if not p.assessed:
+                w.writerow([r["name"], r["area"], q.term, q.source,
+                            FEATURES_REPO if repo_f is not None else live_source, "",
+                            "не проверено: источники не дали признаков", "", "", "", "", "", "", ""])
+                continue
             docs = evidence.get(q.term, [])
             # Стадию всегда считает откалиброванное правило: у строки без
             # подтверждений (на чистой машине это больше половины строк —

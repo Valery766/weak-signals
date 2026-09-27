@@ -101,6 +101,8 @@ export interface Trend {
   name_en: string;
   name_ru: string;
   probability: number;
+  assessed?: boolean;
+  data_quality?: { status: 'complete' | 'partial' | 'unavailable'; observed_features: number; total_features: number; unknown_sources: string[] };
   score: number;
   stage?: number;
   stage_ru?: string;
@@ -214,6 +216,7 @@ export interface ExcludedItem {
   name_en: string;
   name_ru: string;
   probability: number;
+  assessed?: boolean;
   score: number;
   exclusion_reason: string;
   /** Сигнал базы знаний методологов, который живой поиск не подтвердил. */

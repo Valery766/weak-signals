@@ -25,6 +25,8 @@
 
 from __future__ import annotations
 
+from collections import Counter
+
 import pytest
 
 from test_pipeline_budget import (ЛЛМ, Лента, Модель, ПамятныйКэш, ХОРОШАЯ_КАРТОЧКА,
@@ -66,13 +68,14 @@ def test_techcrunch_получает_название_и_компании_но_�
                            aliases=["tokenized money market", "tokenized mmf shares"],
                            companies=["Acme", "Beta", "Gamma"])
     assert "techcrunch" in stage2.EVIDENCE_NAME_AND_FIRMS
-    assert источники["techcrunch"].queries == ["tokenized mmf", "Acme", "Beta"], \
+    # Поиск фраз параллельный; состав и кратность обращений — контракт,
+    # порядок входа потоков в search — нет. Приоритет кандидатов проверяется отдельно.
+    assert Counter(источники["techcrunch"].queries) == Counter(["tokenized mmf", "Acme", "Beta"]), \
         "TechCrunch: название и до двух компаний, синонимов нет"
     # Бесплатные новостные источники синонимы по-прежнему получают.
-    assert источники["news"].queries == ["tokenized mmf", "tokenized money market",
-                                         "tokenized mmf shares", "Acme", "Beta"]
-    assert источники["gnews"].queries[:3] == ["tokenized mmf", "tokenized money market",
-                                              "tokenized mmf shares"]
+    фразы = Counter(["tokenized mmf", "tokenized money market", "tokenized mmf shares", "Acme", "Beta"])
+    assert Counter(источники["news"].queries) == фразы
+    assert Counter(источники["gnews"].queries) == фразы
     assert источники["openalex"].queries == ["tokenized mmf"], "науке — только название, как и было"
 
 

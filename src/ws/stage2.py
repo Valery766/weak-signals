@@ -3370,6 +3370,9 @@ def exclusion_reason(name: str, pred, feats: dict, docs: list[SourceDoc],
     хоть что-то из выдачи, снимает и сигналы организаторов — они считают
     слабым сигналом и swarm robotics со статьёй 2004 года.
     """
+    if not getattr(pred, "assessed", True):
+        return ("не проверено: источники не дали признаков для классификации; "
+                "отказ источников не означает ни слабый сигнал, ни зрелую технологию")
     too_few = insufficient_evidence(docs)
     if too_few:
         return too_few
@@ -6443,6 +6446,8 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
         rows.append({
             "name_en": name, "name_ru": c.get("name_ru") or name,
             "probability": round(pred.probability, 3),
+            "assessed": getattr(pred, "assessed", True),
+            "data_quality": getattr(pred, "data_quality", {}),
             "predictors": pred.predictors[:6],
             "stage": stage, "stage_ru": STAGE_RU[stage],
             "trend": trend, "trend_ru": TREND_RU[trend],
@@ -6654,6 +6659,13 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
         # Что система сама считает неподтверждённым в тексте карточки: пусть это
         # видит и жюри, а не только лог.
         r["card"]["card_warnings"] = list(c.get("card_warnings") or [])
+        if r.get("data_quality", {}).get("status") == "partial":
+            quality = r["data_quality"]
+            r["card"]["card_warnings"].append(
+                "вероятность рассчитана при неполных данных: наблюдалось "
+                f"{quality['observed_features']} из {quality['total_features']} признаков; "
+                "неизвестные признаки имеют нулевой вклад. "
+                "Вероятность при отказах источников отдельно не валидирована")
         empty_fields += fill_empty_card_fields(r)
         for d, s in zip(r["documents"], c.get("sources_ru") or []):
             d["summary_ru"] = s
@@ -6845,6 +6857,8 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
         "also_included": also_rows,
         "excluded": [{**{k: r[k] for k in ("name_en", "name_ru", "probability",
                                            "exclusion_reason", "score")},
+                      **({"assessed": r["assessed"], "data_quality": r.get("data_quality", {})}
+                         if "assessed" in r else {}),
                       **({"knowledge_base": True} if r.get("knowledge_base") else {}),
                       **({"hypothesis": True} if r.get("hypothesis") else {})}
                      for r in excluded],

@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import ast
 import json
+from collections import Counter
 from dataclasses import replace
 from pathlib import Path
 
@@ -650,10 +651,14 @@ def test_гипотезе_достаются_два_обращения_веб_п
                            companies=["Acme Pay", "Beta"], ru_terms=["целевые деньги"],
                            wide=True, web_terms=hypotheses.HYP_YANDEX_TERMS,
                            feed_terms=hypotheses.HYP_GNEWS_TERMS)
-    assert ya.queries == ["purpose bound money", "целевые деньги"], "имя и русская формулировка, компании не идут"
+    # Задания выполняются параллельно: важны состав и число обращений,
+    # а не порядок входа потоков в заглушку источника.
+    assert Counter(ya.queries) == Counter(["purpose bound money", "целевые деньги"]), \
+        "ровно два обращения: имя и русская формулировка, компании не идут"
     assert gn.queries == ["purpose bound money"]
     # Бесплатной ленте — всё: синонимы, русская формулировка, компании.
-    assert {"programmable conditional money", "целевые деньги", "Acme Pay"} <= set(news.queries)
+    assert Counter(news.queries) == Counter(["purpose bound money", "programmable conditional money",
+                                           "целевые деньги", "Acme Pay", "Beta"])
 
 
 def test_широкий_поиск_реестра_потолками_не_ограничен():

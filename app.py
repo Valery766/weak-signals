@@ -2512,6 +2512,11 @@ def classify(req: ClassifyRequest, request: Request) -> dict:
             continue
         p = model.predict(feats.get(terms[n], {}))
         item = {**base, "query_en": terms[n], "threshold": round(float(model.threshold), 4), **p.to_dict()}
+        if not getattr(p, "assessed", True):
+            item["error"] = "не проверено: источники не дали признаков для классификации"
+        elif getattr(p, "data_quality", {}).get("status") == "partial":
+            item["warning"] = ("часть источников недоступна: неизвестные признаки имеют нулевой вклад; "
+                               "вероятность при неполных данных отдельно не валидирована")
         # Модель обучена на терминах из 1–4 слов: на длинном описательном имени
         # ряды источников разрежены, и вероятность завышена. Честно помечаем.
         if len(re.findall(r"[A-Za-z0-9][A-Za-z0-9+.\-]*", terms[n])) > 4:

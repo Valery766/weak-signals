@@ -34,12 +34,10 @@ STEP_ROW = {
     ROLE_CARD: "карточки",
     ROLE_HYP: "гипотезы аналитика",
 }
-# Модель каталога, которая по итогам замера 20.09.2026 проиграла на всех
-# сравнивавшихся шагах. С 25.09.2026 у неё ровно один шаг — гипотезы аналитика
-# (`ROLE_HYP`): там нужна широта памяти, а не скорость. На остальных шагах
-# документы не должны показывать её работающей.
+# Модель снимается 30.09.2026: с 27.09 она не используется по умолчанию.
+# Явный override остаётся доступен; живое A/B на гипотезах не проводилось.
 HEAVY = "qwen3-235b-a22b-fp8"
-HEAVY_ROLES = {ROLE_HYP}
+HEAVY_ROLES = set()
 
 
 def text(path: Path) -> str:
@@ -96,21 +94,15 @@ def test_readme_называет_те_же_модели(readme):
     строки = [s for s in readme.splitlines() if "`WS_LLM_MODEL_PARSE`" in s]
     assert len(строки) == 1, "README: строка с переменными шагов должна быть одна"
     строка = строки[0]
-    переменные, умолчания = строка.split("Умолчания — победители замера:")
+    переменные, умолчания = строка.split("Умолчания:")
+    умолчания = умолчания.split(". Первые пять", 1)[0]
     порядок = [ROLE_ENV[r] for r in ROLES]
     assert re.findall(r"`(WS_LLM_MODEL_[A-Z]+)`", переменные) == порядок
     assert re.findall(r"`([a-z0-9.\-]+)`", умолчания) == [ROLE_DEFAULTS[r] for r in ROLES]
 
 
-def test_крупная_модель_стоит_только_на_шаге_гипотез(methodology, env_example, readme):
-    """Qwen3 235B — модель ровно одного шага, гипотез аналитика.
-
-    На шагах замера 20.09.2026 она проиграла, и документы не должны показывать
-    её работающей там: таблица раскладки называет её только в строке гипотез,
-    `.env.example` не присваивает её рабочей переменной другого шага, README
-    называет её в строке переменных шагов (как умолчание `WS_LLM_MODEL_HYP`) и
-    там, где объясняется запас таймаута.
-    """
+def test_крупная_модель_не_используется_по_умолчанию(methodology, env_example, readme):
+    """Retiring 235B упоминается в README только как override или замер таймаута."""
     assert {r for r, m in ROLE_DEFAULTS.items() if m == HEAVY} == HEAVY_ROLES
     for role, name in STEP_ROW.items():
         стоит = display_name(HEAVY) == table_row(methodology, name)[1]
@@ -122,4 +114,13 @@ def test_крупная_модель_стоит_только_на_шаге_ги�
         assert HEAVY not in голая, f".env.example: {голая} включает крупную модель"
     for строка in readme.splitlines():
         if "Qwen3 235B" in строка or HEAVY in строка:
-            assert "WS_LLM_TIMEOUT_S" in строка or "WS_LLM_MODEL_HYP" in строка, f"README: {строка[:60]}…"
+            assert ("WS_LLM_TIMEOUT_S" in строка or "снимается 30.09.2026" in строка
+                    or "идентификатор" in строка), f"README: {строка[:60]}…"
+
+
+def test_readme_раскрывает_замену_без_живого_ab(readme):
+    """Замена модели гипотез не должна описываться как измеренная победа."""
+    assert "Умолчания — победители замера:" not in readme
+    assert "гипотезы — замена ради совместимости" in readme
+    assert "живое A/B на этом шаге не проводилось" in readme
+    assert "30.09–14.10.2026" in readme

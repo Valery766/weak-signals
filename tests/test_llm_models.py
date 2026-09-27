@@ -21,7 +21,7 @@ from ws.llm import (ENDPOINT, ENDPOINT_OPENAI, LLM, MODELS, ROLE_CARD, ROLE_CLAS
                     cache_key, display_name, model_id, read_answer, step_role,
                     strip_thinking, transport_of)
 
-MODEL_ENV = ("WS_LLM_MODEL", "WS_LLM_MODEL_PARSE", "WS_LLM_MODEL_EXTRACT",
+MODEL_ENV = ("WS_LLM_MODEL", "WS_LLM_MODEL_PARSE", "WS_LLM_MODEL_TERMS", "WS_LLM_MODEL_EXTRACT",
              "WS_LLM_MODEL_CLASSIFY", "WS_LLM_MODEL_CARD", "WS_LLM_MODEL_HYP",
              "WS_LLM_FALLBACK", "YC_MODEL")
 
@@ -117,16 +117,14 @@ def api(studio):
 
 
 def test_default_models_by_step(api):
-    """По умолчанию — победители замера 20.09, каждый на своём шаге.
-
-    Раскладка и её обоснование — docs/notes/2026-09-18-model-ab.md; здесь
-    закреплено только то, что менять её можно лишь вместе с замером.
-    """
+    """Все умолчания; гипотезы заменены ради совместимости без живого A/B."""
     assert api.model_for("разбор запроса") == "yandexgpt-5.1"
+    assert api.model_for("поисковые термины") == "qwen3.6-35b-a3b"
     assert api.model_for("извлечение технологий") == "qwen3.6-35b-a3b"
+    assert api.model_for("классификация кандидатов") == "yandexgpt-5.1"
     assert api.model_for("карточка") == "qwen3.6-35b-a3b"
-    # Гипотезы аналитика — единственный шаг крупной модели: широта памяти важнее скорости.
-    assert api.model_for("гипотезы аналитика") == "qwen3-235b-a22b-fp8"
+    assert api.model_for("гипотезы аналитика") == "qwen3.6-35b-a3b"
+    assert api.fallback == "yandexgpt-5.1"
     # Шаг классификации забирает stage2 через llm.model для ws.classifier.
     assert api.model == "yandexgpt-5.1"
     # Шаг без своей роли (перевод названий этапа 1) идёт на базовой модели.
@@ -148,24 +146,37 @@ def test_one_variable_returns_everything_to_yandexgpt(studio, monkeypatch):
     """`WS_LLM_MODEL` — один рычаг: все шаги обратно на YandexGPT."""
     monkeypatch.setenv("WS_LLM_MODEL", "yandexgpt-5.1")
     llm = LLM(api_key="k", folder="f")
-    assert {llm.model_for(s) for s in ("разбор запроса", "извлечение технологий",
-                                       "карточка", "перевод названий")} == {"yandexgpt-5.1"}
+    assert {llm.model_for(s) for s in (*llm_mod.ROLES, "перевод названий")} == {"yandexgpt-5.1"}
     assert llm.model == "yandexgpt-5.1"
 
 
-def test_per_step_variable_wins_over_common(studio, monkeypatch):
-    """Точечная переменная шага сильнее общей."""
+@pytest.mark.parametrize("role", llm_mod.ROLES)
+def test_per_step_variable_wins_over_common(studio, monkeypatch, role):
+    """Override каждой роли, включая прежнюю модель гипотез, сильнее общей."""
     monkeypatch.setenv("WS_LLM_MODEL", "yandexgpt-5.1")
-    monkeypatch.setenv("WS_LLM_MODEL_CARD", "qwen3-235b-a22b-fp8")
+    monkeypatch.setenv(llm_mod.ROLE_ENV[role], " qwen3-235b-a22b-fp8 ")
     llm = LLM(api_key="k", folder="f")
-    assert llm.model_for("карточка") == "qwen3-235b-a22b-fp8"
-    assert llm.model_for("извлечение технологий") == "yandexgpt-5.1"
+    assert llm.model_for(role) == "qwen3-235b-a22b-fp8"
+    assert {llm.model_for(r) for r in llm_mod.ROLES if r != role} == {"yandexgpt-5.1"}
 
 
-def test_explicit_model_pins_all_steps(studio):
+@pytest.mark.parametrize("value", ["", "   "])
+def test_empty_model_overrides_use_defaults(studio, monkeypatch, value):
+    """Пустые переменные окружения сохраняют defaults всех ролей и fallback."""
+    for var in MODEL_ENV:
+        monkeypatch.setenv(var, value)
+    llm = LLM(api_key="k", folder="f")
+    assert llm.step_models == llm_mod.ROLE_DEFAULTS
+    assert llm.model == llm.fallback == "yandexgpt-5.1"
+
+
+def test_explicit_model_pins_all_steps(studio, monkeypatch):
     """Модель, переданная в конструктор, закрепляется за всеми шагами."""
+    for var in MODEL_ENV:
+        monkeypatch.setenv(var, "qwen3-235b-a22b-fp8")
     llm = LLM(api_key="k", folder="f", model="yandexgpt")
-    assert {llm.model_for(s) for s in ("разбор запроса", "карточка")} == {"yandexgpt"}
+    assert {llm.model_for(s) for s in (*llm_mod.ROLES, "перевод названий")} == {"yandexgpt"}
+    assert llm.fallback == "yandexgpt"
 
 
 def test_classification_accepts_an_openai_only_model(studio, monkeypatch):
@@ -191,8 +202,8 @@ def test_yc_model_still_sets_base_model(studio, monkeypatch):
     monkeypatch.setenv("YC_MODEL", "yandexgpt")
     llm = LLM(api_key="k", folder="f")
     assert llm.model == "yandexgpt" and llm.model_for("перевод названий") == "yandexgpt"
-    # Шаги со своей моделью её не наследуют: умолчания остаются победителями.
-    assert llm.model_for("извлечение технологий") == "qwen3.6-35b-a3b"
+    # Шаги со своей моделью её не наследуют.
+    assert llm.step_models == llm_mod.ROLE_DEFAULTS
 
 
 # --------------------------------------------------------------------------
@@ -342,11 +353,12 @@ def test_cache_of_another_model_is_not_reused(api, studio, monkeypatch):
 # --------------------------------------------------------------------------
 
 
-def test_falls_back_to_spare_model(api, studio, caplog):
+@pytest.mark.parametrize("step", ["извлечение технологий", ROLE_HYP])
+def test_falls_back_to_spare_model(api, studio, caplog, step):
     """Основная модель шага недоступна — запрос доживает на запасной."""
     studio.fail = {"qwen3.6-35b-a3b"}
     with caplog.at_level("WARNING"):
-        text = api.complete("извлечение технологий", "система", "документы")
+        text = api.complete(step, "система", "документы")
 
     assert text == studio.text
     # Все попытки на основной модели, затем запасная. Число попыток берём из
@@ -355,7 +367,7 @@ def test_falls_back_to_spare_model(api, studio, caplog):
     assert studio.models == ["qwen3.6-35b-a3b"] * llm_mod.RETRIES + ["yandexgpt-5.1"]
     assert studio.requests[-1]["url"] == ENDPOINT
     assert api.calls[-1].model.startswith("YandexGPT 5.1 Pro"), "в model_log — та модель, что ответила"
-    assert api.calls[-1].step == "извлечение технологий"
+    assert api.calls[-1].step == step
     assert "запасную" in caplog.text
 
 
@@ -385,11 +397,12 @@ def test_pinned_model_never_silently_switches(studio):
     assert set(studio.models) == {"qwen3.6-35b-a3b"}
 
 
-def test_spare_model_is_configurable(studio, monkeypatch):
+@pytest.mark.parametrize("step", ["извлечение технологий", ROLE_HYP])
+def test_spare_model_is_configurable(studio, monkeypatch, step):
     monkeypatch.setenv("WS_LLM_FALLBACK", "yandexgpt")
     studio.fail = {"qwen3.6-35b-a3b"}
     llm = LLM(api_key="k", folder="f")
-    llm.complete("извлечение технологий", "система", "документы")
+    llm.complete(step, "система", "документы")
     assert studio.models[-1] == "yandexgpt"
 
 
@@ -430,7 +443,7 @@ def test_model_plan_lists_step_and_model(api):
         ROLE_EXTRACT: "Qwen3.6-35B-A3B",
         ROLE_CLASSIFY: "YandexGPT 5.1 Pro",
         ROLE_CARD: "Qwen3.6-35B-A3B",
-        ROLE_HYP: "Qwen3 235B A22B FP8",
+        ROLE_HYP: "Qwen3.6-35B-A3B",
     }
 
 

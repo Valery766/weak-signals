@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import re
 import time
+from collections import Counter
 
 import pytest
 
@@ -544,10 +545,12 @@ def test_широкий_поиск_ходит_по_фразам_прессы_к�
     stage2.search_evidence(обычные, "tokenized mmf", 4,
                            aliases=["tokenized money market", "tokenized mmf shares", "tokenized fund"],
                            companies=["Acme", "Beta", "Gamma"], ru_terms=["токенизированные паи"])
-    assert обычные["gnews"].queries == ["tokenized mmf", "tokenized money market", "tokenized mmf shares",
-                                        "Acme", "Beta"]
-    assert обычные["yandex"].queries == ["tokenized mmf", "tokenized money market", "tokenized mmf shares",
-                                         "Acme", "Beta"], "русские фразы — только в широком режиме"
+    # map сохраняет порядок результатов, но вход в search из разных потоков
+    # не упорядочен. Мультимножество сохраняет проверку всех фраз и их кратности.
+    обычные_фразы = Counter(["tokenized mmf", "tokenized money market", "tokenized mmf shares",
+                            "Acme", "Beta"])
+    assert Counter(обычные["gnews"].queries) == обычные_фразы
+    assert Counter(обычные["yandex"].queries) == обычные_фразы, "русские фразы — только в широком режиме"
     assert обычные["openalex"].queries == ["tokenized mmf"]
 
     широкие = {k: Источник() for k in ("gnews", "news", "yandex", "techcrunch", "openalex")}
@@ -558,15 +561,16 @@ def test_широкий_поиск_ходит_по_фразам_прессы_к�
                            ru_terms=["токенизированные паи", "токенизированные фонды", "лишняя"], wide=True)
     # Лента Google News — самый дефицитный ресурс запроса: сигналу базы знаний
     # достаются название и одна формулировка прессы, компании в ленту не идут.
-    assert широкие["gnews"].queries == ["tokenized mmf", "tokenized money market"]
-    assert широкие["news"].queries[:6] == ["tokenized mmf", "tokenized money market", "tokenized mmf shares",
-                                           "tokenized fund", "tokenized cash", "tokenized treasuries"]
-    assert широкие["news"].queries[-4:] == ["Acme", "Beta", "Gamma", "Delta"]
-    assert "токенизированные паи" in широкие["yandex"].queries
-    assert "токенизированные фонды" in широкие["news"].queries and "лишняя" not in широкие["news"].queries
+    assert Counter(широкие["gnews"].queries) == Counter(["tokenized mmf", "tokenized money market"])
+    широкие_фразы = Counter(["tokenized mmf", "tokenized money market", "tokenized mmf shares",
+                            "tokenized fund", "tokenized cash", "tokenized treasuries",
+                            "токенизированные паи", "токенизированные фонды",
+                            "Acme", "Beta", "Gamma", "Delta"])
+    assert Counter(широкие["news"].queries) == широкие_фразы
+    assert Counter(широкие["yandex"].queries) == широкие_фразы
     # TechCrunch с 24.09.2026 — название и компании, без синонимов и в широком
     # режиме тоже (`EVIDENCE_NAME_AND_FIRMS`): его общий шаг задаёт время прогона.
-    assert широкие["techcrunch"].queries == ["tokenized mmf", "Acme", "Beta", "Gamma", "Delta"], \
+    assert Counter(широкие["techcrunch"].queries) == Counter(["tokenized mmf", "Acme", "Beta", "Gamma", "Delta"]), \
         "TechCrunch — название и компании, без синонимов"
     assert широкие["openalex"].queries == ["tokenized mmf"]
 
