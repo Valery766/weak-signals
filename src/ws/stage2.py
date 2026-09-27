@@ -4402,8 +4402,10 @@ def card_acceptance_reason(row: dict, topic: str = "") -> str:
                 or (field == "case" and value.startswith("Проверяемого кейса нет"))):
             missing.append(labels[field])
             continue
-        valid_refs = [i for i in refs_in(value) if 1 <= i <= len(docs)]
-        if not valid_refs and not (field == "explanation" and has_ref(value)):
+        references = refs_in(value)
+        valid_refs = [i for i in references if 1 <= i <= len(docs)]
+        facts_reference = field == "explanation" and not references and has_ref(value)
+        if len(valid_refs) != len(references) or (not valid_refs and not facts_reference):
             missing.append(labels[field] + " со ссылкой на подтверждение")
     if missing:
         return "не допущен в ТОП: неполная карточка, не подтверждены " + ", ".join(missing)

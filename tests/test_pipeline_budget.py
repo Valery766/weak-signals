@@ -3,10 +3,8 @@
 Экспертиза идёт две недели без присмотра, запросы произвольные, а к времени
 ответа есть требование. Поэтому проверяется не «быстро», а три вещи:
 
-1. ни одно из пяти полей карточки не может остаться пустой строкой — при
-   отказе модели там стоит явный текст и предупреждение, и позиция НЕ
-   получает понижение «кейс без организации-исполнителя» (причина была бы
-   названа неверная);
+1. неполная карточка не занимает место в ТОП. При отказе модели кандидат
+   исключается с причиной о незавершённой карточке, а не об организации;
 2. у шага карточек и у всего прогона есть бюджет времени: что не успели —
    названо поимённо, а не потеряно молча и не превращено в «ошибку по
    таймауту»;
@@ -129,7 +127,10 @@ class ЛЛМ:
         got = self.карточка(name_en) if callable(self.карточка) else self.карточка
         if got is None:
             raise RuntimeError("LLM недоступна на шаге «карточка»")
-        return dict(got)
+        result = dict(got)
+        result.setdefault("sources_ru", [f"Русское резюме подтверждения {i + 1}."
+                                          for i in range(len(docs))])
+        return result
 
 
 def документ(title: str, n: int, language: str = "en") -> SourceDoc:
@@ -139,13 +140,12 @@ def документ(title: str, n: int, language: str = "en") -> SourceDoc:
 
 
 ХОРОШАЯ_КАРТОЧКА = {
-    "description": "Описание технологии по документам.",
-    "advantage": "Преимущество для банка.",
+    "description": "Описание технологии по документам [1].",
+    "advantage": "Преимущество для банка [1].",
     "case": "Компания Acme внедрила решение [1].",
-    "explanation": "Почему это слабый сигнал.",
+    "explanation": "Почему это слабый сигнал [1].",
     "reports_assessment": "",
     "card_warnings": [],
-    "sources_ru": ["сводка документа"],
 }
 
 
@@ -310,22 +310,14 @@ def test_счётчик_прогресса_растёт_вместе_с_очер
 
 
 def test_при_отказе_модели_карточка_собирается_по_данным(monkeypatch, два_кандидата):
-    """Пустая строка недопустима ни в одном из обязательных полей, а позиция
-    ТОП без единого слова о технологии для жюри выглядит как брак: поля
-    собираются из документов, стадии, тренда и фактов — с пометкой."""
+    """Отказ карточки исключает кандидата с причиной о незавершённом тексте."""
     res, лог = прогон(monkeypatch, ЛЛМ(два_кандидата, карточка=None),
                       [c["name_en"] for c in два_кандидата])
 
-    assert res["trends"], "позиции обязаны остаться в ТОП"
-    for r in res["trends"]:
-        card = r["card"]
-        for поле in stage2.CARD_REQUIRED + ("case",):
-            assert card[поле].strip() and card[поле] != stage2.CARD_NOT_WRITTEN, поле
-        assert r["name_en"] in card["description"] and r["stage_ru"] in card["description"]
-        assert "RSS" in card["description"], "издания-подтверждения названы"
-        assert "launches in production" in card["case"], "кейс — свежее подтверждение"
-        assert any("собрана по данным" in w for w in card["card_warnings"])
-        assert r["card_failed"] is True and not stage2.card_is_written(r)
+    assert res["trends"] == []
+    assert {r["name_en"] for r in res["excluded"]} == {c["name_en"] for c in два_кандидата}
+    assert all("карточка не сформирована" in r["exclusion_reason"] for r in res["excluded"])
+    assert res["stats"]["качество_карточек"]["не_допущено"] == 2
     assert any("Карточек моделью не написано" in s for s in лог)
     assert res["stats"]["ограничение_времени"]["карточек не написано"] == 2
 
@@ -336,9 +328,8 @@ def test_позиция_без_карточки_не_получает_чужог
     res, лог = прогон(monkeypatch, ЛЛМ(два_кандидата, карточка=None),
                       [c["name_en"] for c in два_кандидата])
 
-    for r in res["trends"]:
-        assert "кейс без организации" not in (r.get("rank_penalty") or ""), r.get("rank_penalty")
-        assert r.get("case_missing") != "none"
+    assert len(res["excluded"]) == 2
+    assert all("кейс без организации" not in r["exclusion_reason"] for r in res["excluded"])
     assert not any("Кейсов без организации-исполнителя" in s for s in лог)
     assert not any("Позиций без проверяемого кейса" in s for s in лог)
 
@@ -361,29 +352,24 @@ def test_отказ_одной_карточки_не_трогает_соседн
     res, _ = прогон(monkeypatch, llm, имена)
 
     по_имени = {r["name_en"]: r for r in res["trends"]}
-    assert по_имени[имена[0]]["card_failed"] and имена[0] in по_имени[имена[0]]["card"]["description"]
+    assert set(по_имени) == {имена[1]}
+    assert [r["name_en"] for r in res["excluded"]] == [имена[0]]
+    assert "карточка не сформирована" in res["excluded"][0]["exclusion_reason"]
     assert по_имени[имена[1]]["card"]["description"] == ХОРОШАЯ_КАРТОЧКА["description"]
     assert not по_имени[имена[1]].get("card_failed")
 
 
 def test_пустое_обязательное_поле_написанной_карточки_заполняется(monkeypatch, два_кандидата):
-    """Модель вернула разбираемый JSON, но без «преимущества» и «объяснения».
-
-    Пустая строка в интерфейсе означает отсутствующий блок: жюри видит
-    карточку без обязательного раздела и без объяснения, почему его нет.
-    """
+    """Заполнение пустых полей заглушкой не делает карточку допустимой."""
     куцая = dict(ХОРОШАЯ_КАРТОЧКА, advantage="", explanation="   ")
     res, лог = прогон(monkeypatch, ЛЛМ(два_кандидата, карточка=куцая),
                       [c["name_en"] for c in два_кандидата])
 
-    r = res["trends"][0]
-    assert r["card"]["advantage"] == stage2.CARD_FIELD_EMPTY
-    assert r["card"]["explanation"] == stage2.CARD_FIELD_EMPTY
-    assert r["card"]["description"] == ХОРОШАЯ_КАРТОЧКА["description"], "чужое поле не трогаем"
-    предупреждения = " ".join(r["card"]["card_warnings"])
-    assert "потенциальное преимущество" in предупреждения
-    assert "почему это слабый сигнал" in предупреждения
-    assert not r.get("card_failed"), "карточка написана, просто небрежно"
+    assert res["trends"] == [] and len(res["excluded"]) == 2
+    for r in res["excluded"]:
+        assert "потенциальное преимущество" in r["exclusion_reason"]
+        assert "почему это слабый сигнал" in r["exclusion_reason"]
+        assert "неполная карточка" in r["exclusion_reason"]
     assert any("Пустых обязательных полей" in s for s in лог)
 
 
@@ -396,15 +382,13 @@ def test_пустая_оценка_по_отчётам_остаётся_пуст
 
 
 def test_отказ_карточки_не_выдаёт_оригинал_за_перевод(monkeypatch):
-    """Язык оригинала не доказывает, что русское резюме было получено."""
+    """Отказ генерации и перевода не оставляет кандидата в ТОП."""
     к = [кандидат("agentic payments")]
     res, _ = прогон(monkeypatch, ЛЛМ(к, карточка=None), ["agentic payments"])
 
-    документы = res["trends"][0]["documents"]
-    assert документы and all(d["auto_translated"] is False for d in документы)
-    assert all(d["translation_missing"] is True for d in документы)
-    assert any("русское резюме не получено" in w
-               for w in res["trends"][0]["card"]["card_warnings"])
+    assert res["trends"] == [] and len(res["excluded"]) == 1
+    assert "карточка не сформирована" in res["excluded"][0]["exclusion_reason"]
+    assert res["stats"]["качество_карточек"]["не_допущено"] == 1
 
 
 # --------------------------------------------------------------------------
@@ -422,10 +406,9 @@ def test_шаг_карточек_ограничен_сверху(monkeypatch, д
 
     assert time.time() - t0 < 4, "шаг не уложился в бюджет"
     assert any("Бюджет шага карточек исчерпан" in s for s in лог)
-    for r in res["trends"]:
-        assert r["card_failed"] and r["name_en"] in r["card"]["description"]
-        assert any("бюджет" in w for w in r["card"]["card_warnings"])
-    assert res["stats"]["ограничение_времени"]["карточек не написано"] == len(res["trends"])
+    assert res["trends"] == [] and len(res["excluded"]) == 2
+    assert all("карточка не сформирована" in r["exclusion_reason"] for r in res["excluded"])
+    assert res["stats"]["ограничение_времени"]["карточек не написано"] == len(res["excluded"])
 
 
 def test_карточка_дописанная_на_границе_бюджета_не_теряется(monkeypatch, два_кандидата):
