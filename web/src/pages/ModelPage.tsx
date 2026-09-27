@@ -216,7 +216,7 @@ function Passport({ card }: { card: ModelCard }) {
       : `${ruNumber(card.threshold)} (${percent(card.threshold, 0)})`],
     ['Признаков', card.n_features ?? null],
     ['Где используется', card.used_for],
-    ['Стиль терминов', card.terms_style],
+    ['Стиль терминов', card.terms_style ? displayText(card.terms_style) : card.terms_style],
     ['Признаки обучающей выборки', card.features ? <code>{card.features}</code> : null],
     ['Команда обучения', card.train_cmd ? <code>{card.train_cmd}</code> : null],
     ['Отчёт', card.report ? <code>{card.report}</code> : null],
