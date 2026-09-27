@@ -978,6 +978,33 @@ def _shutdown() -> None:
 
 app = FastAPI(title="Слабые сигналы", version="0.1", lifespan=lifespan)
 
+from ws.security import SECURITY_HEADERS, html_policy  # noqa: E402
+
+
+async def security_headers(request: Request, call_next):
+    response = await call_next(request)
+    for name, value in SECURITY_HEADERS.items():
+        response.headers[name] = value
+    if request.url.scheme == "https":
+        response.headers["Strict-Transport-Security"] = "max-age=31536000"
+    if response.headers.get("content-type", "").startswith("text/html"):
+        if request.url.path == "/docs":
+            from fastapi.openapi.docs import get_swagger_ui_html
+            trusted = get_swagger_ui_html(openapi_url=app.openapi_url,
+                                          title=app.title + " - Swagger UI").body.decode()
+            policy = html_policy(trusted, documentation=True)
+        elif request.url.path == "/redoc":
+            from fastapi.openapi.docs import get_redoc_html
+            trusted = get_redoc_html(openapi_url=app.openapi_url,
+                                    title=app.title + " - ReDoc").body.decode()
+            policy = html_policy(trusted, documentation=True)
+        else:
+            # Из файла/константы, не из динамического тела HTTP-ответа.
+            trusted = (globals().get("SPA_HTML") or INDEX_HTML) if request.url.path != "/v1" else INDEX_HTML
+            policy = html_policy(trusted)
+        response.headers["Content-Security-Policy"] = policy
+    return response
+
 
 @app.middleware("http")
 async def limit_body(request: Request, call_next):
@@ -1013,6 +1040,10 @@ async def access_log(request: Request, call_next):
                  request.method, request.url.path, response.status_code,
                  int((time.time() - t0) * 1000), client_ip(request))
     return response
+
+
+# Внешний слой: заголовки нужны и у раннего отказа limit_body (413).
+app.middleware("http")(security_headers)
 
 
 class AnalyzeRequest(BaseModel):

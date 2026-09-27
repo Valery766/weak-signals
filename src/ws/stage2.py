@@ -132,6 +132,7 @@ from pathlib import Path
 from . import hypotheses as hyp_channel
 from . import knowledge
 from .classifier import Classifier, OFFTOPIC, TECH
+from .relevance import document_direction_conflict
 from .features import FEATURE_RU, FeatureExtractor
 from .llm import LLM, CallLog, report_names_topic
 from .model import Stage1Model
@@ -6440,6 +6441,9 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
         reason = exclusion_reason(name, pred, feats, ed, name_stats=stats_name, today=today,
                                   core_stats=core_stats.get(name),
                                   companies=c.get("companies"), trusted_name=bool(kb_pass))
+        if not reason:
+            reason = document_direction_conflict(
+                f"{q.get('topic_en') or ''} {q.get('topic_ru') or text}", ed)
         if reason and kb_pass and reason.startswith(("недостаточно подтверждений",
                                                      "нет первичного подтверждения",
                                                      "подтверждение только со страниц")):

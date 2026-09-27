@@ -63,6 +63,7 @@
   th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line)}
   th{color:var(--dim);font-weight:500}
   code{background:var(--panel2);padding:2px 6px;border-radius:5px;font-size:12.5px}
+  .legacy-flex{flex:1}.mt8{margin-top:8px}.mt4{margin-top:4px}
 </style>
 </head>
 <body>
@@ -91,6 +92,17 @@
 const $ = s => document.querySelector(s);
 const out = $('#out'), status = $('#status'), meta = $('#meta');
 
+// HTML — только шаблон. Текст из документов/ответов никогда не исполняется.
+function escapeHTML(value){
+  return String(value??'').replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+function safeLink(value){
+  try {
+    const url=new URL(String(value));
+    return ['https:','http:'].includes(url.protocol)?escapeHTML(url.href):'#';
+  } catch { return '#'; }
+}
+
 const SUGGEST = ['artificial intelligence','quantum computing','battery technology',
   'gene editing','robotics','cybersecurity','photonics','hydrogen energy','biotechnology'];
 $('#chips').innerHTML = SUGGEST.map(s=>`<span class="chip" data-q="${s}">${s}</span>`).join('');
@@ -117,29 +129,29 @@ function card(t, years){
   const c = t.components||{};
   const comps = ['e','novelty','acceleration','persistence','diffusion','technicality','notability']
     .map(k=>{const v=c[k]??0; return `<div class="comp"><div class="n">${LABEL[k]}</div>
-      <div class="v">${v.toFixed(2)}</div><div class="barline"><i style="width:${Math.round(v*100)}%"></i></div></div>`;}).join('');
-  const inst = Object.keys(t.top_institutions||{}).slice(0,4).map(i=>`<span class="tag">${i}</span>`).join('');
-  const ctry = Object.keys(t.top_countries||{}).slice(0,5).map(i=>`<span class="tag">${i}</span>`).join('');
-  const ex = (t.examples||[]).map(e=>`<div class="ex"><a href="${e.id}" target="_blank" rel="noopener">${e.title||'без названия'}</a>
-      <br>${e.year||''} · ${e.source||'источник не указан'} · цитирований: ${e.cited??0}</div>`).join('');
+      <div class="v">${v.toFixed(2)}</div><div class="barline"><i data-width="${Math.max(0,Math.min(100,Math.round(v*100)))}"></i></div></div>`;}).join('');
+  const inst = Object.keys(t.top_institutions||{}).slice(0,4).map(i=>`<span class="tag">${escapeHTML(i)}</span>`).join('');
+  const ctry = Object.keys(t.top_countries||{}).slice(0,5).map(i=>`<span class="tag">${escapeHTML(i)}</span>`).join('');
+  const ex = (t.examples||[]).map(e=>`<div class="ex"><a href="${safeLink(e.id)}" target="_blank" rel="noopener noreferrer">${escapeHTML(e.title||'без названия')}</a>
+      <br>${escapeHTML(e.year||'')} · ${escapeHTML(e.source||'источник не указан')} · цитирований: ${escapeHTML(e.cited??0)}</div>`).join('');
   return `<div class="card">
     <div class="head">
-      <div class="rank">${t.rank}</div>
-      <div style="flex:1">
-        <p class="term">${t.term}</p>
+      <div class="rank">${escapeHTML(t.rank)}</div>
+      <div class="legacy-flex">
+        <p class="term">${escapeHTML(t.term)}</p>
         <div class="facts">
           <span>индекс <b>${t.score.toFixed(3)}</b></span>
-          <span>EScore <b>${t.escore}</b></span>
-          <span>первый год <b>${t.first_year??'—'}</b></span>
-          <span>рост <b>×${t.growth_x}</b></span>
+          <span>EScore <b>${escapeHTML(t.escore)}</b></span>
+          <span>первый год <b>${escapeHTML(t.first_year??'—')}</b></span>
+          <span>рост <b>×${escapeHTML(t.growth_x)}</b></span>
           <span>работ <b>${t.total_works.toLocaleString('ru')}</b></span>
         </div>
-        ${t.motivation?`<p class="mot">${t.motivation}</p>`:''}
+        ${t.motivation?`<p class="mot">${escapeHTML(t.motivation)}</p>`:''}
         ${spark(t.series, years)}
         <div class="grid">${comps}</div>
         <details><summary>Доказательная база, организации, страны</summary>
-          <div style="margin-top:8px">${inst||'<span class="tag">нет данных</span>'}</div>
-          <div style="margin-top:4px">${ctry||''}</div>
+          <div class="mt8">${inst||'<span class="tag">нет данных</span>'}</div>
+          <div class="mt4">${ctry||''}</div>
           ${ex||'<div class="ex">примеры работ не сохранены</div>'}
         </details>
       </div>
@@ -149,20 +161,21 @@ function card(t, years){
 
 function render(r){
   meta.hidden=false;
-  meta.innerHTML = `<span>область: <b>${r.area}</b></span>
-    <span>базовый период: <b>${r.base_period[0]}–${r.base_period[1]}</b></span>
-    <span>активный период: <b>${r.active_period[0]}–${r.active_period[1]}</b></span>
-    <span>кандидатов оценено: <b>${r.candidates_scored}</b></span>
-    <span>запросов к API: <b>${r.api_calls}</b></span>`;
+  meta.innerHTML = `<span>область: <b>${escapeHTML(r.area)}</b></span>
+    <span>базовый период: <b>${escapeHTML(r.base_period[0])}–${escapeHTML(r.base_period[1])}</b></span>
+    <span>активный период: <b>${escapeHTML(r.active_period[0])}–${escapeHTML(r.active_period[1])}</b></span>
+    <span>кандидатов оценено: <b>${escapeHTML(r.candidates_scored)}</b></span>
+    <span>запросов к API: <b>${escapeHTML(r.api_calls)}</b></span>`;
   out.innerHTML = r.trends.map(t=>card(t, r.years)).join('');
+  out.querySelectorAll('[data-width]').forEach(el=>{el.style.width=Number(el.dataset.width)+'%';});
 }
 
 async function poll(id){
   for(;;){
-    const j = await (await fetch('/api/job/'+id)).json();
-    if(j.status==='running'){ setStatus('<b>Считаю…</b> '+(j.stage||'')); await new Promise(r=>setTimeout(r,1200)); continue; }
-    if(j.status==='error'){ setStatus('<b>Ошибка:</b> '+j.error, true); return; }
-    setStatus('<b>Готово.</b> '+(j.log||[]).slice(-1)[0]);
+    const j = await (await fetch('/api/job/'+encodeURIComponent(id))).json();
+    if(j.status==='running'){ setStatus('<b>Считаю…</b> '+escapeHTML(j.stage||'')); await new Promise(r=>setTimeout(r,1200)); continue; }
+    if(j.status==='error'){ setStatus('<b>Ошибка:</b> '+escapeHTML(j.error), true); return; }
+    setStatus('<b>Готово.</b> '+escapeHTML((j.log||[]).slice(-1)[0]));
     render(j.result); return;
   }
 }
@@ -175,9 +188,9 @@ async function go(){
     const r = await fetch('/api/analyze',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({area, end_year:+$('#year').value, top:+$('#top').value})});
     const j = await r.json();
-    if(!r.ok){ setStatus('<b>Ошибка:</b> '+(j.detail||r.status), true); return; }
+    if(!r.ok){ setStatus('<b>Ошибка:</b> '+escapeHTML(j.detail||r.status), true); return; }
     await poll(j.job_id);
-  }catch(e){ setStatus('<b>Ошибка сети:</b> '+e.message, true); }
+  }catch(e){ setStatus('<b>Ошибка сети:</b> '+escapeHTML(e.message), true); }
   finally{ $('#go').disabled=false; }
 }
 $('#go').onclick = go;
@@ -187,17 +200,17 @@ $('#meth').onclick = async () => {
   const m = await (await fetch('/api/methodology')).json();
   meta.hidden=true;
   const rows = Object.entries(m.веса_составного_индекса)
-    .map(([k,v])=>`<tr><td>${LABEL[k]||k}</td><td><code>${k}</code></td><td>${v}</td>
-      <td>${m.описание_компонент[k]||''}</td></tr>`).join('');
+    .map(([k,v])=>`<tr><td>${escapeHTML(LABEL[k]||k)}</td><td><code>${escapeHTML(k)}</code></td><td>${escapeHTML(v)}</td>
+      <td>${escapeHTML(m.описание_компонент[k]||'')}</td></tr>`).join('');
   out.innerHTML = `<div class="card">
     <p class="term">Методология</p>
-    <p class="mot">${m.формула_EScore}</p>
-    <p class="mot">Источник формулы: ${m.источник_формулы}</p>
-    <p class="mot">Окно: базовый период ${m.окно.базовый_период_лет} года,
-       активный ${m.окно.активный_период_лет} лет.</p>
+    <p class="mot">${escapeHTML(m.формула_EScore)}</p>
+    <p class="mot">Источник формулы: ${escapeHTML(m.источник_формулы)}</p>
+    <p class="mot">Окно: базовый период ${escapeHTML(m.окно.базовый_период_лет)} года,
+       активный ${escapeHTML(m.окно.активный_период_лет)} лет.</p>
     <table><tr><th>Компонента</th><th>Ключ</th><th>Вес</th><th>Что означает</th></tr>${rows}</table>
     <details open><summary>Пороги отбора кандидатов (Porter)</summary>
-      <table>${Object.entries(m.пороги_Porter).map(([k,v])=>`<tr><td>${k.replace(/_/g,' ')}</td><td><b>${v}</b></td></tr>`).join('')}</table>
+      <table>${Object.entries(m.пороги_Porter).map(([k,v])=>`<tr><td>${escapeHTML(k.replace(/_/g,' '))}</td><td><b>${escapeHTML(v)}</b></td></tr>`).join('')}</table>
     </details>
   </div>`;
   setStatus('Методология сервиса. Те же значения используются в расчёте.');
@@ -205,12 +218,12 @@ $('#meth').onclick = async () => {
 
 fetch('/api/cached').then(r=>r.json()).then(d=>{
   if(!d.items.length) return;
-  const links = d.items.map(i=>`<span class="chip" data-file="${i.file}">${i.area} · ${i.end_year} · ${i.trends}</span>`).join('');
+  const links = d.items.map(i=>`<span class="chip" data-file="${escapeHTML(i.file)}">${escapeHTML(i.area)} · ${escapeHTML(i.end_year)} · ${escapeHTML(i.trends)}</span>`).join('');
   setStatus('Уже посчитано: '+links);
   status.onclick = async e => {
     if(!e.target.dataset.file) return;
-    const r = await (await fetch('/api/result/'+e.target.dataset.file)).json();
-    render(r); setStatus('<b>Из кэша:</b> '+r.area);
+    const r = await (await fetch('/api/result/'+encodeURIComponent(e.target.dataset.file))).json();
+    render(r); setStatus('<b>Из кэша:</b> '+escapeHTML(r.area));
   };
 });
 </script>

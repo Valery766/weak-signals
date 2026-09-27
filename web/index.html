@@ -9,19 +9,7 @@
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <meta name="theme-color" content="#ffffff" />
     <title>Слабые сигналы — поиск зарождающихся технологий</title>
-    <script>
-      // Тему ставим до первой отрисовки, иначе тёмная страница успевает
-      // моргнуть белым. Системную настройку не слушаем намеренно: тема
-      // меняется только по кнопке в шапке (см. src/theme.ts).
-      (function () {
-        try {
-          var saved = localStorage.getItem('weak-signals:theme');
-          document.documentElement.setAttribute('data-theme', saved === 'dark' ? 'dark' : 'light');
-        } catch (e) {
-          document.documentElement.setAttribute('data-theme', 'light');
-        }
-      })();
-    </script>
+    <script src="/theme-init.js"></script>
   </head>
   <body>
     <div id="root"></div>
