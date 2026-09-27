@@ -760,6 +760,7 @@ table.grid--also td { vertical-align: top; }
 .report-section h2 { font-size: 20px; }
 .report-section__en { font-size: 12.5px; font-family: var(--mono); color: var(--muted); margin-top: 2px; }
 .report-facts { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 2px; }
+.report-facts .pill { white-space: normal; max-width: 100%; overflow-wrap: anywhere; }
 
 /* Раздел одного сигнала. Шапка с фактами не отрывается от текста карточки. */
 .report-signal { scroll-margin-top: 70px; }

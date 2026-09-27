@@ -74,6 +74,16 @@ def declarations(css: str, selector: str) -> str:
     return " ".join(body for selectors, body in css_rules(css) if selector in selectors)
 
 
+def test_long_merged_names_wrap_at_desktop_width(styles: str):
+    screen = styles.split("@media (max-width:")[0]
+    # The desktop rule must not depend on a mobile breakpoint.
+    rule = next(body for selectors, body in css_rules(styles)
+                if ".report-facts .pill" in selectors and "max-width: 100%" in body)
+    assert "white-space: normal" in rule
+    assert "overflow-wrap: anywhere" in rule
+    assert styles.index(rule) < styles.index("@media print")
+
+
 @pytest.fixture(scope="module")
 def result() -> dict:
     return json.loads(read(FIXTURE))
