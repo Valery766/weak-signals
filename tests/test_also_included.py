@@ -180,12 +180,15 @@ def test_прогон_отдаёт_раздел_и_счётчики_сходят
     assert any("Также признаны слабыми сигналами" in s for s in лог)
 
 
-def test_карточки_пишутся_только_для_топ(monkeypatch):
-    """Каждая лишняя карточка — секунды ответа и оплаченные токены."""
+def test_карточки_пишутся_для_топ_и_ограниченного_резерва(monkeypatch):
+    """Резерв ограничен: не пишем карточки для всех включённых кандидатов."""
     res, _, llm = полный_прогон(monkeypatch, ИМЕНА, top=2)
 
     assert res["also_included"], "проверка имеет смысл, только когда раздел не пуст"
-    assert sorted(llm.написано) == sorted(r["name_en"] for r in res["trends"])
+    assert {r["name_en"] for r in res["trends"]} <= set(llm.написано)
+    assert len(llm.написано) == stage2.card_candidate_budget(2, len(ИМЕНА))
+    assert len(llm.написано) < len(ИМЕНА)
+    assert res["stats"]["качество_карточек"]["проверено"] == len(llm.написано)
     assert all("card" not in r for r in res["also_included"])
 
 
