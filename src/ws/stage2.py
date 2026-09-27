@@ -132,9 +132,11 @@ from pathlib import Path
 from . import hypotheses as hyp_channel
 from . import knowledge
 from .classifier import Classifier, OFFTOPIC, TECH
-from .relevance import document_direction_conflict
+from .relevance import (document_direction_conflict, card_documents_for_topic,
+                        card_direction_conflict)
 from .features import FEATURE_RU, FeatureExtractor
-from .llm import LLM, CallLog, report_names_topic
+from .llm import LLM, CallLog, report_names_topic, refs_in, has_ref
+from .case_evidence import research_case_supported
 from .model import Stage1Model
 from .sources import health, runctx
 from .sources.base import (BLOG, CODE, COMPANY, DATA, ENCYCLOPEDIA, MODEL, NEWS, PATENT,
@@ -4116,7 +4118,7 @@ def _add_penalty(row: dict, note: str) -> None:
 
 
 def case_without_organization(case: str, docs: list[dict]) -> bool:
-    """Кейс не называет организацию-исполнителя, а значит, кейсом не является.
+    """Отсечь кейс, подтверждённый только ником владельца репозитория.
 
     ТЗ требует в карточке пример применения: кто и что сделал. «Кто» — это
     компания, лаборатория или университет. Если единственная опора кейса —
@@ -4129,6 +4131,8 @@ def case_without_organization(case: str, docs: list[dict]) -> bool:
     ровно на тех, где в тексте стоял логин GitHub.
     """
     if not (case or "").strip():
+        return False
+    if research_case_supported(case, docs):
         return False
     refs = [int(m) for m in re.findall(r"\[(\d+)\]", case)]
     refs = [i for i in refs if 1 <= i <= len(docs)]
@@ -4177,15 +4181,12 @@ def drop_nameless_cases(rows: list[dict]) -> int:
 # подтверждениях действительно нет организации, которая бы это применила
 # («islanding detection methods»: восемь документов — статьи без внедрения).
 #
-# Отсюда решение. Выкидывать такую позицию из ТОП и брать замену — нельзя:
-# включённых кандидатов в среднем 24,6 на прогон, то есть запас всего ~10 при
-# 15 местах, а на прогонах по энергетике и инфраструктуре пусты 9 и 10 позиций
-# из 15 — заменить их нечем. Хуже того, замена бьёт ровно по слабым сигналам:
-# отсутствие названного исполнителя — признак ранней стадии, а не брака, и в
-# датасете организаторов такие сигналы есть. Поэтому поле не остаётся пустым,
-# а заполняется явной строкой о том, что организация-исполнитель в источниках
-# не названа, и позиция получает то же понижение ранга, что и кейс без
-# исполнителя: сигнал с проверяемым кейсом обязан стоять выше.
+# Исторически отсутствие организации заменялось явной строкой. По README
+# организаторов кейсом также может быть конкретное исследование. Теперь
+# допустимый исследовательский кейс сохраняется, а строка об отсутствии кейса
+# используется в диагностике исключённой позиции, но не заменяет кейс в ТОП.
+# `accept_complete_cards` выбирает только полные карточки из ограниченного
+# резерва. Если подходящих меньше запрошенного, выдача честно будет короче.
 CASE_ABSENT_REPO = ("Проверяемого кейса нет: во всех {n} подтверждениях единственный "
                     "названный исполнитель — владелец репозитория, а не компания, "
                     "лаборатория или университет.")
@@ -4206,10 +4207,8 @@ CASE_ABSENT_NODOCS = ("Проверяемого кейса нет: органи�
 # `card_warnings` оставался пуст. Позиция вдобавок получала понижение ранга
 # «кейс без организации-исполнителя» — причина в выдаче называлась неверная.
 #
-# Поэтому: пустая строка недопустима ни в одном из пяти полей. Позицию из ТОП
-# не выбрасываем и заменой не занимаемся (почему — см. комментарий к
-# `fill_missing_cases` ниже: запас включённых кандидатов мал, а отсутствие
-# карточки — не свойство сигнала, а сбой модели), но говорим об этом прямо.
+# Явные строки сохраняют причину сбоя для диагностики. Карточки со сбоем
+# исключаются из ТОП финальной приёмкой, но не считаются зрелой технологией.
 CARD_FIELDS = ("description", "advantage", "case", "explanation", "reports_assessment")
 CARD_NOT_WRITTEN = "карточка не сформирована: модель не ответила"
 CARD_NOT_WRITTEN_WARNING = (
@@ -4378,6 +4377,60 @@ def fill_missing_cases(rows: list[dict]) -> int:
             _add_penalty(r, "кейс без организации-исполнителя")
         n += 1
     return n
+
+
+def card_candidate_budget(top: int, included: int) -> int:
+    """Ограниченный резерв: не больше одной дополнительной карточки на место.
+
+    Неполная карточка не занимает место в ТОП, но и бесконечного добора нет:
+    время шага и лимит вызовов сохраняются. Короткая выдача честнее заглушек.
+    """
+    return min(max(0, int(included)), max(0, int(top)) * 2)
+
+
+def card_acceptance_reason(row: dict, topic: str = "") -> str:
+    """Минимальная проверяемость обязательных полей, не полный фактчекинг."""
+    if row.get("card_failed"):
+        return "не допущен в ТОП: карточка не сформирована, отказ модели или истёк бюджет времени"
+    card = row.get("card") or {}
+    missing = []
+    docs = row.get("documents") or []
+    labels = {**CARD_FIELD_RU, "case": "подтверждённый кейс-пример"}
+    for field in ("description", "advantage", "case", "explanation"):
+        value = str(card.get(field) or "").strip()
+        if (not value or value in (CARD_FIELD_EMPTY, CARD_NOT_WRITTEN)
+                or (field == "case" and value.startswith("Проверяемого кейса нет"))):
+            missing.append(labels[field])
+            continue
+        valid_refs = [i for i in refs_in(value) if 1 <= i <= len(docs)]
+        if not valid_refs and not (field == "explanation" and has_ref(value)):
+            missing.append(labels[field] + " со ссылкой на подтверждение")
+    if missing:
+        return "не допущен в ТОП: неполная карточка, не подтверждены " + ", ".join(missing)
+    case = str(card.get("case") or "")
+    if (case.lower().startswith("исследовательский пример")
+            and not research_case_supported(case, docs)):
+        return "не допущен в ТОП: исследовательский кейс не связан с конкретной научной публикацией"
+    if conflict := card_direction_conflict(topic, card):
+        return "не допущен в ТОП: " + conflict
+    if any(d.get("translation_missing") for d in docs):
+        return "не допущен в ТОП: не получены русские резюме всех иностранных подтверждений"
+    return ""
+
+
+def accept_complete_cards(rows: list[dict], top: int, topic: str = "") -> tuple[list[dict], list[dict]]:
+    """Устойчивый отбор: неполные названы с причиной, запасные занимают их места."""
+    accepted, rejected = [], []
+    for row in rows:
+        reason = card_acceptance_reason(row, topic)
+        if reason:
+            row["exclusion_reason"] = reason
+            rejected.append(row)
+        else:
+            row["case_type"] = ("research" if research_case_supported(
+                str(row["card"].get("case") or ""), row.get("documents") or []) else "organization")
+            accepted.append(row)
+    return accepted[:max(0, top)], rejected
 
 
 def order_top(rows: list[dict]) -> None:
@@ -6569,7 +6622,10 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
     # При равном ранге — по названию: тот же запрос обязан давать тот же ТОП.
     # Сначала — подтверждённые разметкой методологов (`KB_FIRST`), внутри групп — по рангу.
     included.sort(key=lambda r: (_kb_order(r), -r["rank_score"], r["name_en"]))
-    top_rows = select_top(included, top, area_words_early, name_stats,
+    # Проверяем небольшой резерв вместе с основными: раньше заполненность
+    # узнавалась после отбора и заменить негодную карточку было уже нечем.
+    card_pool_size = card_candidate_budget(top, len(included))
+    top_rows = select_top(included, card_pool_size, area_words_early, name_stats,
                           threshold=float(model.threshold))
     # Позиции ниже порога модели, не попавшие в ТОП, не исчезают: ТЗ требует
     # называть причину, по которой кандидат остался за пределами выдачи, а
@@ -6597,7 +6653,13 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
     # сколько стоит написать пятнадцать карточек.
     timings["канонизация и ранг"] = round(time.time() - t0 - sum(timings.values()), 1)
 
-    say(f"Пишу карточки для {len(top_rows)} сигналов")
+    card_topic = f"{text} {q.get('topic_ru', '')} {q.get('topic_en', '')}"
+    filtered_card_docs = 0
+    for r in top_rows:
+        before = list(r.get("documents") or [])
+        r["documents"] = card_documents_for_topic(card_topic, before)
+        filtered_card_docs += len(before) - len(r["documents"])
+    say(f"Пишу карточки: до {top} в ТОП, проверяю {len(top_rows)} с учётом резерва")
     def card(r):
         try:
             # Стадию и тренд отдаём в промпт как данность: объяснение в карточке
@@ -6713,6 +6775,23 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
     filled = fill_missing_cases(top_rows)
     if filled:
         say(f"Позиций без проверяемого кейса: {filled} — поле заполнено явной строкой")
+    checked_card_count = len(top_rows)
+    top_rows, rejected_cards = accept_complete_cards(top_rows, top, card_topic)
+    if rejected_cards:
+        bad_names = {r["name_en"] for r in rejected_cards}
+        included = [r for r in included if r["name_en"] not in bad_names]
+        existing_excluded = {r["name_en"] for r in excluded}
+        excluded.extend(r for r in rejected_cards if r["name_en"] not in existing_excluded)
+        say(f"Карточек не допущено в ТОП: {len(rejected_cards)}, причины названы; "
+            f"полных позиций {len(top_rows)} из {top}")
+    # Порог относится к окончательному ТОП, а не к пулу проверяемых карточек.
+    taken = {r["name_en"] for r in top_rows}
+    excluded_names = {r["name_en"] for r in excluded}
+    for r in included:
+        if r.get("below_threshold") and r["name_en"] not in taken and r["name_en"] not in excluded_names:
+            excluded.append({**r, "exclusion_reason": BELOW_THRESHOLD_REASON.format(
+                p=float(r.get("probability", 0.0)), thr=float(model.threshold))})
+            excluded_names.add(r["name_en"])
     order_top(top_rows)
     # Включённые, которым не хватило мест: отдаём отдельным разделом сразу под
     # ТОП, с номерами 16, 17, … — см. `also_included_rows`.
@@ -6804,6 +6883,13 @@ def run_query(text: str, llm: LLM, sources: dict, extractor: FeatureExtractor,
         # признаков, — это видно рядом в `candidates` и `excluded`.
         "top": len(top_rows),
         "top_requested": top,
+        "качество_карточек": {
+            "проверено": checked_card_count,
+            "не_допущено": len(rejected_cards),
+            "в_ТОП": len(top_rows),
+            "исследовательских_кейсов": sum(r.get("case_type") == "research" for r in top_rows),
+            "документов_соседней_отрасли_убрано": filtered_card_docs,
+        },
         # Включены, но стоят ниже ТОП: раздел «Также признаны слабыми сигналами».
         # `included` = `top` + `also_included` + ушедшие в исключённые как
         # «ниже порога модели» (они названы там поимённо).

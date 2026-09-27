@@ -43,6 +43,7 @@ import httpx
 
 from .sources import runctx
 from .sources.base import DATA, REPORT, has_phrase, normalize, phrase_forms
+from .case_evidence import research_case_supported
 
 log = logging.getLogger(__name__)
 
@@ -795,7 +796,7 @@ def clean_card(data, docs: list[dict], where: str = "") -> dict:
 
 
 def card_problems(data: dict, docs: list[dict], trend: int, name: str = "",
-                  name_en: str = "") -> list[str]:
+                  name_en: str = "", *, require_complete: bool = False) -> list[str]:
     """Претензии к карточке на русском — их текст уходит в повторный запрос.
 
     `name` — «англ. + рус.» для проверки общих слов, `name_en` — только
@@ -807,14 +808,29 @@ def card_problems(data: dict, docs: list[dict], trend: int, name: str = "",
     out.extend(f"поле {field}: {reason}"
                for field, _, reason in _card_grounding_issues(data, docs, f"{name_en} {name}"))
     case = data.get("case", "")
-    if case and CASE_VAGUE_RX.match(case):
+    research_case = research_case_supported(case, docs)
+    if case and not research_case and CASE_VAGUE_RX.match(case):
         out.append("поле case пересказывает документ вместо кейса: назови исполнителя "
                    "(компанию, проект, лабораторию, университет) по имени только из документа "
                    "и сохрани статус его действия (анонс, план или результат), "
                    "либо верни пустую строку")
-    elif case and not PROPER_RX.search(case):
+    elif case and not research_case and not PROPER_RX.search(case):
         out.append("в поле case нет названия компании, проекта или организации: назови исполнителя "
                    "по имени только из документа, не придумывай организацию, либо верни пустую строку")
+
+    # Проверяем обязательные поля ДО повтора. Раньше пустой advantage не
+    # считался ошибкой, а вырезанное finalize_card утверждение оставляло
+    # заглушку навсегда. Неподтверждённое не требуется выдумывать: при отсутствии
+    # данных поле остаётся пустым и позицию не допускает финальная приёмка.
+    for field in (("description", "advantage", "explanation") if require_complete else ()):
+        if not str(data.get(field) or "").strip():
+            out.append(f"обязательное поле {field} пусто: заполни только по документам; "
+                       "если подтверждений нет, оставь пустым, не придумывай утверждение")
+    if require_complete and not case:
+        out.append("поле case пусто: допустим конкретный исследовательский пример, "
+                   "а не только внедрение у компании. Если научный документ есть, "
+                   "назови его ТОЧНОЕ оригинальное название, номер [n] и статус "
+                   "«исследование» или «прототип»; не приписывай промышленное внедрение")
 
     for f in CARD_FIELDS:
         if data.get(f) and not has_ref(data[f]):
@@ -902,7 +918,8 @@ def finalize_card(data: dict, docs: list[dict], trend: int, name: str = "",
 
     # 2. Кейс без названного исполнителя — честнее пустого поля с пересказом.
     case = data.get("case", "")
-    if case and (CASE_VAGUE_RX.match(case) or not PROPER_RX.search(case)):
+    if (case and not research_case_supported(case, docs)
+            and (CASE_VAGUE_RX.match(case) or not PROPER_RX.search(case))):
         data["case"] = ""
         warn.append("кейс без названного исполнителя — поле очищено")
     elif case:
@@ -2746,9 +2763,15 @@ infrastructure, market, industry, innovation, trends, management, tools);
    (анонсировали, планируют, испытали, внедрили), где и когда, если это
    есть в документе; начинать с «В статье…», «В документе…», «В одной из
    публикаций…», «Рассматривается…», «Обсуждается…» запрещено; название
-   издания (The Financial Brand, Reuters) исполнителем не является; если ни
-   в одном документе нет названного исполнителя и его действия — верни пустую
-   строку "",
+   издания (The Financial Brand, Reuters) исполнителем не является.
+   ТЗ также допускает исследовательский пример: по цитируемой научной
+   публикации или препринту назови ТОЧНОЕ оригинальное название исследования
+   в кавычках, конкретный механизм/эксперимент из документа и номер [n].
+   Явно напиши «Исследовательский пример» или «прототип», не утверждай
+   промышленное внедрение и не придумывай организацию. Для такого примера
+   имя компании не требуется. Патент, общая обзорная заметка и рекламный
+   заголовок сами по себе экспериментом не являются. Если ни компания,
+   ни конкретный исследовательский пример документами не подтверждены — "",
  "explanation": 1–2 предложения — почему это именно слабый сигнал: стадия из
    вердикта методики, кто обсуждает (стартапы, исследователи, вендоры,
    регулятор) и динамика; про динамику пиши ТОЛЬКО то, что есть в строке
@@ -2840,7 +2863,7 @@ infrastructure, market, industry, innovation, trends, management, tools);
         data = clean_card(self.complete_json("карточка", self.CARD_SYSTEM, user, max_tokens=1500,
                                              retry_transport=False),
                           docs, name_en)
-        problems = card_problems(data, docs, trend, name, name_en)
+        problems = card_problems(data, docs, trend, name, name_en, require_complete=True)
         if problems:
             log.info("карточка «%s»: повтор, претензии: %s", name_en, "; ".join(problems))
             try:
@@ -2857,9 +2880,35 @@ infrastructure, market, industry, innovation, trends, management, tools);
             else:
                 # Второй ответ берём, только если он не хуже первого: иначе
                 # повтор может увести карточку в сторону.
-                if len(card_problems(again, docs, trend, name, name_en)) <= len(problems):
+                if len(card_problems(again, docs, trend, name, name_en, require_complete=True)) <= len(problems):
                     data = again
-        return finalize_card(data, docs, trend, name, name_en)
+        final = finalize_card(dict(data), docs, trend, name, name_en)
+        missing = [f for f in ("description", "advantage", "explanation") if not final.get(f)]
+        # Один ограниченный ремонт только потерянных обязательных полей;
+        # остальные тексты и номера источников остаются прежними. Проверка
+        # повторяется после ремонта, поэтому сторож внедрения не ослабляется.
+        if missing:
+            try:
+                patch = self.complete_json(
+                    "карточка (пустые поля)", self.CARD_SYSTEM,
+                    user + "\n\nВерни JSON ТОЛЬКО с полями " + ", ".join(missing)
+                    + ". Предыдущий ответ не подтвердил их. Опиши потенциальный "
+                      "эффект по тексту документов, не заявляй о завершённом внедрении. "
+                      "Ставь [n]. Если данных нет — пустая строка.",
+                    max_tokens=700, retry_transport=False)
+                if isinstance(patch, dict):
+                    repaired = dict(final)
+                    for f in missing:
+                        repaired[f] = normalize_refs(str(patch.get(f) or "").strip(), len(docs), name_en)
+                    previous_warnings = list(final.get("card_warnings") or [])
+                    final = finalize_card(repaired, docs, trend, name, name_en)
+                    # Повторная финализация не должна стирать сведения об
+                    # удалённых фрагментах неизменённых полей, например кейса.
+                    final["card_warnings"] = list(dict.fromkeys(
+                        previous_warnings + list(final.get("card_warnings") or [])))
+            except Exception as e:
+                log.warning("карточка «%s»: ремонт пустых полей не удался (%s)", name_en, e)
+        return final
 
     # --- 4. перевод названий пачкой ---------------------------------------
     NAME_SYSTEM = """Переведи названия технологий на русский так, как их называют

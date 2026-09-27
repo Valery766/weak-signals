@@ -140,7 +140,8 @@ def test_existing_single_retry_handles_grounding_failures(monkeypatch):
 
     monkeypatch.setattr(api, "complete_json", complete)
     out = api.write_card("distributed learning", "Распределённое обучение", docs, "", trend=1)
-    assert [step for step, _ in calls] == ["карточка", "карточка (повтор)"]
+    assert [step for step, _ in calls] == ["карточка", "карточка (повтор)",
+                                         "карточка (пустые поля)"]
     assert "только на заголовки" in calls[1][1]
     assert out["case"] == ""
     assert out["card_warnings"]
