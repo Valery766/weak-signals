@@ -16,7 +16,7 @@ export function saveLast(value: SavedQuery): void {
   try {
     sessionStorage.setItem(KEY, JSON.stringify(value));
   } catch {
-    // приватный режим браузера — просто работаем без восстановления
+    // приватный режим браузера – просто работаем без восстановления
   }
 }
 

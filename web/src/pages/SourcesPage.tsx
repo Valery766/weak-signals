@@ -80,7 +80,7 @@ export function SourcesPage() {
       <ul className="legend">
         {[1, 2, 3, 4].map((level) => (
           <li key={level}>
-            <TrustBadge level={level} /> — {TRUST_LABELS[level]}. {TRUST_HINTS[level]}
+            <TrustBadge level={level} /> – {TRUST_LABELS[level]}. {TRUST_HINTS[level]}
           </li>
         ))}
       </ul>

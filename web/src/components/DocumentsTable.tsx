@@ -1,5 +1,6 @@
 import { langRu, ruDate } from '../format';
 import type { SourceDocument } from '../types';
+import { displayText } from '../typography';
 import { TrustBadge } from './TrustBadge';
 
 /** Таблица источников сигнала: метаданные документа + русское резюме. */
@@ -47,21 +48,21 @@ function DocumentRows({ doc }: { doc: SourceDocument }) {
         <td>
           {doc.url ? (
             <a href={doc.url} target="_blank" rel="noopener noreferrer">
-              {doc.title}
+              {displayText(doc.title ?? '')}
             </a>
           ) : (
-            doc.title
+            displayText(doc.title ?? '')
           )}
           {reference && (
             <div className="doc-reference" title={checked ? `ссылка проверена ${ruDate(checked)}` : undefined}>
-              {reference}
+              {displayText(reference)}
               {checked ? `, проверен ${ruDate(checked)}` : ''}
             </div>
           )}
         </td>
         <td>{ruDate(doc.published)}</td>
-        <td>{doc.source_type ?? '—'}</td>
-        <td>{doc.source_name ?? '—'}</td>
+        <td>{displayText(doc.source_type ?? '–')}</td>
+        <td>{displayText(doc.source_name ?? '–')}</td>
         <td>{langRu(doc.language)}</td>
         <td>
           <TrustBadge level={doc.trust_level} />
@@ -72,7 +73,7 @@ function DocumentRows({ doc }: { doc: SourceDocument }) {
           <td colSpan={6}>
             <div className="summary-ru">
               {summary && doc.auto_translated && <span className="tag-auto">автоперевод</span>}
-              {text}
+              {displayText(text)}
             </div>
           </td>
         </tr>

@@ -2,10 +2,11 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { getModel } from '../api';
 import { Markdown } from '../components/Markdown';
 import { percent, ruNumber } from '../format';
+import { displayText } from '../typography';
 import type { Coefficient, ModelCard, ModelInfo } from '../types';
 
 /**
- * Страница «Модель»: показывает то, что реально отдаёт `GET /api/model` —
+ * Страница «Модель»: показывает то, что реально отдаёт `GET /api/model` –
  * рабочую модель и её роль, файл и вариант обучения, порог, число признаков,
  * честные метрики, команду воспроизведения и вариант для сравнения, если он
  * есть. В коде страницы нет ни одного зашитого числа, имени модели или файла:
@@ -42,7 +43,7 @@ export function ModelPage() {
   const others = cards.filter(([key]) => key !== working?.[0]);
   const warnings = data.warnings ?? [];
   const main = working?.[1];
-  // Коэффициенты верхнего уровня — рабочей модели. Если порог паспорта с ними
+  // Коэффициенты верхнего уровня – рабочей модели. Если порог паспорта с ними
   // не сходится, честно об этом говорим, а не показываем чужие числа молча.
   const thresholdMismatch =
     main?.threshold !== undefined && main.threshold !== null && data.threshold !== undefined
@@ -55,8 +56,8 @@ export function ModelPage() {
         <h1>Модель</h1>
         <p className="hero__lead">
           Логистическая регрессия на стандартизованных признаках открытых источников. Вклад признака
-          в конкретный вердикт равен коэффициенту, умноженному на стандартизованное значение, — поэтому
-          объяснение в карточке сигнала точное, а не приближённое. Ниже — паспорт модели, который
+          в конкретный вердикт равен коэффициенту, умноженному на стандартизованное значение, – поэтому
+          объяснение в карточке сигнала точное, а не приближённое. Ниже – паспорт модели, который
           сервис отдаёт по <code>GET /api/model</code>: чем считается запрос прямо сейчас.
         </p>
 
@@ -106,7 +107,7 @@ export function ModelPage() {
           )}
           {thresholdMismatch && (
             <p className="muted" style={{ fontSize: 12.5, marginTop: 8 }}>
-              Порог в паспорте модели — {ruNumber(main?.threshold)}: он отличается от порога верхнего
+              Порог в паспорте модели – {ruNumber(main?.threshold)}: он отличается от порога верхнего
               уровня ответа. Коэффициенты ниже относятся к порогу {ruNumber(data.threshold)}.
             </p>
           )}
@@ -145,7 +146,7 @@ export function ModelPage() {
       </div>
       <CoefTable items={data.coefficients} />
       <p className="pred__legend">
-        Синий коэффициент повышает вероятность отнесения к слабым сигналам, красный — понижает.
+        Синий коэффициент повышает вероятность отнесения к слабым сигналам, красный – понижает.
       </p>
 
       {others.map(([key, card]) => (
@@ -162,7 +163,7 @@ export function ModelPage() {
           <Checks checks={card.checks} />
           {card.coefficients && card.coefficients.length > 0 && (
             <details className="details">
-              <summary>Сильнейшие коэффициенты варианта — {card.coefficients.length}</summary>
+              <summary>Сильнейшие коэффициенты варианта – {card.coefficients.length}</summary>
               <CoefTable items={card.coefficients} />
             </details>
           )}
@@ -182,13 +183,13 @@ export function ModelPage() {
   );
 }
 
-/** Какая модель рабочая: та, что классифицирует запросы, иначе — по роли. */
+/** Какая модель рабочая: та, что классифицирует запросы, иначе – по роли. */
 function pickWorking(
   data: ModelInfo,
   cards: Array<[string, ModelCard]>,
 ): [string, ModelCard] | undefined {
   if (cards.length === 0) return undefined;
-  // query_model может прийти как «stage1 (откат)» — берём сам ключ.
+  // query_model может прийти как «stage1 (откат)» – берём сам ключ.
   const queryKey = (data.query_model ?? '').split(' ')[0].trim();
   return (
     cards.find(([key]) => key === queryKey) ??
@@ -257,7 +258,7 @@ function VariantState({ card }: { card: ModelCard }) {
   if (actual) {
     return (
       <>
-        {variant ?? '—'} <span className="tag-bad">в файле «{actual}» — отпечаток не совпал</span>
+        {variant ?? '–'} <span className="tag-bad">в файле «{actual}» – отпечаток не совпал</span>
       </>
     );
   }
@@ -268,7 +269,7 @@ function VariantState({ card }: { card: ModelCard }) {
   );
 }
 
-/** Метрики паспорта: скаляры строками, группы (CV, LOAO) — списком значений. */
+/** Метрики паспорта: скаляры строками, группы (CV, LOAO) – списком значений. */
 function Metrics({ metrics, title }: { metrics?: Record<string, unknown>; title: string }) {
   if (!metrics || Object.keys(metrics).length === 0) return null;
   const hints: Record<string, string> = {};
@@ -304,7 +305,7 @@ function Metrics({ metrics, title }: { metrics?: Record<string, unknown>; title:
             ) : (
               fmtValue(value)
             )}
-            {hints[key] && <span className="facts__hint">{hints[key]}</span>}
+            {hints[key] && <span className="facts__hint">{displayText(hints[key])}</span>}
           </span>,
         ])}
       />
@@ -347,7 +348,7 @@ function CoefTable({ items }: { items: Coefficient[] }) {
             return (
               <tr key={c.feature}>
                 <td style={{ fontFamily: 'var(--mono)', fontSize: 12.5 }}>{c.feature}</td>
-                <td>{c.ru ?? '—'}</td>
+                <td>{c.ru ?? '–'}</td>
                 <td className="num" style={{ color: positive ? 'var(--accent)' : 'var(--neg)' }}>
                   {positive ? '+' : '−'}
                   {Math.abs(c.coef).toFixed(2)}
@@ -366,7 +367,7 @@ function CoefTable({ items }: { items: Coefficient[] }) {
   );
 }
 
-/** Таблица «поле — значение»; пустые строки не показываем. */
+/** Таблица «поле – значение»; пустые строки не показываем. */
 function Facts({ rows }: { rows: Array<[string, ReactNode]> }) {
   const shown = rows.filter(([, value]) => value !== null && value !== undefined && value !== '');
   if (shown.length === 0) return null;
@@ -388,11 +389,11 @@ function Facts({ rows }: { rows: Array<[string, ReactNode]> }) {
 
 /** «вложенная_точность» → «вложенная точность». */
 function ruLabel(key: string): string {
-  return key.replace(/_/g, ' ');
+  return displayText(key.replace(/_/g, ' '));
 }
 
 function fmtValue(value: unknown): string {
   if (typeof value === 'boolean') return value ? 'да' : 'нет';
   if (typeof value === 'number') return ruNumber(value, 3);
-  return String(value);
+  return displayText(String(value));
 }

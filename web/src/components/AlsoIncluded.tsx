@@ -1,4 +1,5 @@
 import { percent, ruDate } from '../format';
+import { displayText } from '../typography';
 import type { AlsoIncluded, AlsoSource, HypothesisPassport, KnowledgePassport, Origin } from '../types';
 import { OriginBadge } from './Origin';
 import { TrustBadge } from './TrustBadge';
@@ -9,17 +10,17 @@ import { TrustBadge } from './TrustBadge';
  * Зачем он есть. ТЗ требует ТОП-15, и интерфейс до 21.09.2026 показывал ровно
  * его. Но правила отбора пропускают дальше больше кандидатов, чем пятнадцать:
  * модель признала их слабыми сигналами, ни одно правило исключения их не сняло
- * — им просто не хватило мест. Такая позиция не была видна нигде: в
+ * – им просто не хватило мест. Такая позиция не была видна нигде: в
  * «исключённых» её нет (её никто не исключал), в ТОП её нет (мест нет), и
  * человек, который ищет в выдаче знакомую ему технологию, честно считал, что
  * сервис её не нашёл. Раздел закрывает эту дыру.
  *
  * Чего здесь нет и почему. Карточки с описанием, преимуществом и кейсом у этих
  * позиций не пишутся: ТЗ требует карточку только для ТОП-15, а пишет её
- * языковая модель — это минуты работы и оплаченные токены на каждую позицию.
+ * языковая модель – это минуты работы и оплаченные токены на каждую позицию.
  * Поэтому показываем только то, что посчитано и проверяемо: вероятность
  * модели, стадию, тренд, причину понижения ранга и первичные документы.
- * Ровно это и сказано в интерфейсе одной строкой — ALSO_NOTE ниже.
+ * Ровно это и сказано в интерфейсе одной строкой – ALSO_NOTE ниже.
  *
  * Поле `also_included` в ответе сервиса появилось 21.09.2026. Прогоны старше
  * его не содержат, а ссылки на их отчёты у жюри останутся: всё, что делает
@@ -49,7 +50,7 @@ export interface AlsoRow {
 /** Строка интерфейса о том, почему у этих позиций нет карточек (ТЗ, п. «ТОП-15»). */
 export const ALSO_NOTE =
   'Карточек с описанием у этих позиций нет: ТЗ требует карточку только для ТОП-15, ' +
-  'и пишет её языковая модель — это время и деньги на каждую позицию. ' +
+  'и пишет её языковая модель – это время и деньги на каждую позицию. ' +
   'Показано то, что посчитано и проверяемо: вероятность модели, стадия, тренд, ' +
   'причина понижения ранга и первичные документы.';
 
@@ -64,7 +65,7 @@ function str(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() ? value.trim() : undefined;
 }
 
-/** Документы позиции: короткая форма `sources`, старая — `documents`. */
+/** Документы позиции: короткая форма `sources`, старая – `documents`. */
 function sourcesOf(item: AlsoIncluded): AlsoSource[] {
   const raw = Array.isArray(item.sources)
     ? item.sources
@@ -80,7 +81,7 @@ function sourcesOf(item: AlsoIncluded): AlsoSource[] {
 /**
  * Ответ сервиса → строки раздела.
  *
- * `topCount` — длина ТОП: по ней нумеруются позиции, у которых сервис не
+ * `topCount` – длина ТОП: по ней нумеруются позиции, у которых сервис не
  * прислал ранг. Мусор (не массив, не объекты, позиции без имени) отбрасывается
  * молча: раздел не имеет права уронить страницу с отчётом.
  */
@@ -110,13 +111,13 @@ export function alsoRows(items: AlsoIncluded[] | undefined | null, topCount = 0)
         : [],
     });
   }
-  // Порядок задаёт сервис рангом; при равных рангах — по названию, чтобы один
+  // Порядок задаёт сервис рангом; при равных рангах – по названию, чтобы один
   // и тот же ответ всегда читался одинаково.
   rows.sort((a, b) => a.rank - b.rank || a.name_en.localeCompare(b.name_en));
   return rows;
 }
 
-/** Заголовок раздела: «… (позиции 16–29)» — ровно те номера, что в таблице. */
+/** Заголовок раздела: «… (позиции 16–29)» – ровно те номера, что в таблице. */
 export function alsoHeading(rows: AlsoRow[]): string {
   if (rows.length === 0) return 'Также признаны слабыми сигналами';
   const first = rows[0].rank;
@@ -161,8 +162,8 @@ export function AlsoIncludedTable({ rows }: { rows: AlsoRow[] }) {
                 )}
               </td>
               <td className="num">{percent(r.probability)}</td>
-              <td>{r.stage_ru ?? '—'}</td>
-              <td>{r.trend_ru ?? '—'}</td>
+              <td>{r.stage_ru ?? '–'}</td>
+              <td>{r.trend_ru ?? '–'}</td>
               <td className="also__why">{r.rank_penalty ?? NO_PENALTY}</td>
               <td>
                 <SourceLinks sources={r.sources} />
@@ -175,7 +176,7 @@ export function AlsoIncludedTable({ rows }: { rows: AlsoRow[] }) {
   );
 }
 
-/** До трёх ссылок с датой, типом и уровнем доверия — метаданные те же, что в ТОП. */
+/** До трёх ссылок с датой, типом и уровнем доверия – метаданные те же, что в ТОП. */
 function SourceLinks({ sources }: { sources: AlsoSource[] }) {
   if (sources.length === 0) return <span className="muted">ссылок не передано</span>;
   return (
@@ -190,14 +191,14 @@ function SourceLinks({ sources }: { sources: AlsoSource[] }) {
           <li key={(url ?? '') + i}>
             {url ? (
               <a href={url} target="_blank" rel="noopener noreferrer">
-                {title}
+                {displayText(title)}
               </a>
             ) : (
-              title
+              displayText(title)
             )}
             <span className="also__doc-meta">
-              {when !== '—' && <> · {when}</>}
-              {kind && <> · {kind}</>}
+              {when !== '–' && <> · {when}</>}
+              {kind && <> · {displayText(kind)}</>}
             </span>
             {trust ? <TrustBadge level={trust} short /> : null}
           </li>

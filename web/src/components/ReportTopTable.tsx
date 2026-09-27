@@ -5,9 +5,9 @@ import type { Trend } from '../types';
 /**
  * Сводная таблица ТОП в начале отчёта: одна строка на сигнал.
  *
- * Жюри читает документ сверху вниз и должно увидеть весь ТОП на одном развороте —
+ * Жюри читает документ сверху вниз и должно увидеть весь ТОП на одном развороте –
  * с баллом и стадией, как требует ТЗ. Номер строки кликабелен: на экране это
- * якорь к разделу сигнала, на печати — просто номер раздела ниже по тексту.
+ * якорь к разделу сигнала, на печати – просто номер раздела ниже по тексту.
  */
 export function ReportTopTable({ trends }: { trends: Trend[] }) {
   if (trends.length === 0) return <p className="muted">ни один кандидат не прошёл отбор</p>;
@@ -42,11 +42,11 @@ export function ReportTopTable({ trends }: { trends: Trend[] }) {
               <td className="num">
                 <b>{t.score}</b> / 7
               </td>
-              <td>{t.stage_ru ?? '—'}</td>
-              <td>{t.trend_ru ?? '—'}</td>
+              <td>{t.stage_ru ?? '–'}</td>
+              <td>{t.trend_ru ?? '–'}</td>
               <td className="num">{percent(t.probability)}</td>
               <td className="num">{t.documents?.length ?? 0}</td>
-              <td className="num">{t.evidence_kinds ?? '—'}</td>
+              <td className="num">{t.evidence_kinds ?? '–'}</td>
             </tr>
           ))}
         </tbody>

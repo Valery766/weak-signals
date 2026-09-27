@@ -43,7 +43,7 @@ export function TrendCard({ trend, defaultOpen = false }: { trend: Trend; defaul
             <Predictors items={trend.predictors} />
           </div>
 
-          {/* Текст карточки — тот же компонент, что и в отчёте «Инсайт». */}
+          {/* Текст карточки – тот же компонент, что и в отчёте «Инсайт». */}
           <CardBlocks trend={trend} />
 
           {/* Позиция из базы знаний методологов: их формулировка, основание и источники. */}
@@ -52,7 +52,7 @@ export function TrendCard({ trend, defaultOpen = false }: { trend: Trend; defaul
             probabilityKind={trend.probability_kind}
             featuresSource={trend.features_source}
           />
-          {/* Позиция из гипотезы аналитика: что назвала модель и почему; документы — от живого поиска. */}
+          {/* Позиция из гипотезы аналитика: что назвала модель и почему; документы – от живого поиска. */}
           <HypothesisBlock hyp={trend.hypothesis} />
 
           <div className="block">

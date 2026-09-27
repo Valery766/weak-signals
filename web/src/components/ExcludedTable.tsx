@@ -9,7 +9,7 @@ import { ORIGIN_HYP, OriginBadge } from './Origin';
  * Причина приходит с бэкенда текстом и показывается как есть: список причин
  * растёт («название не подтверждено», «похоже на заголовок статьи»,
  * наследование зрелости от родительского названия), и интерфейс не должен их
- * перечислять у себя. Выделяем только начало причины — до двоеточия — и по
+ * перечислять у себя. Выделяем только начало причины – до двоеточия – и по
  * нему же считаем сводку «сколько кандидатов ушло по какой причине».
  */
 export function ExcludedTable({ items }: { items: ExcludedItem[] }) {
@@ -21,7 +21,7 @@ export function ExcludedTable({ items }: { items: ExcludedItem[] }) {
           {groups.map((g, i) => (
             <span key={g.head}>
               {i > 0 && ' · '}
-              {g.head} — {g.count}
+              {g.head} – {g.count}
             </span>
           ))}
         </p>
@@ -49,7 +49,7 @@ export function ExcludedTable({ items }: { items: ExcludedItem[] }) {
 
 function ExcludedRow({ item }: { item: ExcludedItem }) {
   // Балл = стадия (1–4) + тренд (1–3), то есть у посчитанного кандидата он не
-  // меньше двух. Ноль означает, что кандидат отсеян до классификатора —
+  // меньше двух. Ноль означает, что кандидат отсеян до классификатора –
   // показывать за него «вероятность 0 %» было бы неправдой.
   const scored = (item.score ?? 0) > 0 && item.assessed !== false;
   const hint = item.assessed === false
@@ -66,10 +66,10 @@ function ExcludedRow({ item }: { item: ExcludedItem }) {
         <div className="card__name-en">{item.name_en}</div>
       </td>
       <td className="num" title={scored ? undefined : hint}>
-        {scored ? percent(item.probability) : '—'}
+        {scored ? percent(item.probability) : '–'}
       </td>
       <td className="num" title={scored ? undefined : hint}>
-        {scored ? `${item.score} / 7` : '—'}
+        {scored ? `${item.score} / 7` : '–'}
       </td>
       <td className="reason">
         <Reason text={item.exclusion_reason} />
@@ -78,9 +78,9 @@ function ExcludedRow({ item }: { item: ExcludedItem }) {
   );
 }
 
-/** Причина: начало (до двоеточия) выделяем, остальное — как прислал сервис. */
+/** Причина: начало (до двоеточия) выделяем, остальное – как прислал сервис. */
 function Reason({ text }: { text?: string }) {
-  if (!text) return <>—</>;
+  if (!text) return <>–</>;
   const cut = text.indexOf(':');
   if (cut < 0) return <b>{text}</b>;
   return (
@@ -91,14 +91,14 @@ function Reason({ text }: { text?: string }) {
   );
 }
 
-/** Сводка «причина — сколько»: по убыванию числа, при равенстве — по алфавиту. */
+/** Сводка «причина – сколько»: по убыванию числа, при равенстве – по алфавиту. */
 export function groupByReason(items: ExcludedItem[]): Array<{ head: string; count: number }> {
   const counts = new Map<string, number>();
   for (const it of items) {
     const head = reasonHead(it.exclusion_reason);
     if (!head) continue;
     // Длинная причина (например, с названием родительской технологии) в сводку
-    // идёт укороченной — полный текст всё равно стоит в таблице.
+    // идёт укороченной – полный текст всё равно стоит в таблице.
     const label = head.length > 60 ? `${head.slice(0, 57).trimEnd()}…` : head;
     counts.set(label, (counts.get(label) ?? 0) + 1);
   }

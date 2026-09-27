@@ -29,7 +29,7 @@ const POLL_MS = 1500;
  * PDF, поэтому она построена по структуре документа: титульная шапка с
  * реквизитами запроса, сводка со счётчиками, таблица ТОП, разделы по каждому
  * сигналу, перечень исключённых кандидатов и методический раздел «как
- * считалась оценка». Всё, что есть в отчёте, приходит из ответа сервиса —
+ * считалась оценка». Всё, что есть в отчёте, приходит из ответа сервиса –
  * страница ничего не досочиняет и ничего не прячет.
  *
  * Данные берём из состояния приложения, а при перезагрузке страницы
@@ -49,7 +49,7 @@ export function ReportPage() {
   const [note, setNote] = useState<string | null>(null);
   const timer = useRef<number | null>(null);
 
-  // Эта страница — последняя надежда жюри: ссылка на неё стоит и в блоке
+  // Эта страница – последняя надежда жюри: ссылка на неё стоит и в блоке
   // ошибки поиска, и в «недавних запросах». Поэтому опрос здесь такой же
   // упрямый, как в useJob: единичный 502 от nginx или перезапуск контейнера
   // не имеют права превращать живое задание в «Отчёт не собран».
@@ -81,7 +81,7 @@ export function ReportPage() {
             backgroundSince = since;
             if (Date.now() - since < BACKGROUND_MAX_MS) {
               setStage(job.stage ?? 'идёт поиск');
-              setNote('отведённое время вышло, но расчёт продолжается — ждём результат');
+              setNote('отведённое время вышло, но расчёт продолжается – ждём результат');
               timer.current = window.setTimeout(tick, POLL_MS * 2);
               return;
             }
@@ -119,7 +119,7 @@ export function ReportPage() {
           <code>{error}</code>
           <p className="error-box__rescue">
             Задание <code>{jobId}</code>. Если расчёт ещё идёт, страницу можно обновить через
-            несколько минут — результат сохраняется на сервере и открывается по этой же ссылке.
+            несколько минут – результат сохраняется на сервере и открывается по этой же ссылке.
           </p>
         </div>
         <p style={{ marginTop: 16 }}>
@@ -141,7 +141,7 @@ export function ReportPage() {
   const stats = result.stats;
   const trends = result.trends ?? [];
   const excluded = result.excluded ?? [];
-  // Позиции ниже ТОП: поля может не быть — отчёты прогонов до 21.09.2026 его не
+  // Позиции ниже ТОП: поля может не быть – отчёты прогонов до 21.09.2026 его не
   // содержат, и тогда раздел просто не печатается.
   const also = alsoRows(result.also_included, trends.length);
   const when = reportDate(finishedAt, saved?.jobId === jobId ? saved.savedAt : null);
@@ -150,7 +150,7 @@ export function ReportPage() {
   const cardModel = cardModelOf(result.model_log, result.model);
 
   // Тело документа отдельно от обёртки: при печати оно лежит внутри листа
-  // с повторяющимся колонтитулом (см. PrintSheet), на экране — просто блоки.
+  // с повторяющимся колонтитулом (см. PrintSheet), на экране – просто блоки.
   const body = (
     <>
       {/* ------------------------------ шапка ------------------------------ */}
@@ -188,13 +188,13 @@ export function ReportPage() {
           />
           <Meta term="Время поиска" value={seconds(stats?.seconds)} />
           {/* Адаптивная глубина: если стенд считал второй глубокий запрос рядом,
-              бюджеты этого прогона ×1 — жюри должно видеть это и причину. */}
+              бюджеты этого прогона ×1 – жюри должно видеть это и причину. */}
           {stats?.глубокий_поиск && (
             <Meta
               term="Режим поиска"
               value={
                 stats.глубина_снижена
-                  ? `глубокий, бюджеты ×${stats.глубина ?? 1} — ${stats.глубина_снижена}`
+                  ? `глубокий, бюджеты ×${stats.глубина ?? 1} – ${stats.глубина_снижена}`
                   : `глубокий: бюджеты ×${stats.глубина ?? 2}, все фразы в научные индексы`
               }
             />
@@ -211,7 +211,7 @@ export function ReportPage() {
           ← к поиску
         </Link>
         <span className="report__hint">
-          В диалоге печати выберите «Сохранить как PDF», поля — по умолчанию, фон включать не нужно.
+          В диалоге печати выберите «Сохранить как PDF», поля – по умолчанию, фон включать не нужно.
         </span>
       </div>
 
@@ -220,7 +220,7 @@ export function ReportPage() {
         <h2>Сводка запроса</h2>
         <div className="report__counters">
           <Counter value={fmt(stats?.documents)} label="документов обработано" />
-          <Counter value={String(stats?.sources_used?.length ?? '—')} label="источников" />
+          <Counter value={String(stats?.sources_used?.length ?? '–')} label="источников" />
           <Counter value={fmt(stats?.candidates)} label="кандидатов" />
           <Counter value={fmt(stats?.included)} label="признано сигналами" accent />
           <Counter value={fmt(stats?.excluded)} label="исключено с причиной" />
@@ -231,17 +231,17 @@ export function ReportPage() {
         <p className="report__summary">
           По запросу обработано <b>{fmt(stats?.documents)}</b>{' '}
           {plural(stats?.documents, 'документ', 'документа', 'документов')} из{' '}
-          <b>{stats?.sources_used?.length ?? '—'}</b>{' '}
+          <b>{stats?.sources_used?.length ?? '–'}</b>{' '}
           {plural(stats?.sources_used?.length, 'источника', 'источников', 'источников')}. Из{' '}
           <b>{fmt(stats?.candidates)}</b> кандидатов правила отбора пропустили{' '}
           <b>{fmt(stats?.included)}</b>, исключено с причиной <b>{fmt(stats?.excluded)}</b>;
-          с уверенностью выше 75 % — <b>{fmt(stats?.confident_75)}</b>. Карточки написаны для
+          с уверенностью выше 75 % – <b>{fmt(stats?.confident_75)}</b>. Карточки написаны для
           ТОП-{trends.length}
           {also.length > 0 && (
             <>
               , ещё <b>{also.length}</b>{' '}
               {plural(also.length, 'позиция названа', 'позиции названы', 'позиций названо')} ниже
-              ТОП — с вероятностью, стадией, трендом и ссылками, но без карточки
+              ТОП – с вероятностью, стадией, трендом и ссылками, но без карточки
             </>
           )}
           .
@@ -253,7 +253,7 @@ export function ReportPage() {
             <b>База знаний методологов:</b> {knowledgeSummary(stats?.knowledge_base)}
             {stats?.knowledge_base?.in_top !== undefined && (
               <>
-                {' '}— в ТОП <b>{stats.knowledge_base.in_top}</b>, ниже ТОП{' '}
+                {' '}– в ТОП <b>{stats.knowledge_base.in_top}</b>, ниже ТОП{' '}
                 <b>{stats.knowledge_base.below_top ?? 0}</b>, не подтверждено живым поиском{' '}
                 <b>{stats.knowledge_base.not_confirmed ?? 0}</b> (названы среди исключённых)
               </>
@@ -268,7 +268,7 @@ export function ReportPage() {
             <b>Гипотезы аналитика:</b> {hypothesesSummary(stats?.hypotheses)}
             {stats?.hypotheses?.in_top !== undefined && (
               <>
-                {' '}— в ТОП <b>{stats.hypotheses.in_top}</b>, ниже ТОП{' '}
+                {' '}– в ТОП <b>{stats.hypotheses.in_top}</b>, ниже ТОП{' '}
                 <b>{stats.hypotheses.below_top ?? 0}</b>, совпали с находками живого поиска{' '}
                 <b>{stats.hypotheses.merged ?? 0}</b>, не подтверждено документами{' '}
                 <b>{stats.hypotheses.not_confirmed ?? 0}</b>, снято фильтром и правилами{' '}
@@ -293,7 +293,7 @@ export function ReportPage() {
           {result.parsed?.topic_ru && <Meta term="Как разобран запрос" value={result.parsed.topic_ru} />}
         </dl>
 
-        {/* Поисковые фразы — отдельным блоком, а не строкой реквизитов: узких
+        {/* Поисковые фразы – отдельным блоком, а не строкой реквизитов: узких
             фраз до десятка, широких бывает под сорок, и в одну строку через
             «·» они читаются как сплошной текст. */}
         <SearchTerms parsed={result.parsed} />
@@ -304,7 +304,7 @@ export function ReportPage() {
         <h2>ТОП-{trends.length} слабых сигналов</h2>
         <p className="report-section__lead">
           Балл = стадия (1–4) + тренд (1–3). Порядок задан рангом: вероятность, балл и разнообразие
-          подтверждений. Подробности по каждому сигналу — в разделах ниже.
+          подтверждений. Подробности по каждому сигналу – в разделах ниже.
         </p>
         <ReportTopTable trends={trends} />
       </section>
@@ -326,7 +326,7 @@ export function ReportPage() {
             <SignalFacts trend={t} />
           </div>
 
-          {/* Текст карточки — тот же компонент, что и на странице поиска. */}
+          {/* Текст карточки – тот же компонент, что и на странице поиска. */}
           <CardBlocks trend={t} />
           <CardWarningsBlock trend={t} />
           <KnowledgeBlock
@@ -362,7 +362,7 @@ export function ReportPage() {
         <h2>Исключённые кандидаты</h2>
         <p className="report-section__lead">
           Кандидаты, которых сервис проверил и отсеял. Зрелые технологии, стандарты, хайп и шум
-          выводятся из ТОП с явной причиной — это требование ТЗ, а не умолчание интерфейса.
+          выводятся из ТОП с явной причиной – это требование ТЗ, а не умолчание интерфейса.
         </p>
         {excluded.length > 0 ? (
           <ExcludedTable items={excluded} />
@@ -422,8 +422,8 @@ function Counter({ value, label, accent = false }: { value: string; label: strin
 }
 
 /**
- * Дата отчёта. Сначала — когда сервис закончил задание (это дата документа),
- * потом — когда результат сохранён в сессии, и только затем текущее время.
+ * Дата отчёта. Сначала – когда сервис закончил задание (это дата документа),
+ * потом – когда результат сохранён в сессии, и только затем текущее время.
  */
 function reportDate(finishedAt: string | null, savedAt: number | null): number {
   if (finishedAt) {
@@ -434,7 +434,7 @@ function reportDate(finishedAt: string | null, savedAt: number | null): number {
 }
 
 function fmt(v: number | undefined): string {
-  return v === undefined || v === null ? '—' : v.toLocaleString('ru-RU');
+  return v === undefined || v === null ? '–' : v.toLocaleString('ru-RU');
 }
 
 function plural(n: number | undefined, one: string, few: string, many: string): string {

@@ -181,7 +181,7 @@ def test_абляция_контекста_совпадает_с_отчётом(
     """Числа абляции И-объёма в методологии и SOURCES берутся из отчёта модели."""
     report = text(DOCS / "model-report.md")
     строка = next(l for l in report.splitlines() if l.startswith("| контекст И-объёма"))
-    полная = next(l for l in report.splitlines() if l.startswith("| — (полный набор)"))
+    полная = next(l for l in report.splitlines() if l.startswith("| – (полный набор)"))
     без_acc, без_auc = строка.split("|")[2].strip(), строка.split("|")[6].strip()
     с_acc, с_auc = полная.split("|")[2].strip(), полная.split("|")[6].strip()
     ожидаем = (f"accuracy {без_acc.replace('.', ',')} и ROC-AUC {без_auc.replace('.', ',')}",

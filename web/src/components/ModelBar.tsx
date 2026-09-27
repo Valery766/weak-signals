@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import { ruNumber } from '../format';
+import { displayText } from '../typography';
 import type { ClassifierInfo, ModelLogEntry } from '../types';
 
 /**
- * Плашка «Модель: …» с раскрывающимся логом вызовов LLM. Рядом — классификатор,
+ * Плашка «Модель: …» с раскрывающимся логом вызовов LLM. Рядом – классификатор,
  * которым считались кандидаты этого запроса: жюри должно видеть не только
  * генеративную модель карточек, но и модель, принявшую решение.
  */
@@ -34,7 +35,7 @@ export function ModelBar({
             <span className="muted">
               {entries.length} {plural(entries.length, 'вызов', 'вызова', 'вызовов')}, токенов{' '}
               {tokensIn.toLocaleString('ru-RU')} → {tokensOut.toLocaleString('ru-RU')},{' '}
-              {/* Секунды — по-русски, через запятую: строку читает жюри. */}
+              {/* Секунды – по-русски, через запятую: строку читает жюри. */}
               {ruNumber(ms / 1000, 1)} с
             </span>
             <button className="disclosure" onClick={() => setOpen(!open)}>
@@ -46,7 +47,7 @@ export function ModelBar({
       {classifier?.name && (
         <div className="modelbar__head" style={{ marginTop: 6 }}>
           <span>
-            Кандидатов классифицировал: <b>{classifier.name}</b>
+            Кандидатов классифицировал: <b>{displayText(classifier.name)}</b>
           </span>
           {classifier.threshold !== undefined && (
             <>
@@ -87,11 +88,11 @@ export function ModelBar({
             <tbody>
               {entries.map((e, i) => (
                 <tr key={e.step + i}>
-                  <td>{e.step}</td>
-                  <td className="muted">{e.model ?? '—'}</td>
-                  <td className="num">{e.tokens_in ?? '—'}</td>
-                  <td className="num">{e.tokens_out ?? '—'}</td>
-                  <td className="num">{e.latency_ms ?? '—'}</td>
+                  <td>{displayText(e.step)}</td>
+                  <td className="muted">{e.model ?? '–'}</td>
+                  <td className="num">{e.tokens_in ?? '–'}</td>
+                  <td className="num">{e.tokens_out ?? '–'}</td>
+                  <td className="num">{e.latency_ms ?? '–'}</td>
                 </tr>
               ))}
             </tbody>

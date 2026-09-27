@@ -163,7 +163,7 @@ def test_каталог_отчётов(arch):
     каталог = json.loads((ROOT / "data" / "reports" / "catalog.json").read_text())["reports"]
     локальных = sum(1 for r in каталог if r.get("kind") == "local")
     assert локальных == 1, f"записей kind=local {локальных}, а текст говорит про одну"
-    assert f"{len(каталог)} документов — {len(каталог) - локальных} публичных отчёта" in arch, (
+    assert f"{len(каталог)} документов – {len(каталог) - локальных} публичных отчёта" in arch, (
         f"в architecture.md не сказано, что в каталоге {len(каталог)} документов, "
         f"из них {len(каталог) - локальных} публичных")
     # Тот же счёт стоял в трёх местах и везде был на единицу больше: форсайт
@@ -191,14 +191,14 @@ def test_разбивка_признаков(arch):
     assert f"{всего} числовых показателей" in arch
     assert f"**{в_модели}** из них" in arch
     assert f"{исключено} названы в `ws.features.NOT_IN_MODEL`" in arch
-    assert f"ещё {сырых} — сырые ряды" in arch
+    assert f"ещё {сырых} – сырые ряды" in arch
 
 
 def test_пороги_обеих_моделей_в_архитектуре(arch):
     from ws.model import Stage1Model
 
-    for файл, фраза in (("stage1.joblib", "Рабочий порог —\n0,38"),
-                        ("stage2.joblib", "у альтернативной модели — 0,36")):
+    for файл, фраза in (("stage1.joblib", "Рабочий порог –\n0,38"),
+                        ("stage2.joblib", "у альтернативной модели – 0,36")):
         порог = round(Stage1Model.load(str(ROOT / "data" / "model" / файл)).threshold, 2)
         assert f"{порог:.2f}".replace(".", ",") in arch, f"{файл}: нет порога в architecture.md"
         assert фраза in arch, f"{файл}: порог написан не там, где его ищут"

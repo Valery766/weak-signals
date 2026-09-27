@@ -10,15 +10,15 @@ import type { JobSummary } from '../types';
  * Зачем страница. Результаты лежат на сервере и открываются по постоянной
  * ссылке `/report/{job_id}`, но до 22.09.2026 попасть в них можно было только
  * через восемь чипсов «недавние запросы» на главной: всё, что старше, жюри не
- * видело вовсе, хотя оно никуда не девалось. Здесь видно каждый прогон — в том
+ * видело вовсе, хотя оно никуда не девалось. Здесь видно каждый прогон – в том
  * числе незавершённый и упавший, со своим статусом.
  *
  * Данные приходят готовыми строками `GET /api/jobs`; страница ничего не
- * досчитывает и обязана пережить любой пропуск полей — у старого задания нет
+ * досчитывает и обязана пережить любой пропуск полей – у старого задания нет
  * области, у незавершённого нет ни времени поиска, ни числа сигналов.
  */
 
-/** Сколько строк просим за раз. Потолок `limit` на сервере — 25. */
+/** Сколько строк просим за раз. Потолок `limit` на сервере – 25. */
 const PAGE = 25;
 
 /** Дальше сервер не пускает (`offset` ограничен 75), и это честно видно в подписи. */
@@ -69,7 +69,7 @@ export function ReportsPage() {
   }, [load]);
 
   // Порядок задаёт сервер, но архив всё равно сортирует сам: строки приходят
-  // из двух мест (память сервиса и база), и порядок — это обещание страницы.
+  // из двух мест (память сервиса и база), и порядок – это обещание страницы.
   const sorted = useMemo(
     () => [...rows].sort((a, b) => startedAt(b) - startedAt(a)),
     [rows],
@@ -120,7 +120,7 @@ export function ReportsPage() {
           <b>Не удалось получить список прогонов</b>
           <code>{error}</code>
           <p className="error-box__rescue">
-            Сам архив ничего не считает — он только читает список заданий. Отчёт по известному
+            Сам архив ничего не считает – он только читает список заданий. Отчёт по известному
             номеру задания по-прежнему открывается по адресу <code>/report/&lt;номер&gt;</code>.
           </p>
         </div>
@@ -128,7 +128,7 @@ export function ReportsPage() {
 
       {!error && ready && sorted.length === 0 && (
         <p className="empty">
-          Прогонов пока нет. <Link to="/">Сделайте первый запрос</Link> — он появится здесь.
+          Прогонов пока нет. <Link to="/">Сделайте первый запрос</Link> – он появится здесь.
         </p>
       )}
 
@@ -151,20 +151,20 @@ export function ReportsPage() {
                 <tr key={j.job_id}>
                   <td className="archive__when">{ruDateTimeIso(j.created_at ?? j.finished_at)}</td>
                   <td>
-                    <span className="archive__query">{j.query?.trim() || '—'}</span>
+                    <span className="archive__query">{j.query?.trim() || '–'}</span>
                     {j.status === 'error' && j.error && (
                       <span className="archive__error">{j.error}</span>
                     )}
                   </td>
-                  <td>{j.area?.trim() || '—'}</td>
+                  <td>{j.area?.trim() || '–'}</td>
                   <td>
                     <span className={'pill' + (STATUS_TONE[j.status ?? ''] ?? '')}>
-                      {STATUS_RU[j.status ?? ''] ?? j.status ?? '—'}
+                      {STATUS_RU[j.status ?? ''] ?? j.status ?? '–'}
                     </span>
                   </td>
-                  <td className="num">{j.status === 'done' ? (j.trends ?? '—') : '—'}</td>
+                  <td className="num">{j.status === 'done' ? (j.trends ?? '–') : '–'}</td>
                   <td className="num">
-                    {typeof j.seconds === 'number' ? seconds(j.seconds) : '—'}
+                    {typeof j.seconds === 'number' ? seconds(j.seconds) : '–'}
                   </td>
                   <td>
                     <Link to={`/report/${j.job_id}`}>открыть</Link>
@@ -191,7 +191,7 @@ export function ReportsPage() {
           <span className="muted">
             Показаны последние {sorted.length}{' '}
             {plural(sorted.length, 'прогон', 'прогона', 'прогонов')}
-            {sorted.length > MAX_OFFSET && ' — дальше архив не листается'}.
+            {sorted.length > MAX_OFFSET && ' – дальше архив не листается'}.
           </span>
         )}
       </div>
@@ -199,14 +199,14 @@ export function ReportsPage() {
   );
 }
 
-/** Строки двух страниц в одну, без повторов: одно задание — одна строка. */
+/** Строки двух страниц в одну, без повторов: одно задание – одна строка. */
 function merge(prev: JobSummary[], next: JobSummary[]): JobSummary[] {
   const byId = new Map(prev.map((j) => [j.job_id, j]));
   for (const j of next) byId.set(j.job_id, j);
   return [...byId.values()];
 }
 
-/** Когда задание начато; нет отметки — в конец списка, а не в начало. */
+/** Когда задание начато; нет отметки – в конец списка, а не в начало. */
 function startedAt(j: JobSummary): number {
   const ms = Date.parse(j.created_at ?? j.finished_at ?? '');
   return Number.isNaN(ms) ? 0 : ms;
