@@ -29,7 +29,6 @@ const AREA_CHIPS = [
 ];
 
 const FREE_CHIPS = [
-  'перспективные решения в финтехе',
   'что нового в защите моделей машинного обучения от атак',
 ];
 
@@ -51,10 +50,21 @@ export function SearchPage() {
   const result = state.result;
 
   // Недавние запросы переживают перезапуск сервиса: они лежат в базе.
+  // Разные прогоны одной формулировки не должны занимать весь список примеров.
   useEffect(() => {
     let alive = true;
-    getRecentJobs(8)
-      .then((items) => alive && setRecent(items.filter((i) => i.status === 'done')))
+    getRecentJobs(25)
+      .then((items) => {
+        if (!alive) return;
+        const seen = new Set<string>();
+        setRecent(items.filter((item) => {
+          if (item.status !== 'done') return false;
+          const query = item.query?.trim().toLocaleLowerCase('ru') ?? '';
+          if (!query || seen.has(query)) return false;
+          seen.add(query);
+          return true;
+        }).slice(0, 6));
+      })
       .catch(() => undefined);
     return () => {
       alive = false;
@@ -99,11 +109,10 @@ export function SearchPage() {
             rows={2}
             autoFocus
           />
-          {/* Подпись вместо флажка режима: время ответа названо честно, а
-              готовые прогоны шести тем датасета – рядом, кнопками ниже. */}
+          {/* Подпись вместо флажка режима: время ответа названо честно. */}
           <p className="search-box__mode" title="Тот же конвейер с бюджетами побольше: вдвое больше документов и кандидатов, все фразы в научные индексы.">
             Живой поиск по своей формулировке – до 20 минут (обычно 12–18).
-            <small>Шесть тем датасета уже посчитаны – кнопки ниже, ответ мгновенно; повтор любой формулировки отдаётся из базы.</small>
+            <small>Готовые результаты доступны в архиве; повтор той же формулировки возвращается из базы.</small>
           </p>
           <div className="search-box__row">
             <span className="search-box__hint">Ctrl / ⌘ + Enter – начать поиск</span>
@@ -133,38 +142,46 @@ export function SearchPage() {
           и причинами отсева.
         </p>
 
-        <div className="chips">
-          <span className="chips__label">Области ТЗ:</span>
-          {AREA_CHIPS.map((c) => (
-            <button className="chip" key={c} onClick={() => pick(c)} disabled={running}>
-              {c}
-            </button>
-          ))}
-        </div>
-        <div className="chips">
-          <span className="chips__label">Свободные формулировки:</span>
-          {FREE_CHIPS.map((c) => (
-            <button className="chip chip--free" key={c} onClick={() => pick(c)} disabled={running}>
-              {c}
-            </button>
-          ))}
-        </div>
-
-        {recent.length > 0 && !running && (
-          <div className="chips">
-            <span className="chips__label">Недавние запросы:</span>
-            {recent.map((j) => (
-              <Link
-                className="chip"
-                key={j.job_id}
-                to={`/report/${j.job_id}`}
-                title={`отчёт по запросу «${j.query}», сигналов: ${j.trends}`}
-              >
-                {j.query}
-              </Link>
-            ))}
+        <details className="details details--examples">
+          <summary>Примеры запросов</summary>
+          <div className="examples__group">
+            <h2>Области ТЗ</h2>
+            <div className="examples__grid">
+              {AREA_CHIPS.map((c) => (
+                <button className="chip" key={c} onClick={() => pick(c)} disabled={running}>
+                  {c}
+                </button>
+              ))}
+            </div>
           </div>
-        )}
+          <div className="examples__group">
+            <h2>Свободные формулировки</h2>
+            <div className="examples__grid">
+              {FREE_CHIPS.map((c) => (
+                <button className="chip chip--free" key={c} onClick={() => pick(c)} disabled={running}>
+                  {c}
+                </button>
+              ))}
+            </div>
+          </div>
+          {recent.length > 0 && !running && (
+            <div className="examples__group">
+              <h2>Недавние запросы</h2>
+              <div className="examples__grid">
+                {recent.map((j) => (
+                  <Link
+                    className="chip"
+                    key={j.job_id}
+                    to={`/report/${j.job_id}`}
+                    title={`отчёт по запросу «${j.query}», сигналов: ${j.trends}`}
+                  >
+                    {j.query}
+                  </Link>
+                ))}
+              </div>
+            </div>
+          )}
+        </details>
 
         {running && (
           <Progress

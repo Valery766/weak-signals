@@ -5,13 +5,13 @@ import { ruDateTimeIso, seconds } from '../format';
 import type { JobSummary } from '../types';
 
 /**
- * Архив отчётов: все прогоны сервиса одной таблицей.
+ * Архив отчётов: по умолчанию только готовые результаты.
  *
  * Зачем страница. Результаты лежат на сервере и открываются по постоянной
  * ссылке `/report/{job_id}`, но до 22.09.2026 попасть в них можно было только
  * через восемь чипсов «недавние запросы» на главной: всё, что старше, жюри не
- * видело вовсе, хотя оно никуда не девалось. Здесь видно каждый прогон – в том
- * числе незавершённый и упавший, со своим статусом.
+ * видело вовсе, хотя оно никуда не девалось. Незавершённые и упавшие прогоны
+ * остаются в архиве и доступны через фильтр, но не загромождают обычный список.
  *
  * Данные приходят готовыми строками `GET /api/jobs`; страница ничего не
  * досчитывает и обязана пережить любой пропуск полей – у старого задания нет
@@ -42,6 +42,7 @@ const STATUS_TONE: Record<string, string> = {
 export function ReportsPage() {
   const [rows, setRows] = useState<JobSummary[]>([]);
   const [filter, setFilter] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'done' | 'all'>('done');
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [ready, setReady] = useState(false);
@@ -77,20 +78,25 @@ export function ReportsPage() {
 
   const found = useMemo(() => {
     const needle = filter.trim().toLowerCase();
-    if (!needle) return sorted;
     return sorted.filter(
       (j) =>
-        (j.query ?? '').toLowerCase().includes(needle) ||
-        (j.area ?? '').toLowerCase().includes(needle),
+        (statusFilter === 'all' || j.status === 'done') &&
+        (!needle ||
+          (j.query ?? '').toLowerCase().includes(needle) ||
+          (j.area ?? '').toLowerCase().includes(needle)),
     );
-  }, [sorted, filter]);
+  }, [sorted, filter, statusFilter]);
+
+  const visibleCount = statusFilter === 'done'
+    ? sorted.filter((j) => j.status === 'done').length
+    : sorted.length;
 
   return (
     <div className="page">
       <section className="hero hero--tight">
         <h1>Архив отчётов</h1>
         <p className="hero__lead">
-          Все прогоны сервиса: запрос, когда он был сделан, сколько занял поиск и сколько сигналов
+          Готовые отчёты: запрос, когда он был сделан, сколько занял поиск и сколько сигналов
           попало в ТОП. Отчёт открывается по постоянной ссылке и не протухает.
         </p>
 
@@ -103,12 +109,21 @@ export function ReportsPage() {
             placeholder="поиск по тексту запроса"
             aria-label="Поиск по тексту запроса"
           />
+          <select
+            className="field archive__status"
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value as 'done' | 'all')}
+            aria-label="Статус отчётов"
+          >
+            <option value="done">Только готовые</option>
+            <option value="all">Все статусы</option>
+          </select>
           <span className="muted archive__count">
             {ready && !error && (
               <>
-                {found.length === sorted.length
-                  ? `прогонов: ${sorted.length}`
-                  : `найдено ${found.length} из ${sorted.length}`}
+                {found.length === visibleCount
+                  ? `${statusFilter === 'done' ? 'готовых' : 'прогонов'}: ${visibleCount}`
+                  : `найдено ${found.length} из ${visibleCount}`}
               </>
             )}
           </span>
@@ -177,7 +192,11 @@ export function ReportsPage() {
       )}
 
       {ready && found.length === 0 && sorted.length > 0 && (
-        <p className="empty">По запросу «{filter.trim()}» в архиве ничего не нашлось.</p>
+        <p className="empty">
+          {filter.trim()
+            ? `По запросу «${filter.trim()}» среди выбранных отчётов ничего не нашлось.`
+            : 'Готовых отчётов среди загруженных заданий пока нет. Другие статусы доступны через фильтр.'}
+        </p>
       )}
 
       <div className="archive__foot">
@@ -189,7 +208,7 @@ export function ReportsPage() {
         )}
         {!loading && !more && sorted.length > 0 && (
           <span className="muted">
-            Показаны последние {sorted.length}{' '}
+            Загружены последние {sorted.length}{' '}
             {plural(sorted.length, 'прогон', 'прогона', 'прогонов')}
             {sorted.length > MAX_OFFSET && ' – дальше архив не листается'}.
           </span>
