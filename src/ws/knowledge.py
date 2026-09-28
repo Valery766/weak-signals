@@ -84,15 +84,15 @@ REFERENCE_SOURCE = "Разметка методологов"
 def enabled(flag: bool | None = None) -> bool:
     """Включён ли канал: явный флаг запроса важнее переменной окружения.
 
-    По умолчанию ВЫКЛЮЧЕН (с 22.09.2026): организаторы ответили, что жюри
-    оценивает только живой поиск, а «поиск по совпадению запроса и базы знаний
-    оценен не будет». Канал остаётся режимом аналитика — сверкой реестра
-    известных сигналов с открытыми источниками — и включается явно: полем
-    запроса `use_knowledge_base` или `WS_KNOWLEDGE_BASE=1`.
+    Сверка с реестром включена по умолчанию для аналитика. Это не метрика
+    живого обнаружения: организаторы оценивают только сигнал, найденный
+    живым поиском. Поле `use_knowledge_base=false` или переменная
+    `WS_KNOWLEDGE_BASE=0` возвращают режим чистого живого поиска.
     """
     if flag is not None:
         return bool(flag)
-    return (os.getenv("WS_KNOWLEDGE_BASE") or "").strip().lower() in ("1", "true", "yes", "on", "да")
+    setting = os.getenv("WS_KNOWLEDGE_BASE")
+    return setting is None or setting.strip().lower() in ("1", "true", "yes", "on", "да")
 
 
 @lru_cache(maxsize=1)

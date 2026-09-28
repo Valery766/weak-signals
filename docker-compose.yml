@@ -39,6 +39,7 @@ services:
     environment:
       DATABASE_URL: postgresql+psycopg://signals:${POSTGRES_PASSWORD:-signals}@db:5432/signals
       WS_DATA_DIR: /data
+      WS_KNOWLEDGE_BASE: ${WS_KNOWLEDGE_BASE:-1}
       # Надёжность под жюри: пул воркеров, очередь, таймаут, дедупликация, лимит по IP.
       WS_QUERY_WORKERS: ${WS_QUERY_WORKERS:-2}
       WS_QUEUE_MAX: ${WS_QUEUE_MAX:-20}

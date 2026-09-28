@@ -152,9 +152,7 @@ def test_глубокий_результат_отдаётся_обычному_�
 
 
 def test_запрос_из_интерфейса_получает_готовый_глубокий_прогон(api):
-    """Интерфейс всегда шлёт use_knowledge_base=false, прогрев — не шлёт ничего.
-    Ключ дедупликации строится по фактическому режиму (сверка выключена и там,
-    и там), поэтому глубокий прогон шести тем достаётся жюри из интерфейса."""
+    """При отключённой сверке явное false и отсутствие поля используют один ключ."""
     deep = submit(api, "технологии периферийных вычислений (edge)", deep=True)
     wait_done(api, deep["job_id"])
     from_ui = submit(api, "Технологии периферийных вычислений (Edge)", use_knowledge_base=False)
@@ -162,6 +160,19 @@ def test_запрос_из_интерфейса_получает_готовый_
     # Сверка с реестром — другой ответ: у него свой ключ.
     with_registry = submit(api, "технологии периферийных вычислений (edge)", use_knowledge_base=True)
     assert with_registry["job_id"] != deep["job_id"] and not with_registry["deduplicated"]
+
+
+def test_аналитический_режим_по_умолчанию_имеет_свой_ключ(api, monkeypatch):
+    """После смены умолчания запрос без поля не подменяется живым поиском."""
+    monkeypatch.setenv("WS_KNOWLEDGE_BASE", "1")
+    default = submit(api, "инфраструктура для искусственного интеллекта", deep=True)
+    wait_done(api, default["job_id"])
+    explicit_on = submit(api, "инфраструктура для искусственного интеллекта",
+                         deep=True, use_knowledge_base=True)
+    assert explicit_on["job_id"] == default["job_id"] and explicit_on["deduplicated"]
+    live_only = submit(api, "инфраструктура для искусственного интеллекта",
+                       deep=True, use_knowledge_base=False)
+    assert live_only["job_id"] != default["job_id"] and not live_only["deduplicated"]
 
 
 def test_запрос_без_поля_deep_считается_глубоко_и_находит_сохранённый_глубокий_прогон(api):

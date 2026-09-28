@@ -36,7 +36,7 @@ export function SearchPage() {
   const { state, start } = useJobContext();
   const [text, setText] = useState(state.query);
   const [recent, setRecent] = useState<JobSummary[]>([]);
-  // База знаний методологов – второй канал кандидатов; выбор помнит браузер.
+  // Режим аналитика включён по умолчанию; выбор помнит браузер.
   const [useKb, setUseKb] = useKnowledgeFlag();
   // Гипотезы аналитика – третий канал; по умолчанию включён, выбор помнит браузер.
   const [useHyp, setUseHyp] = useHypothesesFlag();
@@ -89,6 +89,12 @@ export function SearchPage() {
   return (
     <div className="page">
       <section className="hero">
+        <div className="hero__identity" aria-label="Лидеры цифровой трансформации 2026, задача Газпромбанк.Тех">
+          <span>ЛЦТ 2026</span>
+          <span className="hero__identity-sep" aria-hidden="true" />
+          <span>Газпромбанк.Тех</span>
+          <span className="hero__identity-team">решение unecon.tech</span>
+        </div>
         <h1>Поиск слабых сигналов</h1>
         {/* Одна фраза о сути – и сразу строка запроса. Подробности о том, как
             это устроено, стоят под полем: они нужны, но не должны стоять
@@ -111,7 +117,7 @@ export function SearchPage() {
           />
           {/* Подпись вместо флажка режима: время ответа названо честно. */}
           <p className="search-box__mode" title="Тот же конвейер с бюджетами побольше: вдвое больше документов и кандидатов, все фразы в научные индексы.">
-            Живой поиск по своей формулировке – до 20 минут (обычно 12–18).
+            Поиск по своей формулировке – до 20 минут (обычно 12–18).
             <small>Готовые результаты доступны в архиве; повтор той же формулировки возвращается из базы.</small>
           </p>
           <div className="search-box__row">
@@ -122,16 +128,16 @@ export function SearchPage() {
           </div>
         </div>
 
-        {/*
-          Сверка с реестром методологов – инструмент проверки, а не режим
-          обычного запроса: по умолчанию она выключена, и на первом экране ей
-          не место. Поэтому флажок убран под свёрнутый блок «Режим аналитика»
-          под формой; подпись у самого флажка прежняя. Флажка «Глубокий поиск»
-          в форме больше нет: глубокий режим – умолчание сервиса.
-        */}
-        <details className="details details--analyst">
-          <summary>Режим аналитика</summary>
+        <div className="search-origin" aria-label="Выбранный источник кандидатов">
           <KnowledgeToggle value={useKb} onChange={setUseKb} disabled={running} />
+          <p>
+            {useKb
+              ? 'Режим аналитика: известные сигналы сверяются с открытыми источниками. Их происхождение отмечено в отчёте. Это не результат чистого живого обнаружения.'
+              : 'Только живой поиск: сервис сам обнаруживает кандидатов. Именно этот режим жюри сверяет с датасетом.'}
+          </p>
+        </div>
+        <details className="details details--analyst">
+          <summary>Дополнительные настройки</summary>
           <HypothesesToggle value={useHyp} onChange={setUseHyp} disabled={running} />
         </details>
 

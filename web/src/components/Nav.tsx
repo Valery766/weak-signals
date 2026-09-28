@@ -23,7 +23,7 @@ export function Nav({ reportJobId }: { reportJobId?: string | null }) {
           <BrandMark />
           <span className="nav__title">
             <b>Слабые сигналы</b>
-            <span>поиск зарождающихся технологий по открытым источникам</span>
+            <span>unecon.tech · ЛЦТ 2026 · задача Газпромбанк.Тех</span>
           </span>
         </Link>
         <div className="nav__links">

@@ -78,6 +78,12 @@ def test_канал_выключается_переменной_окружени
     assert knowledge.enabled(True) is True and knowledge.enabled(False) is False
 
 
+def test_канал_включён_если_переменная_не_задана(monkeypatch):
+    monkeypatch.delenv("WS_KNOWLEDGE_BASE", raising=False)
+    assert knowledge.enabled() is True
+    assert knowledge.enabled(False) is False
+
+
 def test_сигнал_узнаётся_по_своим_именам_а_не_по_фразам_прессы():
     """Фраза прессы «neuromorphic computing» есть у аналоговых вычислений в памяти —
     совпадение по ней отдало бы сигнал чужой находке, а второй сигнал с тем же
