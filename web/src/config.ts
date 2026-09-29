@@ -7,7 +7,7 @@ export const SERVICE_NAME = 'Слабые сигналы';
 export const TEAM = 'unecon.tech';
 
 /** Открытый репозиторий решения – ссылка из футера. */
-export const REPO_URL = 'https://github.com/Valery766/weak-signals';
+export const REPO_URL = 'https://sourcecraft.dev/lct-hackaton-2026/case-11-trend-analysis-finance-team-21';
 
 /** Подпись под отчётом и в колонтитуле: кто и чем сформировал документ. */
 export const REPORT_SIGNATURE = `${SERVICE_NAME} · ${TEAM} · ${SERVICE_HOST}`;
