@@ -232,3 +232,42 @@ def test_множитель_и_потолок_гипотез_совпадают_
     assert f"×{ru(stage2.HYP_RANK, 2)}, `WS_HYP_RANK`" in readme and "`WS_HYP_TOP_CAP`" in readme
     assert f"# WS_HYP_RANK={stage2.HYP_RANK}" in env
     assert f"# WS_HYP_TOP_CAP={stage2.HYP_TOP_CAP}" in env
+
+
+# --- число RSS-лент -------------------------------------------------------
+# Лент 45, и это число вписано руками в документы и в две строки интерфейса.
+# К 29.09.2026 интерфейс разошёлся с кодом: в подсказке уровня доверия и в
+# списке шагов конвейера стояло 49 — число вместе с уже снятыми мёртвыми
+# лентами, — а в демо-данных источник назывался «RSS-новости (34 ленты)».
+# Жюри видит эти строки на одном экране, поэтому расхождение ловим тестом.
+
+#: где число лент вписано текстом. Только интерфейс и демо-данные: в
+#: документации то же число встречается и как исторический замер («и это все
+#: 34 RSS-ленты» про опрос 15.09), а это не утверждение о сегодняшнем составе.
+FEED_TEXTS = [
+    ROOT / "web" / "src" / "api.ts",
+    ROOT / "web" / "src" / "format.ts",
+    ROOT / "web" / "mock" / "sources.json",
+]
+
+
+def test_число_rss_лент_совпадает_с_кодом():
+    """Интерфейс и демо-данные называют столько лент, сколько есть в коде."""
+    import sys
+
+    sys.path.insert(0, str(ROOT / "src"))
+    from ws.sources import feeds
+
+    live = len(feeds.FEEDS)
+    for path in FEED_TEXTS:
+        if not path.exists():
+            continue
+        body = text(path)
+        # «45 RSS-лент», «RSS-новости (45 лент)», «лент 45» — любое написание
+        found = {int(n) for n in re.findall(r"(\d+)\s+RSS-лент", body)}
+        found |= {int(n) for n in re.findall(r"RSS,\s*(\d+)\s+лент", body)}
+        wrong = found - {live}
+        assert not wrong, (
+            f"{path.relative_to(ROOT)}: число лент {sorted(wrong)}, "
+            f"а в ws.sources.feeds.FEEDS их {live}"
+        )

@@ -12,7 +12,7 @@ export const PIPELINE_STAGES: string[] = [
   'поиск публикаций: OpenAlex, Crossref',
   'поиск препринтов: arXiv',
   'поиск патентов: EPO',
-  'новости: 49 RSS-лент и архив TechCrunch',
+  'новости: 45 RSS-лент и архив TechCrunch',
   'код и продукты: GitHub, Hugging Face, Y Combinator',
   'извлечение названий технологий из найденных документов',
   'расчёт признаков по источникам',

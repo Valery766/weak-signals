@@ -71,7 +71,7 @@ export const TRUST_LABELS: Record<number, string> = {
 
 export const TRUST_HINTS: Record<number, string> = {
   1: 'OpenAlex, arXiv, Crossref, патенты EPO – подтверждение технической сути',
-  2: 'TechCrunch, 49 RSS-лент деловых и профильных СМИ, Википедия – стадия и внимание рынка',
+  2: 'TechCrunch, 45 RSS-лент деловых и профильных СМИ, Википедия – стадия и внимание рынка',
   3: 'GitHub, Hugging Face, Y Combinator, блоги вендоров – переход в код, продукты и стартапы',
   4: 'соцсети и агрегаторы – только как подтверждение, никогда как единственное основание',
 };

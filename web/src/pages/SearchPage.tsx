@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { getRecentJobs } from '../api';
 import type { JobSummary } from '../types';
@@ -76,9 +76,18 @@ export function SearchPage() {
   // ней в кэше лежит отдельно от результата с базой знаний. Поле `deep` не
   // шлём: режим выбирает сервис, и ключ дедупликации совпадает с сохранёнными
   // глубокими прогонами шести тем.
+  const box = useRef<HTMLTextAreaElement>(null);
+
+  // Пустое поле не гасит главную кнопку: выключенная кнопка на первом экране
+  // читается как сломанный сервис. Нажатие с пустым полем ставит в него
+  // курсор – это и есть подсказка, что вводить.
   const submit = () => {
     const value = text.trim();
-    if (value && !running) void start(value, { useKnowledgeBase: useKb, hypotheses: useHyp });
+    if (!value) {
+      box.current?.focus();
+      return;
+    }
+    if (!running) void start(value, { useKnowledgeBase: useKb, hypotheses: useHyp });
   };
 
   const pick = (value: string) => {
@@ -106,6 +115,7 @@ export function SearchPage() {
 
         <div className="search-box">
           <textarea
+            ref={box}
             value={text}
             onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => {
@@ -122,7 +132,7 @@ export function SearchPage() {
           </p>
           <div className="search-box__row">
             <span className="search-box__hint">Ctrl / ⌘ + Enter – начать поиск</span>
-            <button className="btn" onClick={submit} disabled={running || !text.trim()}>
+            <button className="btn" onClick={submit} disabled={running}>
               {running ? 'Идёт поиск…' : 'Найти слабые сигналы'}
             </button>
           </div>

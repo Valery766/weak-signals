@@ -213,7 +213,7 @@ h1, h2, h3, h4 { margin: 0; font-weight: 650; letter-spacing: -0.01em; line-heig
 .nav__link--active { color: var(--accent-dark); background: var(--accent-soft); font-weight: 600; }
 .nav__link--active:hover { color: var(--accent-dark); background: var(--accent-soft); }
 .nav__mock {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--warn-text);
   border: 1px solid var(--warn-line);
   background: var(--warn-soft);
@@ -251,7 +251,15 @@ h1, h2, h3, h4 { margin: 0; font-weight: 650; letter-spacing: -0.01em; line-heig
   .nav__title span { display: none; }
   .nav__tools { order: 1; margin-left: auto; }
   .nav__links { order: 2; width: 100%; margin-left: 0; gap: 4px; }
-  .nav__link { padding: 5px 10px; font-size: 13.5px; }
+  /* Нажимаемая область ссылок шапки была 31 px. Растёт область, а не
+     рисунок ссылки: палец требует сорока пикселей, глаз – нет. */
+  .nav__link {
+    display: inline-flex;
+    align-items: center;
+    min-height: 38px;
+    padding: 6px 11px;
+    font-size: 13.5px;
+  }
   .nav__mock-tail { display: none; }
   /* Шапка в два ряда выше обычной – переход по ссылке на сигнал не должен
      упирать заголовок раздела под неё. */
@@ -299,6 +307,9 @@ h1, h2, h3, h4 { margin: 0; font-weight: 650; letter-spacing: -0.01em; line-heig
 .search-box textarea {
   width: 100%;
   border: 0;
+  /* Своего отступа у поля нет: его левый край – это левый край панели,
+     по нему же выровнены строка режима и строка с кнопкой. */
+  padding: 0;
   outline: none;
   resize: none;
   font-family: inherit;
@@ -456,7 +467,7 @@ h1, h2, h3, h4 { margin: 0; font-weight: 650; letter-spacing: -0.01em; line-heig
 }
 .stat { background: var(--surface); padding: 12px 14px; }
 .stat b { display: block; font-size: 21px; font-weight: 650; font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
-.stat span { font-size: 11.5px; color: var(--muted); display: block; margin-top: 1px; line-height: 1.3; }
+.stat span { font-size: 12px; color: var(--muted); display: block; margin-top: 1px; line-height: 1.3; }
 .stat--accent b { color: var(--accent); }
 
 /* ---------- Плашка модели ---------- */
@@ -519,7 +530,7 @@ table.grid tbody tr:nth-child(even) > td { background: var(--row-tint); }
 
 .summary-ru { font-size: 13px; color: var(--text-2); max-width: 900px; }
 .tag-auto {
-  font-size: 10.5px;
+  font-size: 12px;
   color: var(--warn-text);
   border: 1px solid var(--warn-line);
   background: var(--warn-soft);
@@ -596,7 +607,7 @@ table.grid tbody tr:nth-child(even) > td { background: var(--row-tint); }
 .card__teaser { font-size: 13.5px; color: var(--text-2); margin-top: 6px; }
 .card__metric { text-align: right; }
 .card__metric b { display: block; font-size: 19px; font-weight: 650; font-variant-numeric: tabular-nums; }
-.card__metric span { font-size: 11px; color: var(--muted); display: block; line-height: 1.25; }
+.card__metric span { font-size: 12px; color: var(--muted); display: block; line-height: 1.25; }
 .card__score b { color: var(--accent); }
 .card__chevron { color: var(--muted); font-size: 12px; padding-top: 6px; }
 
@@ -692,7 +703,7 @@ table.grid--also td { vertical-align: top; }
 .report__meta--wide { grid-template-columns: 1fr; gap: 10px; margin-top: 16px; }
 .report__meta-item { min-width: 0; }
 .report__meta dt {
-  font-size: 10.5px;
+  font-size: 12px;
   text-transform: uppercase;
   letter-spacing: 0.05em;
   color: var(--muted);
@@ -711,7 +722,7 @@ table.grid--also td { vertical-align: top; }
    фраз бывает под сорок, и они сливаются в текст, который никто не читает. */
 .terms { margin: 16px 0 0; }
 .terms__label {
-  font-size: 10.5px;
+  font-size: 12px;
   text-transform: uppercase;
   letter-spacing: 0.05em;
   color: var(--muted);
@@ -767,7 +778,7 @@ table.grid--also td { vertical-align: top; }
   /* «1 мин 36 с» – одно значение и переносу не подлежит. */
   white-space: nowrap;
 }
-.report__counter span { font-size: 11px; color: var(--muted); display: block; margin-top: 1px; line-height: 1.3; }
+.report__counter span { font-size: 12px; color: var(--muted); display: block; margin-top: 1px; line-height: 1.3; }
 .report__counter--accent b { color: var(--accent); }
 .report__summary { margin: 0; max-width: 820px; }
 
@@ -946,7 +957,7 @@ table.grid.facts code { font-family: var(--mono); font-size: 12.5px; word-break:
 .kv { display: inline-flex; flex-wrap: wrap; gap: 6px; }
 
 .tag-ok, .tag-bad {
-  font-size: 10.5px;
+  font-size: 12px;
   border-radius: var(--radius-sm);
   padding: 0 5px;
   margin-left: 6px;
@@ -972,7 +983,7 @@ h2 .pill--kb { font-size: 12px; font-weight: 500; }
 .kb-block__note { color: var(--muted); font-size: 12.5px; margin: 10px 0 0; line-height: 1.45; }
 /* Подпись о режиме поиска под полем запроса – на месте бывшего флажка
    «Глубокий поиск»: те же отступы и кегль, чтобы форма не поехала. */
-.search-box__mode { margin: 0; padding: 10px 12px 4px; font-size: 14px; line-height: 1.4; }
+.search-box__mode { margin: 0; padding: 10px 0 4px; font-size: 14px; line-height: 1.4; }
 .search-box__mode small { display: block; color: var(--muted); font-size: 12px; line-height: 1.35; margin-top: 1px; }
 .kb-toggle { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px 4px; cursor: pointer; }
 .kb-toggle input { margin-top: 4px; }
@@ -1357,4 +1368,84 @@ table.grid--archive tbody tr:hover > td { background: var(--accent-soft); }
   .source-notice { background: #fff; border-color: #bbb; border-left-color: #666; }
   .source-notice b { color: #000; }
   .source-notice--info { border-left-color: #bbb; }
+}
+
+/* ---------- Телефон: доводка ----------
+
+   Отдельный блок и ограничен `screen`: печать пользуется своими правилами и
+   мобильных отступов получать не должна. Здесь только то, что проверяется
+   числом: высота нажимаемой области, ширина главной кнопки, размер полей.
+   Рисунок страницы не меняется. */
+@media screen and (max-width: 560px) {
+  /* Палец требует 44 px. Ссылки, кнопки-раскрывашки и переключатель темы
+     получают площадь, оставаясь той же величины на глаз. */
+  .nav__link { min-height: 44px; padding: 8px 12px; }
+  .nav__brand { min-height: 44px; }
+  .theme-toggle { width: 40px; height: 40px; }
+  /* Площадь добирается отступом, а не flex: при display:flex браузер
+     убирает у summary свой треугольник-указатель, и раскрывашка
+     переставала выглядеть раскрывашкой. */
+  .details summary { min-height: 44px; padding: 11px 0; }
+  .terms__more, .disclosure { min-height: 40px; display: inline-flex; align-items: center; }
+
+  /* Ссылки подвала стояли в одну строку по базовой линии: область нажатия
+     была 19 px. Разводим по вертикали и даём площадь. */
+  .site-footer__inner { align-items: flex-start; gap: 10px 24px; padding-left: 16px; padding-right: 16px; }
+  .site-footer__links { flex-wrap: wrap; white-space: normal; align-items: center; }
+  .site-footer__links a { display: inline-flex; align-items: center; min-height: 40px; }
+
+  /* Ссылки на документы в таблицах: строка списка источников сама по себе
+     невысокая, поэтому площадь нажатия добираем межстрочным интервалом. */
+  table.grid td a { line-height: 1.7; }
+
+  /* Ссылка в ячейке таблицы: площадь добирается отрицательным отступом,
+     строка таблицы от этого не растёт. */
+  table.grid td > a:only-child {
+    display: inline-flex;
+    align-items: center;
+    min-height: 40px;
+    margin: -10px 0;
+  }
+
+  /* Кнопки строки действий отчёта стояли в ряду разной высоты, 28 и 32 px.
+     Одна высота под палец и полная ширина ряда. */
+  .report__actions { gap: 10px; }
+  .report__actions .btn { min-height: 44px; font-size: 14px; }
+
+  /* Флажок «сверка с реестром» был 13 px. Нажимается вся плашка (это label),
+     но сам квадрат делаем крупнее: его надо видеть. */
+  .kb-toggle { padding: 12px 12px 8px; }
+  .kb-toggle input[type='checkbox'] { width: 20px; height: 20px; margin-top: 2px; }
+
+  /* Главная кнопка занимает всю ширину панели: так её не надо искать,
+     и палец попадает по ней не глядя. */
+  .search-box__row { flex-direction: column; align-items: stretch; gap: 10px; }
+  .search-box__row .btn { width: 100%; justify-content: center; min-height: 48px; font-size: 16px; }
+
+  /* Поля ввода: Safari на iOS увеличивает страницу, когда фокус попадает в
+     поле с кеглем меньше 16 px, и обратно её не уменьшает. */
+  .field, select, input[type='text'], input[type='search'] {
+    width: 100%;
+    min-height: 44px;
+    font-size: 16px;
+  }
+
+  /* Плашка «ЛЦТ 2026 · Газпромбанк.Тех» переносилась внутри скруглённой
+     рамки и превращалась в двухстрочный овал во всю ширину. Оставляем те же
+     слова строкой, без рамки: это подпись, а не кнопка. */
+  .hero__identity {
+    width: auto;
+    padding: 0;
+    border: 0;
+    background: none;
+    border-radius: 0;
+    gap: 4px 9px;
+    margin-bottom: 14px;
+  }
+}
+
+/* Подсказка про Ctrl/⌘ + Enter обращена к клавиатуре: на сенсорном экране
+   она занимает строку и ничего не значит. */
+@media (hover: none) and (pointer: coarse) {
+  .search-box__hint { display: none; }
 }

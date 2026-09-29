@@ -28,3 +28,5 @@ tools/screenshots/_tmp-*
 # служебные каталоги редакторов
 .claude/
 **/.claude/
+# портреты участников – персональные данные, хранятся вне репозитория
+docs/presentation-figures/photos/

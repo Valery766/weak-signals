@@ -1,13 +1,13 @@
-"""Схемы и графики для презентации — PNG 300 dpi в docs/presentation-figures/.
+"""Схемы и графики для презентации – PNG 300 dpi в docs/presentation-figures/.
 
     .venv/bin/python scripts/presentation_figures.py
 
 Все числа берутся из файлов репозитория (`data/model/stage1-metrics.json`,
 `docs/metrics-report.md` §7, `docs/SOURCES.md`, `docs/demo-script.md` §0) и
-продублированы здесь константами с указанием источника — чтобы расхождение
+продублированы здесь константами с указанием источника – чтобы расхождение
 было видно глазами, а не пряталось в коде.
 
-Палитра и шрифт — из слайда «Оформление» шаблона организаторов:
+Палитра и шрифт – из слайда «Оформление» шаблона организаторов:
 Montserrat, акценты #FF0053 / #FC3777 / #8A83D1 / #520978 / #310F53.
 
 Кадры интерфейса снимает tools/screenshots/shots-deck.js прямо со стенда.
@@ -26,6 +26,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.font_manager as fm
 import matplotlib.pyplot as plt
+from matplotlib.ticker import FuncFormatter
 from matplotlib.patches import FancyArrowPatch, FancyBboxPatch, Polygon
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -48,7 +49,7 @@ LINE = "#D8D5E0"           # производный светлый для рам
 DPI = 300
 
 
-#: Montserrat из brew — переменный шрифт; matplotlib берёт из него самое
+#: Montserrat из brew – переменный шрифт; matplotlib берёт из него самое
 #: тонкое начертание, поэтому один раз нарезаем статические 400 и 700.
 VAR_FONT = Path.home() / "Library" / "Fonts" / "Montserrat[wght].ttf"
 FONT_CACHE = Path(tempfile.gettempdir()) / "ws-montserrat-static"
@@ -57,6 +58,17 @@ FONT_CACHE = Path(tempfile.gettempdir()) / "ws-montserrat-static"
 def ensure_font() -> str:
     """Зарегистрировать Montserrat Regular/Bold; вернуть имя семейства."""
     if not VAR_FONT.exists():
+        # Переменного файла рядом нет (например, каталог перенесли) – ищем
+        # статические начертания, установленные в систему. Без Montserrat
+        # matplotlib берёт запасной шрифт, он шире, и подписи вылезают из
+        # плашек схем.
+        static = [p for d in (Path.home() / "Library" / "Fonts", Path("/Library/Fonts"),
+                              Path.home() / ".local" / "share" / "fonts")
+                  for p in sorted(d.glob("Montserrat-*.ttf")) if d.exists()]
+        if static:
+            for path in static:
+                fm.fontManager.addfont(str(path))
+            return "Montserrat"
         print("ВНИМАНИЕ: Montserrat не найден, схемы будут набраны шрифтом по умолчанию")
         return "DejaVu Sans"
     FONT_CACHE.mkdir(parents=True, exist_ok=True)
@@ -76,9 +88,19 @@ def ensure_font() -> str:
     return "Montserrat"
 
 
+def plural(n: int, one: str, few: str, many: str) -> str:
+    """Форма слова после числа: «из 71 признака», «из 70 признаков»."""
+    n = abs(n) % 100
+    if 11 <= n <= 14:
+        return many
+    return {1: one, 2: few, 3: few, 4: few}.get(n % 10, many)
+
+
 def setup() -> None:
     family = ensure_font()
     plt.rcParams.update({
+        # в Montserrat нет знака минус U+2212: деления оси рисуем дефисом
+        "axes.unicode_minus": False,
         "font.family": family,
         "font.size": 9,
         "text.color": INK,
@@ -169,27 +191,29 @@ def fig_stages() -> None:
          ("71 признак динамики по названию",
           "объём ряда, рост, год первого упоминания, наклон, зрелость"),
          ("логистическая регрессия, порог 0,38",
-          "вклад признака = коэффициент × значение — считается точно")],
-        "точность 0,819 при планке ТЗ 75–80 %   ·   96 сигналов из 100 на файле организаторов")
+          "вклад признака = коэффициент × значение – считается точно")],
+        "accuracy 0,819 при планке ТЗ 75–80 %   ·   96 сигналов из 100 на файле организаторов")
 
     stage(
         5, 41, "ЭТАП 2", "Живой поиск по открытым источникам",
         [("свободный запрос → 13 источников",
-          "≈ 1 100 документов и ≈ 300 кандидатов за один глубокий прогон"),
+          "около 1 100 документов и около 300 кандидатов за один глубокий прогон"),
          ("названия извлекаются из документов",
           "не из памяти языковой модели: без документа позиции нет"),
          ("правила исключения → ТОП-15",
-          "зрелые, стандарты, хайп, шум — каждый с причиной в таблице")],
-        "29 сигналов заказчика из 100 в ТОП-15   ·   ещё 27 — сразу ниже ТОП")
+          "зрелые, стандарты, хайп, шум – каждый с причиной в таблице")],
+        "29 сигналов заказчика из 100 в ТОП-15   ·   ещё 27 – сразу ниже ТОП")
 
     # связка между этапами
     arrow(ax, (50, 55.4), (50, 47.6), color=ROSE, lw=2.2, ms=12)
-    box(ax, 17, 48.2, 66, 6.2, fill="#54107A", edge=ROSE, r=1.6, z=6)
-    label(ax, 50, 51.3, "вердикт «слабый сигнал» на обоих этапах выносит одна и та же модель",
+    # Плашка связки по ширине этапов: в узкой (66 % ширины) фраза выходила
+    # за её края с обеих сторон.
+    box(ax, 5, 48.2, 90, 6.2, fill="#54107A", edge=ROSE, r=1.6, z=6)
+    label(ax, 50, 51.3, "вердикт «слабый сигнал» на обоих этапах выносит одна модель",
           size=8.8, color=WHITE, weight="bold", z=7)
 
     label(ax, 50, 2.0,
-          "датасет методологов — учебный материал модели и правил; во время запроса сервис к нему не обращается",
+          "датасет методологов – учебный материал модели и правил; во время запроса сервис к нему не обращается",
           size=8.0, color=ROSE)
     save(fig, "stages.png")
 
@@ -230,10 +254,11 @@ def fig_pipeline() -> None:
     arrow(ax, (23.5, 16), (23.5, 21.5), color=LAVENDER, lw=1.5, ms=8)
 
     box(ax, 53, 5, 47, 11, fill="#F6F0FA", edge="none", r=1.8)
-    label(ax, 76.5, 13.0, "парсинг · инференс · интерфейс", size=8.6,
+    # подпись в две строки внутри плашки: третья строка выпадала под неё
+    label(ax, 76.5, 12.6, "парсинг · инференс · интерфейс", size=8.6,
           color=PURPLE, weight="bold")
-    label(ax, 76.5, 10.0, "разнесены по контейнерам,\nкак требует ТЗ",
-          size=8.0, color=MUTED, linespacing=1.6, va="top")
+    label(ax, 76.5, 8.4, "разнесены по контейнерам, как требует ТЗ",
+          size=7.6, color=MUTED)
     save(fig, "pipeline.png")
 
 
@@ -276,6 +301,8 @@ def fig_features(top: int = 10) -> None:
     ax.set_xlim(-0.46, 0.46)
     ax.set_xlabel("вклад в вердикт: коэффициент модели", size=8.2, color=MUTED)
     ax.tick_params(axis="x", labelsize=7.6)
+    # десятичная запятая на оси – как на подписях столбцов («-0,382»)
+    ax.xaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:.1f}".replace(".", ",")))
     for s in ("top", "right", "left"):
         ax.spines[s].set_visible(False)
     ax.spines["bottom"].set_color(LINE)
@@ -290,14 +317,15 @@ def fig_features(top: int = 10) -> None:
     ax.text(-0.02, -0.85, "против сигнала ←", size=8.2, color=PURPLE,
             weight="bold", ha="right", va="center")
     fig.text(0.02, 0.972,
-             f"десять самых сильных из {d['n_features']} признаков модели",
+             f"десять самых сильных из {d['n_features']} "
+             f"{plural(d['n_features'], 'признака', 'признаков', 'признаков')} модели",
              size=8.4, color=MUTED, ha="left", va="top")
     save(fig, "features.png")
 
 
 # ------------------------------------------------------ 4. воронка этапа 2
 
-#: глубокие прогоны 23.09.2026 на стенде — docs/demo-script.md §0
+#: глубокие прогоны 23.09.2026 на стенде – docs/demo-script.md §0
 DEEP_RUNS = {"docs": (1018, 1334), "cands": (194, 433), "included": (49, 85)}
 
 
@@ -315,7 +343,7 @@ def fig_funnel() -> None:
         ("13 источников опрашиваются параллельно", "публикации, препринты, патенты, код, стартапы, пресса", 76),
         (f"{_rng(*DEEP_RUNS['docs'])} документов", "шесть глубоких прогонов 23.09 на стенде", 64),
         (f"{_rng(*DEEP_RUNS['cands'])} кандидата", "названия извлечены из самих документов", 50),
-        ("проверка названия и правила исключения", "зрелые · стандарты · хайп · шум — с причиной", 36),
+        ("проверка названия и правила исключения", "зрелые · стандарты · хайп · шум – с причиной", 36),
         (f"{_rng(*DEEP_RUNS['included'])} признано сигналами", "модель, балл «стадия + тренд», ранг", 24),
         ("ТОП-15 с карточками", "описание · преимущество · кейс · источники", 14),
     ]
@@ -359,9 +387,11 @@ def fig_sources() -> None:
         y -= h
         box(ax, 0, y, 100, h - 1.8, fill="#FBFAFD", edge=LINE, lw=1.0, r=1.6)
         box(ax, 2.0, y + h - 10.6, 6.6, 6.6, fill=col, edge="none", r=1.5, z=3)
-        label(ax, 5.3, y + h - 7.3, str(lvl), size=11.5, color=WHITE,
+        # на светлой заливке уровня 4 белая цифра не читалась – там она тёмная
+        light = col.upper() in ("#B9B4D8", ROSE.upper())
+        label(ax, 5.3, y + h - 7.3, str(lvl), size=11.5, color=DEEP if light else WHITE,
               weight="bold", z=4)
-        label(ax, 11.5, y + h - 7.3, f"уровень {lvl} — {title}", size=8.9,
+        label(ax, 11.5, y + h - 7.3, f"уровень {lvl} – {title}", size=8.9,
               color=INK, weight="bold", ha="left")
         label(ax, 11.5, y + h - 13.0, items, size=8.1, color=MUTED, ha="left")
         y -= 1.6
@@ -377,14 +407,14 @@ def fig_sources() -> None:
     label(ax, 50, top - 13.6,
           "у каждого документа: название, ссылка, дата, тип, язык и уровень доверия;\n"
           "иноязычный получает русское резюме с пометкой «автоперевод»;\n"
-          "Википедия стоит отдельно — она работает как индикатор зрелости",
+          "Википедия стоит отдельно – она работает как индикатор зрелости",
           size=7.8, color=MUTED, linespacing=1.7, va="top")
     save(fig, "sources.png")
 
 
 # ------------------------------------- 6. проверка процедурой заказчика
 
-#: docs/metrics-report.md §7.1 — глубокий поиск, стенд 23.09.2026
+#: docs/metrics-report.md §7.1 – глубокий поиск, стенд 23.09.2026
 THEMES = [
     ("Edge", 7, 4, 5),
     ("Финтех", 7, 3, 7),
@@ -393,7 +423,7 @@ THEMES = [
     ("Роботы", 3, 3, 11),
     ("Инфраструктура ИИ", 2, 9, 6),
 ]
-#: docs/metrics-report.md §7.2 — судьи и режимы разные, сравнимы по порядку
+#: docs/metrics-report.md §7.2 – судьи и режимы разные, сравнимы по порядку
 DYNAMICS = [("20.09", 19), ("21.09", 31), ("22.09", 25), ("23.09", 29)]
 
 
@@ -415,7 +445,10 @@ def fig_themes() -> None:
     ax.set_yticks(list(ys))
     ax.set_yticklabels(names, size=8.4)
     ax.invert_yaxis()
-    ax.set_xlim(0, 18)
+    # запас справа под подписи «из 17» и целые деления: у счётной величины
+    # дробные деления (2.5, 7.5) не нужны, а крайнее «20.0» обрезалось
+    ax.set_xlim(0, 20.6)
+    ax.set_xticks([0, 5, 10, 15, 20])
     ax.tick_params(axis="x", labelsize=7.6)
     for s in ("top", "right", "left"):
         ax.spines[s].set_visible(False)
@@ -430,7 +463,7 @@ def fig_themes() -> None:
     ax.legend(loc="upper center", bbox_to_anchor=(0.45, 1.16), ncols=3,
               frameon=False, fontsize=8.2, handlelength=1.0, columnspacing=1.4)
     fig.text(0.02, 0.975,
-             "сигналы заказчика в нашей выдаче — живой поиск, глубокий режим, стенд 23.09.2026",
+             "сигналы заказчика в нашей выдаче – живой поиск, глубокий режим, стенд 23.09.2026",
              size=8.2, color=MUTED, ha="left", va="top")
 
     ax2 = fig.add_subplot(gs[1])
@@ -448,8 +481,8 @@ def fig_themes() -> None:
     for s in ("top", "right", "left"):
         ax2.spines[s].set_visible(False)
     ax2.spines["bottom"].set_color(LINE)
-    ax2.set_title("сигналов в ТОП-15 по дням: 21.09 — ручная сверка, 22–23.09 — судья-модель,\n"
-                  "22.09 — обычный режим, 23.09 — глубокий: сравнимы по порядку величины",
+    ax2.set_title("сигналов в ТОП-15 по дням: 21.09 – ручная сверка, 22–23.09 – судья-модель,\n"
+                  "22.09 – обычный режим, 23.09 – глубокий: сравнимы по порядку величины",
                   size=7.4, color=MUTED, loc="left", pad=6, linespacing=1.6)
     save(fig, "themes.png")
 
@@ -457,9 +490,9 @@ def fig_themes() -> None:
 # ------------------------------------------------------ кадры интерфейса
 
 #: Запасной путь, если стенд недоступен: те же кадры нарезаются из готовых
-#: снимков 1366×768. Основной путь — tools/screenshots/shots-deck.js: он
+#: снимков 1366×768. Основной путь – tools/screenshots/shots-deck.js: он
 #: снимает со стенда в окне 1100×700 (текст крупнее) и режет ровно от
-#: заголовка раздела. Пропорции — рамки макетов «1_Демо_1» и «Фотографии».
+#: заголовка раздела. Пропорции – рамки макетов «1_Демо_1» и «Фотографии».
 #: (файл снимка, имя результата, доли кадра по горизонтали, нижняя граница,
 #:  целевая пропорция)
 SHOTS = [
@@ -483,7 +516,7 @@ def crop_shots(src_dir: Path) -> None:
         y1 = int(fy1 * H)
         h = int((x1 - x0) / ratio)
         y0 = max(0, y1 - h)
-        if y1 - y0 < h:                      # кадр ниже нужного — режем по бокам
+        if y1 - y0 < h:                      # кадр ниже нужного – режем по бокам
             nw = int((y1 - y0) * ratio)
             x0 += (x1 - x0 - nw) // 2
             x1 = x0 + nw
@@ -500,7 +533,7 @@ def main() -> None:
     ap.add_argument("--shots", action="store_true",
                     help="нарезать кадры интерфейса из готовых снимков; "
                          "по умолчанию их снимает tools/screenshots/shots-deck.js "
-                         "прямо со стенда — крупнее и точнее, и перезаписывать "
+                         "прямо со стенда – крупнее и точнее, и перезаписывать "
                          "их запасной нарезкой не нужно")
     args = ap.parse_args()
 
